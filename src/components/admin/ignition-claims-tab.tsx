@@ -20,6 +20,7 @@ const DATE_OPTIONS = [
   {key:"ignition-2026-11-12",label:"Fecha 2 - 12 noviembre",date:"12",num:2},
   {key:"ignition-2026-11-19",label:"Fecha 3 - 19 noviembre",date:"19",num:3},
   {key:"ignition-2026-11-26",label:"Fecha 4 - 26 noviembre",date:"26",num:4},
+  {key:"ignition-2026-11-30",label:"Fecha 4 - 30 noviembre (reprogramada)",date:"30",num:4},
 ];
 const DATE_STATUSES: Record<Status,string> = {
   not_queued:"Sin preparar",pending:"En cola",sent:"Aceptado por Resend",
@@ -34,6 +35,16 @@ function defaultSubject(key:string):string {
 function defaultMessage(key:string):string {
   const choice=DATE_OPTIONS.find(item=>item.key===key);
   if(!choice)return "";
+  if(key==="ignition-2026-11-30")return [
+    "Hola {{nickname}},", "",
+    "La fecha final de la Liga SHARKANIA, prevista para el jueves 26 de noviembre, fue suspendida y reprogramada para hoy lunes 30 de noviembre.",
+    "Hora: 21:00, horario de Chile.",
+    "Contraseña: [COMPLETAR CLAVE]", "",
+    "Recuerda que esta última fecha otorga puntos dobles.", "",
+    "Todos los detalles del torneo en https://sharkania.com/noticias/liga-sharkania-fecha-4-final-noviembre-2026-puntos-dobles", "",
+    "¡Nos vemos en las mesas!",
+    "SHARKANIA",
+  ].join("\n");
   if(choice.num===0)return [
     "Hola {{nickname}},","","Bienvenido a la Liga SHARKANIA de noviembre.",
     "Jueves 5: [COMPLETAR CLAVE 1]",
