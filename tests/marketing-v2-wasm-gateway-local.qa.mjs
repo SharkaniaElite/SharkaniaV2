@@ -1,0 +1,115 @@
+// Only disposable Supabase in GitHub Actions. No production endpoints.
+import assert from "node:assert/strict";
+import {randomUUID,randomBytes,createHash} from "node:crypto";
+import {readFileSync} from "node:fs";
+import {execFileSync} from "node:child_process";
+import {createClient} from "@supabase/supabase-js";
+import {createWasmCreativeGateway} from "../scripts/marketing-v2-local/wasm-gateway.mjs";
+const url=process.env.QA_SUPABASE_URL,anonKey=process.env.QA_SUPABASE_ANON_KEY,serviceKey=process.env.QA_SUPABASE_SERVICE_ROLE_KEY;
+assert.equal(process.env.GITHUB_ACTIONS,"true");
+assert.equal(url,"http://127.0.0.1:54321");
+const wasm=readFileSync(process.env.QA_MARKETING_WASM);
+assert.equal(createHash("sha256").update(wasm).digest("hex"),"521f63f623280351cc65befa6fd108efe44efa1c83ff4ff284e678d1a81df51a");
+const wasmModule=await WebAssembly.compile(wasm);
+const opts={auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}};
+const svc=createClient(url,serviceKey,opts);
+function ok(r){assert.ok(!r.error,r.error?.message);return r.data;}
+function sql(statement){return execFileSync("psql",["-X","-h","127.0.0.1","-p","54322","-U","postgres","-d","postgres","-v","ON_ERROR_STOP=1","-Atc",statement],{encoding:"utf8",env:{...process.env,PGPASSWORD:"postgres"}}).trim();}
+const gates=(editor,upload)=>sql("update marketing_v2_private.editor_control set enabled="+editor+" where singleton; update marketing_v2_private.upload_control set enabled="+upload+" where singleton;");
+const reset=()=>sql("delete from marketing_v2_private.upload_actor_rate; update marketing_v2_private.upload_control set attempts=0,window_start='-infinity' where singleton;");
+async function identity(role){
+ const email=randomUUID()+"@example.test",password=randomUUID()+"Aa9!";
+ const u=ok(await svc.auth.admin.createUser({email,password,email_confirm:true,user_metadata:{role:"super_admin"}})).user;
+ ok(await svc.from("profiles").insert({id:u.id,role}));
+ const c=createClient(url,anonKey,opts);
+ return {c,id:u.id,token:ok(await c.auth.signInWithPassword({email,password})).session.access_token};
+}
+let fault=null,raceArrivals=0,releaseRace;
+const raceBarrier=new Promise(resolve=>{releaseRace=resolve;});
+const config={url,anonKey,serviceKey,operationSecret:randomBytes(32),wasmModule,serviceFetch:async(input,init)=>{
+ const u=String(input instanceof Request?input.url:input);
+ if(fault==="race"&&u.includes("/storage/v1/object/marketing-v2-drafts/")&&init.method==="POST"){
+  if(++raceArrivals===2){fault=null;releaseRace();}
+  let timeout;try{await Promise.race([raceBarrier,new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error("race barrier timeout")),5000);})]);}finally{clearTimeout(timeout);}
+ }
+ const response=await fetch(input,init);
+ if(fault==="lost-registration"&&u.endsWith("/rpc/marketing_register_creative")&&response.ok){
+  fault=null;await response.arrayBuffer();throw Error("synthetic lost response after commit");
+ }
+ if(fault==="lost-upload"&&u.includes("/storage/v1/object/marketing-v2-drafts/")&&init.method==="POST"&&response.ok){
+  fault=null;await response.arrayBuffer();throw Error("synthetic lost response after object write");
+ }
+ if(fault==="disable-after-upload"&&u.includes("/storage/v1/object/marketing-v2-drafts/")&&init.method==="POST"&&response.ok){
+  fault=null;gates(true,false);
+ }
+ return response;
+}};
+const gateway=createWasmCreativeGateway(config);
+assert.throws(()=>createWasmCreativeGateway({...config,url:"https://example.test"}));
+const admin=await identity("super_admin"),player=await identity("player");
+const meta={title:"Synthetic WASM integration",partner:"wptglobal",summary:"",sourceUrl:"",destinationUrl:"",startsAt:"",endsAt:"",reviewDueAt:"",placements:[]};
+const image=format=>execFileSync(process.env.QA_MARKETING_PYTHON,["-c","from PIL import Image\nimport sys\nImage.new('RGB',(970,250),(20,120,90)).save(sys.stdout.buffer,format=sys.argv[1])",format],{maxBuffer:2097152});
+const png=image("PNG"),webp=image("WEBP"),jpeg=image("JPEG");
+let draft;
+const make=(revision,bytes=png,mime="image/png")=>({campaignId:draft.id,expectedRevision:revision,requestId:randomUUID(),device:"desktop",format:"billboard",alt:"Synthetic WASM",mime,base64:bytes.toString("base64")});
+async function call(method,path,who,body,extra={}){
+ const headers={...extra};if(who)headers.Authorization="Bearer "+who.token;
+ if(body!==undefined)headers["Content-Type"]="application/json";
+ return gateway(new Request("http://127.0.0.1:54323"+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body)}));
+}
+async function status(expected,who,body,extra){const r=await call("POST","/creatives",who,body,extra);assert.equal(r.status,expected,await r.clone().text());return r;}
+async function revision(){return ok(await admin.c.from("marketing_campaigns").select("revision").eq("id",draft.id).single()).revision;}
+async function pieces(){return ok(await admin.c.from("marketing_creatives").select("id,approved,checksum,verified_bytes").eq("campaign_id",draft.id));}
+async function report(){const r=await call("GET","/reconcile/"+draft.id,admin);assert.equal(r.status,200);return r.json();}
+try{
+ assert.equal(sql("select enabled from marketing_v2_private.upload_control where singleton;"),"f");
+ gates(true,false);reset();
+ draft=ok(await admin.c.rpc("marketing_save_draft",{p_id:null,p_expected_revision:null,p_payload:meta}));
+ const base=make(1);
+ await status(401,null,base);await status(403,player,base);
+ await status(403,admin,base,{Origin:"https://example.test"});
+ await status(413,admin,{...base,base64:"A".repeat(2800001)});
+ await status(403,admin,base);assert.equal(await revision(),1);
+ gates(false,true);await status(403,admin,base);
+ gates(true,true);await status(400,admin,make(1,jpeg,"image/jpeg"));
+ await status(422,admin,make(1,jpeg,"image/png"));
+ assert.equal(sql("select attempts from marketing_v2_private.upload_actor_rate where actor='"+admin.id+"';"),"1");
+ reset();
+ const first=await (await status(200,admin,base)).json();
+ assert.equal(first.campaignRevision,2);
+ assert.deepEqual(await (await status(200,admin,base)).json(),first);
+ const p=await call("GET","/creatives/"+first.id,admin);assert.equal(p.status,200);
+ assert.match(p.headers.get("cache-control"),/no-store/);
+ const bytes=Buffer.from(await p.arrayBuffer());
+ const row=(await pieces()).find(x=>x.id===first.id);
+ assert.equal(row.checksum,createHash("sha256").update(bytes).digest("hex"));
+ assert.equal(row.verified_bytes,bytes.length);assert.equal(row.approved,false);
+ assert.equal((await call("GET","/creatives/"+first.id,player)).status,403);
+ reset();
+ const second=make(2,webp,"image/webp");
+ fault="lost-upload";const lostUpload=await call("POST","/creatives",admin,second);
+ assert.equal(fault,null);
+ if(lostUpload.status===503)await status(200,admin,second);else assert.equal(lostUpload.status,200,await lostUpload.text());
+ assert.equal(await revision(),3);
+ reset();
+ const third=make(3);fault="lost-registration";
+ await status(503,admin,third);assert.equal(fault,null);assert.equal(await revision(),4);
+ const thirdRetry=await (await status(200,admin,third)).json();assert.equal(thirdRetry.campaignRevision,4);
+ assert.equal((await pieces()).length,3);
+ reset();
+ const fourth=make(4);fault="disable-after-upload";
+ await status(403,admin,fourth);assert.equal(fault,null);assert.equal(await revision(),4);
+ assert.equal((await report()).unregistered,1);
+ gates(true,true);await status(200,admin,fourth);
+ assert.equal((await report()).unregistered,0);assert.equal(await revision(),5);
+ reset();
+ fault="race";const candidates=await Promise.all([call("POST","/creatives",admin,make(5)),call("POST","/creatives",admin,make(5,webp,"image/webp"))]);
+ assert.equal(raceArrivals,2);assert.equal(fault,null);
+ assert.deepEqual(candidates.map(r=>r.status).sort(),[200,409]);
+ assert.equal(await revision(),6);assert.equal((await pieces()).length,5);
+ const rec=await report();assert.equal(rec.deleted,0);assert.equal(rec.unregistered,1);assert.deepEqual(rec.missing,[]);
+ const audit=ok(await admin.c.from("marketing_change_log").select("action").eq("entity_id",draft.id));
+ assert.equal(audit.filter(a=>a.action==="creative_attached").length,5);
+ gates(true,false);await status(403,admin,make(6));
+ console.log("PASS: isolated WASM gateway, real private Storage, gates, rate admission, PNG/WebP, JPEG rejection, lost replies, revocation and concurrent revision");
+}finally{gates(false,false);reset();}

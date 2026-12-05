@@ -21,6 +21,7 @@ permissions:
   contents: read
 jobs:
   database:
+    needs: decoder_wasm
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -122,6 +123,27 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f tests/marketing-v2-editor-control-smoke.sql
           psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-upload-control-candidate.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/marketing-v2-upload-control-smoke.sql
+      - name: Retrieve same-run validated WASM artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: marketing-v2-wasm-candidate
+          path: ${{ runner.temp }}/marketing-v2-wasm-validated
+      - name: Verify exact WASM and exercise gated real local Storage
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t binaries < <(find "$RUNNER_TEMP/marketing-v2-wasm-validated" -type f -name marketing_v2_decoder.wasm | sort)
+          [[ "${#binaries[@]}" == 2 ]]
+          for binary in "${binaries[@]}"; do
+            echo "521f63f623280351cc65befa6fd108efe44efa1c83ff4ff284e678d1a81df51a  $binary" | sha256sum -c -
+          done
+          cmp "${binaries[0]}" "${binaries[1]}"
+          psql -X -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -c "NOTIFY pgrst, 'reload schema';" >/dev/null
+          node --check scripts/marketing-v2-local/wasm-gateway.mjs
+          node --check tests/marketing-v2-wasm-gateway-local.qa.mjs
+          QA_MARKETING_WASM="${binaries[0]}" node tests/marketing-v2-wasm-gateway-local.qa.mjs
+        env:
+          PGPASSWORD: postgres
       - name: Verify production build omits DEV marketing editor and gateway
         shell: bash
         run: |
