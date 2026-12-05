@@ -13,6 +13,7 @@ on:
       - 'tests/fixtures/marketing-v2-browser.*'
       - 'tests/fixtures/marketing-v2-page-browser.*'
       - 'scripts/marketing-v2-local/**'
+      - 'scripts/marketing-v2-edge-decoder/**'
       - 'tests/marketing-v2-*.qa.mjs'
       - '.github/workflows/qa-marketing-v2-postgres.yml'
   workflow_dispatch:
@@ -172,5 +173,58 @@ jobs:
         with:
           name: marketing-v2-app-navigation-screenshots
           path: ${{ runner.temp }}/marketing-v2-app-screenshots/*.png
+          if-no-files-found: ignore
+          retention-days: 7
+
+  decoder_wasm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build isolated bounded WASM candidate
+        shell: bash
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/marketing-decoder-target
+          RUSTFLAGS: '-C link-arg=--max-memory=67108864'
+        run: |
+          set -euo pipefail
+          cd scripts/marketing-v2-edge-decoder
+          rustup toolchain install 1.99.1 --profile minimal --target wasm32-unknown-unknown
+          if [[ ! -f Cargo.lock ]]; then cargo +1.99.1 generate-lockfile; fi
+          echo 'BEGIN_CANDIDATE_CARGO_LOCK'
+          cat Cargo.lock
+          echo 'END_CANDIDATE_CARGO_LOCK'
+          cargo +1.99.1 build --locked --release --target wasm32-unknown-unknown
+          sha256sum "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/marketing_v2_decoder.wasm"
+      - name: Test all formats and malformed input in local Pages runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/edge-decoder-python"
+          "$RUNNER_TEMP/edge-decoder-python/bin/python" -m pip install --require-hashes --only-binary=:all: --no-deps -r scripts/marketing-v2-local/requirements.txt
+          script=scripts/marketing-v2-edge-decoder
+          "$RUNNER_TEMP/edge-decoder-python/bin/python" "$script/fixtures.py" "$RUNNER_TEMP/decoder-fixtures"
+          node --check "$script/adapter.mjs"
+          node --check "$script/qa.mjs"
+          node "$script/qa.mjs" "$RUNNER_TEMP/marketing-decoder-target/wasm32-unknown-unknown/release/marketing_v2_decoder.wasm" "$RUNNER_TEMP/decoder-fixtures" "$RUNNER_TEMP"
+          "$RUNNER_TEMP/edge-decoder-python/bin/python" "$script/fixtures.py" "$RUNNER_TEMP/decoder-fixtures" verify
+      - name: Retain lockfile and candidate binary for provenance only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: marketing-v2-wasm-candidate
+          path: |
+            scripts/marketing-v2-edge-decoder/Cargo.lock
+            ${{ runner.temp }}/marketing-decoder-target/wasm32-unknown-unknown/release/marketing_v2_decoder.wasm
           if-no-files-found: ignore
           retention-days: 7
