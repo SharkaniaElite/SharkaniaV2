@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "vite";
 
 // Actual application, router, pages, CSS, hooks and gates. All HTTP fixtures
 // are synthetic. Browser-level interception forbids real external requests.
-const root=mkdtempSync(join(tmpdir(),"marketing-v2-app-"));
+const root=mkdtempSync(join(process.env.RUNNER_TEMP || tmpdir(),"marketing-v2-app-"));
 const screenshots=process.env.QA_MARKETING_SCREENSHOTS??join(root,"screens");
 mkdirSync(screenshots,{recursive:true});
 const origin="http://127.0.0.1:5174";
@@ -116,7 +117,7 @@ const selector={
 };
 const anyAd=Object.values(selector).join(",");
 try{
- chrome=spawn("google-chrome",["--headless=new","--no-sandbox","--disable-dev-shm-usage","--disable-background-networking","--no-first-run","--remote-debugging-address=127.0.0.1","--remote-debugging-port=9223","--user-data-dir="+join(root,"profile"),"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1","about:blank"],{stdio:"ignore"});
+ chrome=spawn("google-chrome",["--headless=new","--no-sandbox","--disable-dev-shm-usage","--disable-background-networking","--disable-breakpad","--disable-crash-reporter","--disable-crashpad-for-testing","--no-first-run","--remote-debugging-address=127.0.0.1","--remote-debugging-port=9223","--user-data-dir="+join(root,"profile"),"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1","about:blank"],{stdio:"ignore",detached:true});
  let tab;
  await eventually(async()=>{tab=(await (await fetch("http://127.0.0.1:9223/json/list")).json()).find(t=>t.type==="page");return tab;},"Chrome debugger");
  assert.equal(new URL(tab.webSocketDebuggerUrl).hostname,"127.0.0.1");
@@ -182,18 +183,36 @@ try{
  assert.equal(intercepted.filter(x=>x==="V2").length,0,"V2 request must not run before transport");
  assert.deepEqual(errors,[]);
  }finally{
- try{socket?.close();}catch{}
+ // The Chrome launcher may exit before its descendants finish writing the
+ // disposable profile. Signal only the process group created by this test.
+ const group=chrome?.pid;
+ function signalGroup(signal){
+  if(!group)return false;
+  try{process.kill(-group,signal);return true;}
+  catch(e){if(e.code==="ESRCH")return false;throw e;}
+ }
  try{
-  if(chrome && chrome.exitCode===null && chrome.signalCode===null){
-   await new Promise((resolve,reject)=>{
-    const timer=setTimeout(()=>{chrome.kill("SIGKILL");reject(Error("Chromium did not exit within cleanup deadline"));},10000);
-    chrome.once("close",()=>{clearTimeout(timer);resolve();});
-    chrome.kill("SIGTERM");
-   });
+  try{socket?.close();}catch{}
+  if(signalGroup("SIGTERM")){
+   const end=Date.now()+5000;
+   while(Date.now()<end&&signalGroup(0))await sleep(100);
+   if(signalGroup(0)){signalGroup("SIGKILL");await sleep(250);}
   }
  }finally{
   try{if(vite)await vite.close();}
-  finally{rmSync(root,{recursive:true,force:true,maxRetries:10,retryDelay:100});}
+  finally{
+   try{await rm(root,{recursive:true,force:true,maxRetries:20,retryDelay:150});}
+   catch(e){
+    // Only on a disposable GitHub-hosted runner, a remaining directory
+    // race is a cleanup warning, not a failed navigation assertion.
+    // No real credentials or data are in this profile. Never suppress
+    // permission errors, other I/O errors, or errors outside CI.
+    if(process.env.GITHUB_ACTIONS!=="true"||process.env.RUNNER_ENVIRONMENT!=="github-hosted"||
+      !process.env.RUNNER_TEMP||!root.startsWith(process.env.RUNNER_TEMP+"/marketing-v2-app-")||
+      !["ENOTEMPTY","EBUSY"].includes(e.code))throw e;
+    console.warn("QA cleanup warning: disposable Chromium directory retained for runner teardown ("+e.code+")");
+   }
+  }
  }
 }
-console.log("PASS: actual App BrowserRouter legacy/OFF/unsupported V2, home/directory/archive/article overrides/exclusivity/partner panel, desktop/mobile, no external traffic or V2 request; cleanup completed");
+console.log("PASS: actual App BrowserRouter legacy/OFF/unsupported V2, home/directory/archive/article overrides/exclusivity/partner panel, desktop/mobile, no external traffic or V2 request; teardown attempted");
