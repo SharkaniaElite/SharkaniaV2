@@ -52,7 +52,14 @@ export async function runProjectionBrowserQA({resolve,gate,owner}){
   owner(["-c","update marketing_v2_private.publication_control set emergency_off=true"]);
   await click("V2");await eventually(()=>pages===6,"emergency request");await noImage();assert.equal(await evaluate('document.querySelectorAll("[data-legacy-surface]").length'),0);
   owner(["-c","update marketing_v2_private.publication_control set emergency_off=false"]);
-  console.log("PASS: isolated loopback page/asset HTTP, real Chromium shared page request, desktop/mobile native images, expiry, excluded route, OFF and no legacy fallback");
+  shortWindow=false;
+  await click("OFF");await noImage();
+  await evaluate("window.__QA_DELAY_DESKTOP_ASSET=true");
+  await click("V2");await eventually(()=>evaluate("window.__QA_DELAYING===true"),"old desktop asset delayed");
+  await click("Móvil");await imageWidth(640);await wait(1700);
+  assert.equal(await evaluate('document.querySelector("[data-marketing-v2-slot] img")?.naturalWidth===640'),true,"late old response must not erase current page");
+  assert.equal(pages,8);
+  console.log("PASS: isolated loopback page/asset HTTP, real Chromium shared page request, desktop/mobile native images, expiry, excluded route, OFF, no legacy fallback and stale navigation isolation");
  }finally{
   if(socket)socket.close();if(chrome){chrome.kill("SIGTERM");await wait(300);}if(vite)await vite.close();if(server)await new Promise(r=>server.close(()=>r()));rmSync(root,{recursive:true,force:true});
  }

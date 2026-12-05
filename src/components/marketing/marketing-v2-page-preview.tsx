@@ -15,9 +15,9 @@ export function MarketingV2PagePreview({path,device,mode,loadPage,loadAsset,chil
  const [view,setView]=useState<View|null>(null);
  useEffect(()=>{
   const abort=new AbortController(),urls=new Set<string>();
-  let timer:ReturnType<typeof setTimeout>|undefined,deadline=0;
-  const clear=()=>{if(timer!==undefined)clearTimeout(timer);for(const url of urls)URL.revokeObjectURL(url);urls.clear();setView(null);};
-  const expired=()=>{if(deadline&&Date.now()>=deadline)clear();};
+  let timer:ReturnType<typeof setTimeout>|undefined,deadline=0,disposed=false;
+  const clear=()=>{if(timer!==undefined)clearTimeout(timer);for(const url of urls)URL.revokeObjectURL(url);urls.clear();if(!disposed)setView(null);};
+  const expired=()=>{if(deadline&&Date.now()>=deadline){abort.abort();clear();}};
   setView(null);
   if(!isolatedSurfacePolicy(mode).v2)return ()=>abort.abort();
   document.addEventListener("visibilitychange",expired);
@@ -39,7 +39,7 @@ export function MarketingV2PagePreview({path,device,mode,loadPage,loadAsset,chil
     setView({key,deadline,pieces:loaded.filter((p):p is RenderPiece=>p!==null)});
    }catch{if(!abort.signal.aborted)clear();}
   })();
-  return ()=>{abort.abort();if(timer!==undefined)clearTimeout(timer);for(const url of urls)URL.revokeObjectURL(url);urls.clear();document.removeEventListener("visibilitychange",expired);};
+  return ()=>{disposed=true;abort.abort();if(timer!==undefined)clearTimeout(timer);for(const url of urls)URL.revokeObjectURL(url);urls.clear();document.removeEventListener("visibilitychange",expired);};
  },[key,path,device,mode,loadPage,loadAsset]);
  const pieces=view?.key===key&&view.deadline>Date.now()&&mode==="v2"?view.pieces:[];
  return <Slots.Provider value={pieces}>{children}</Slots.Provider>;
