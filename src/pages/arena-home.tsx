@@ -1,3 +1,4 @@
+import { LegacySurfaceGate } from "../components/marketing/marketing-v2-release-boundary";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -329,7 +330,7 @@ export function ArenaHomePage() {
       </section>
 
       {/* Publicidad secundaria tras ranking y torneos; nunca por encima de la competición. */}
-      <VerifiedSecondaryBannerStrip />
+      <LegacySurfaceGate surface="home_grid"><VerifiedSecondaryBannerStrip /></LegacySurfaceGate>
 
       <section className="arena-editorial arena-scene" ref={editorialRef} aria-labelledby="home-news-title">
         <img className="arena-scene-photo" src="/images/arena/home-editorial.webp" alt="" aria-hidden="true" width={720} height={240} loading="lazy" decoding="async" />

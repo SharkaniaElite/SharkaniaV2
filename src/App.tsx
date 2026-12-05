@@ -1,3 +1,4 @@
+import { LegacySurfaceGate, MarketingV2ReleaseBoundary } from "./components/marketing/marketing-v2-release-boundary";
 // src/App.tsx
 import { GoogleAnalytics } from "./components/seo/google-analytics";
 import { StructuredData } from "./components/seo/structured-data";
@@ -131,6 +132,7 @@ function PreviewReadOnlyGate({children}: {children:React.ReactNode}) {
 export function App() {
   return (
     <QueryClientProvider client={queryClient}>
+      <MarketingV2ReleaseBoundary configuredMode={import.meta.env.VITE_MARKETING_V2_SURFACE_MODE}>
       <BrowserRouter>
         <ScrollToTop />
         {!isArenaPreviewAuthBlocked() && <GoogleAnalytics />}
@@ -302,9 +304,10 @@ export function App() {
             </PreviewReadOnlyGate>
           </Suspense>
 
-          {!isArenaPreviewAuthBlocked() && <FloatingCTA />}
+          {!isArenaPreviewAuthBlocked() && <LegacySurfaceGate surface="floating_cta"><FloatingCTA /></LegacySurfaceGate>}
         </AuthInitializer>
       </BrowserRouter>
+      </MarketingV2ReleaseBoundary>
     </QueryClientProvider>
   );
 }

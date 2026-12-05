@@ -15,7 +15,19 @@ const compiled = ts.transpileModule(readFileSync("src/pages/arena-home.tsx", "ut
   compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
 }).outputText;
 
-function renderHome(responses = {}, now = "2026-11-22T12:00:00Z", postsByCategory = {}) {
+// Load the actual boundary and policy, not a permissive stub.
+function loadTs(path, dependencies = {}) {
+  const code = ts.transpileModule(readFileSync(path, "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText;
+  const module = { exports: {} };
+  runInNewContext(code, { module, exports: module.exports, require: name => Object.hasOwn(dependencies, name) ? dependencies[name] : require(name) });
+  return module.exports;
+}
+const surfacePolicy = loadTs("src/lib/marketing-v2/surface-policy.ts");
+const releaseBoundary = loadTs("src/components/marketing/marketing-v2-release-boundary.tsx", { "../../lib/marketing-v2/surface-policy": surfacePolicy });
+
+function renderHome(responses = {}, now = "2026-11-22T12:00:00Z", postsByCategory = {}, configuredMode = undefined) {
   const exports = {};
   const queries = new Map();
   const newsOptions = [];
@@ -27,6 +39,7 @@ function renderHome(responses = {}, now = "2026-11-22T12:00:00Z", postsByCategor
           queries.set(key, query);
           return responses[key] ?? { isPending: true };
         }};
+      case "../components/marketing/marketing-v2-release-boundary": return releaseBoundary;
       case "../components/layout/page-shell":
         return { PageShell: ({ children }) => createElement("main", null, children) };
       case "../components/marketing/verified-banner-strip":
@@ -48,7 +61,7 @@ function renderHome(responses = {}, now = "2026-11-22T12:00:00Z", postsByCategor
   }
   class FixtureDate extends Date { static now() { return Date.parse(now); } }
   runInNewContext(compiled, { exports, require: stubImport, IntersectionObserver: class {}, Date: FixtureDate });
-  const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(exports.ArenaHomePage)));
+  const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(releaseBoundary.MarketingV2ReleaseBoundary, { configuredMode }, createElement(exports.ArenaHomePage))));
   return { html, queries, newsOptions: () => JSON.parse(JSON.stringify(newsOptions)) };
 }
 
@@ -146,4 +159,12 @@ test("the existing Arena league notice expires at the original cutoff", () => {
   assert.match(before, /id="home-featured-league-title"/);
   assert.ok(before.indexOf('id="home-featured-league-title"') < before.indexOf('aria-label="Publicidad secundaria"'));
   assert.doesNotMatch(renderHome({}, "2026-11-27T03:00:00Z").html, /id="home-featured-league-title"/);
+});
+
+test("home OFF and unsupported V2 suppress the actual secondary ad mount while retaining editorial content", () => {
+  for (const mode of ["off", "v2", "invalid"]) {
+    const { html } = renderHome({}, "2026-11-22T12:00:00Z", {}, mode);
+    assert.doesNotMatch(html, /aria-label="Publicidad secundaria"/);
+    for (const id of ["arena-hero-title", "home-pillars-title", "home-news-title", "home-close-title"]) assert.ok(html.includes('id="' + id + '"'));
+  }
 });

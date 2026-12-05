@@ -1,0 +1,291 @@
+name: QA Marketing V2 isolated PostgreSQL
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'docs/marketing-v2-*.sql'
+      - 'tests/marketing-v2-*.sql'
+      - 'src/lib/marketing-v2/**'
+      - 'src/components/admin/marketing-v2-*.tsx'
+      - 'src/components/marketing/marketing-v2-*.tsx'
+      - 'vite.config.ts'
+      - 'tests/marketing-v2-*.test.mjs'
+      - 'tests/fixtures/marketing-v2-browser.*'
+      - 'tests/fixtures/marketing-v2-page-browser.*'
+      - 'scripts/marketing-v2-local/**'
+      - 'scripts/marketing-v2-edge-decoder/**'
+      - 'tests/marketing-v2-*.qa.mjs'
+      - '.github/workflows/qa-marketing-v2-postgres.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  database:
+    needs: decoder_wasm
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: isolated-ci-only
+          POSTGRES_DB: marketing_v2_test
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Execute candidates and role tests in disposable PostgreSQL
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          cat tests/marketing-v2-postgres-fixture.sql docs/marketing-v2-schema-candidate.sql docs/marketing-v2-draft-writer-candidate.sql tests/marketing-v2-postgres-smoke.sql tests/marketing-v2-storage-fixture.sql docs/marketing-v2-storage-candidate.sql tests/marketing-v2-storage-smoke.sql |
+            docker exec -i "$PG_CONTAINER" psql -U postgres -d marketing_v2_test -v ON_ERROR_STOP=1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Prepare existing local CLI and PostgreSQL client
+        run: |
+          set -euo pipefail
+          npm ci
+          node --check tests/marketing-v2-browser-local.qa.mjs
+          node --check tests/marketing-v2-projection-local.qa.mjs
+          node --check tests/marketing-v2-page-browser.qa.mjs
+          node --check scripts/marketing-v2-local/projection-http.mjs
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y postgresql-client
+          fi
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install hash-pinned decoder in isolated venv
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/marketing-decoder"
+          "$RUNNER_TEMP/marketing-decoder/bin/python" -m pip install --require-hashes --only-binary=:all: --no-deps -r scripts/marketing-v2-local/requirements.txt
+          echo "QA_MARKETING_PYTHON=$RUNNER_TEMP/marketing-decoder/bin/python" >> "$GITHUB_ENV"
+      - name: Start unlinked disposable Auth, REST and Storage
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_ACTIONS" == true ]] || exit 1
+          unset SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD
+          mkdir -p "$RUNNER_TEMP/marketing-v2-local"
+          cd "$RUNNER_TEMP/marketing-v2-local"
+          cli="$GITHUB_WORKSPACE/node_modules/.bin/supabase"
+          "$cli" init
+          # The default Supabase DB port collided twice on the disposable runner.
+          # Change only this temporary project; never stop unrelated listeners.
+          [[ $(grep -cx 'port = 54322' supabase/config.toml) == 1 ]] || exit 1
+          python -c 'import socket; s=socket.socket(); s.bind(("0.0.0.0",55432)); s.close()'
+          sed -i 's/^port = 54322$/port = 55432/' supabase/config.toml
+          python -c 'import tomllib; c=tomllib.load(open("supabase/config.toml","rb")); assert c["db"]["port"]==55432 and c["api"]["port"]==54321'
+          "$cli" start --help | grep -q -- --exclude
+          if ! "$cli" start --exclude realtime,imgproxy,mailpit,studio,edge-runtime,logflare,vector,supavisor,postgres-meta >"$RUNNER_TEMP/marketing-v2-start.log" 2>&1; then
+            grep -Ei 'error|fatal|failed|timeout|docker' "$RUNNER_TEMP/marketing-v2-start.log" | grep -Eiv 'secret|token|key|password|credential' | tail -25 || true
+            exit 1
+          fi
+          umask 077
+          "$cli" status -o env > "$RUNNER_TEMP/marketing-v2-local.env"
+          api=$(sed -n 's/^API_URL=//p' "$RUNNER_TEMP/marketing-v2-local.env" | tr -d '"')
+          db=$(sed -n 's/^DB_URL=//p' "$RUNNER_TEMP/marketing-v2-local.env" | tr -d '"')
+          [[ "$api" == "http://127.0.0.1:54321" && "$db" == "postgresql://postgres:postgres@127.0.0.1:55432/postgres" ]] || { echo "STOP: unexpected local endpoints"; exit 1; }
+          echo "QA_SUPABASE_URL=$api" >> "$GITHUB_ENV"
+          for k in ANON_KEY SERVICE_ROLE_KEY; do
+            v=$(sed -n "s/^$k=//p" "$RUNNER_TEMP/marketing-v2-local.env" | tr -d '"')
+            [[ -n "$v" ]] || exit 1
+            echo "::add-mask::$v"
+            echo "QA_SUPABASE_$k=$v" >> "$GITHUB_ENV"
+          done
+      - name: Apply only marketing candidates to disposable real local services
+        shell: bash
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '55432'
+          PGUSER: postgres
+          PGPASSWORD: postgres
+          PGDATABASE: postgres
+        run: |
+          set -euo pipefail
+          [[ "$QA_SUPABASE_URL" == "http://127.0.0.1:54321" && "$PGHOST" == "127.0.0.1" && "$PGPORT" == "55432" ]] || exit 1
+          for f in tests/marketing-v2-storage-real-auth-fixture.sql docs/marketing-v2-schema-candidate.sql docs/marketing-v2-draft-writer-candidate.sql docs/marketing-v2-storage-candidate.sql docs/marketing-v2-creative-register-candidate.sql docs/marketing-v2-advanced-editor-candidate.sql docs/marketing-v2-page-projection-candidate.sql docs/marketing-v2-asset-proof-candidate.sql; do
+            psql -X -v ON_ERROR_STOP=1 -f "$f"
+          done
+          psql -X -v ON_ERROR_STOP=1 -c "NOTIFY pgrst, 'reload schema';"
+          sleep 2
+          node tests/marketing-v2-storage-local.qa.mjs
+          node tests/marketing-v2-gateway-local.qa.mjs
+          psql -X -v ON_ERROR_STOP=1 -f tests/marketing-v2-browser-fixture.sql
+          sleep 2
+          QA_MARKETING_SCREENSHOTS="$RUNNER_TEMP/marketing-v2-screenshots" node tests/marketing-v2-browser-local.qa.mjs
+          QA_MARKETING_SCREENSHOTS="$RUNNER_TEMP/marketing-v2-screenshots" node tests/marketing-v2-projection-local.qa.mjs
+          psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-editor-control-candidate.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/marketing-v2-editor-control-smoke.sql
+          psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-upload-control-candidate.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/marketing-v2-upload-control-smoke.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/marketing-v2-shutdown-smoke.sql
+          psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-consent-candidate.sql
+          psql -X -v ON_ERROR_STOP=1 -c "NOTIFY pgrst, 'reload schema';"
+          sleep 2
+          node --check tests/marketing-v2-consent-local.qa.mjs
+          node tests/marketing-v2-consent-local.qa.mjs
+      - name: Retrieve same-run validated WASM artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: marketing-v2-wasm-candidate
+          path: ${{ runner.temp }}/marketing-v2-wasm-validated
+      - name: Verify exact WASM and exercise gated real local Storage
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t binaries < <(find "$RUNNER_TEMP/marketing-v2-wasm-validated" -type f -name marketing_v2_decoder.wasm | sort)
+          [[ "${#binaries[@]}" == 2 ]]
+          for binary in "${binaries[@]}"; do
+            echo "521f63f623280351cc65befa6fd108efe44efa1c83ff4ff284e678d1a81df51a  $binary" | sha256sum -c -
+          done
+          cmp "${binaries[0]}" "${binaries[1]}"
+          psql -X -h 127.0.0.1 -p 55432 -U postgres -d postgres -v ON_ERROR_STOP=1 -c "NOTIFY pgrst, 'reload schema';" >/dev/null
+          node --check scripts/marketing-v2-local/wasm-gateway.mjs
+          node --check tests/marketing-v2-wasm-gateway-local.qa.mjs
+          QA_MARKETING_WASM="${binaries[0]}" node tests/marketing-v2-wasm-gateway-local.qa.mjs
+          node --check tests/marketing-v2-wasm-pages-local.qa.mjs
+          QA_MARKETING_WASM="${binaries[0]}" node tests/marketing-v2-wasm-pages-local.qa.mjs
+        env:
+          PGPASSWORD: postgres
+      - name: Verify production build omits DEV marketing editor and gateway
+        shell: bash
+        run: |
+          set -euo pipefail
+          VITE_MARKETING_V2_DRAFTS=true VITE_MARKETING_V2_ADVANCED=true VITE_SUPABASE_URL=http://127.0.0.1:54321 VITE_SUPABASE_ANON_KEY="$QA_SUPABASE_ANON_KEY" npx vite build --outDir "$RUNNER_TEMP/marketing-v2-prod-build" >"$RUNNER_TEMP/marketing-v2-prod-build.log" 2>&1
+          if grep -R -l -F -e "Centro de promociones V2 · Editor persistente" -e "/__marketing-v2" -e "marketing_register_creative" -e "marketing_read_page_snapshot" -e "marketing_read_asset_proof" -e "/__marketing-v2-page" -e "Vista previa sin enlaces activos." -e "partner_promotion_impression" -e "partner_promotion_terms_click" "$RUNNER_TEMP/marketing-v2-prod-build/assets" --include='*.js'; then
+            echo "DEV marketing code leaked to production JS"; exit 1
+          fi
+          echo "PASS: production JS excludes DEV marketing editor and gateway"
+      - name: Retain synthetic desktop and mobile screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: marketing-v2-isolated-screenshots
+          path: ${{ runner.temp }}/marketing-v2-screenshots/*.png
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Stop disposable local services and remove local credentials
+        if: always()
+        shell: bash
+        run: |
+          if [[ -d "$RUNNER_TEMP/marketing-v2-local" ]]; then
+            cd "$RUNNER_TEMP/marketing-v2-local"
+            "$GITHUB_WORKSPACE/node_modules/.bin/supabase" stop --no-backup >/dev/null 2>&1 || true
+          fi
+          rm -f "$RUNNER_TEMP/marketing-v2-local.env" "$RUNNER_TEMP/marketing-v2-start.log"
+
+  app_navigation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Verify actual App navigation in isolated Chromium
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check tests/marketing-v2-app-navigation.qa.mjs
+          QA_MARKETING_SCREENSHOTS="$RUNNER_TEMP/marketing-v2-app-screenshots" node tests/marketing-v2-app-navigation.qa.mjs
+      - name: Retain actual App synthetic screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: marketing-v2-app-navigation-screenshots
+          path: ${{ runner.temp }}/marketing-v2-app-screenshots/*.png
+          if-no-files-found: ignore
+          retention-days: 7
+
+  decoder_wasm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build isolated bounded WASM candidate
+        shell: bash
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/marketing-decoder-target
+          CARGO_HOME: ${{ runner.temp }}/marketing-decoder-cargo
+          RUSTFLAGS: '-C link-arg=--max-memory=67108864'
+        run: |
+          set -euo pipefail
+          cd scripts/marketing-v2-edge-decoder
+          rustup toolchain install 1.99.1 --profile minimal --target wasm32-unknown-unknown
+          test -f Cargo.lock
+          echo 'BEGIN_CANDIDATE_CARGO_LOCK'
+          cat Cargo.lock
+          echo 'END_CANDIDATE_CARGO_LOCK'
+          export RUSTFLAGS="$RUSTFLAGS --remap-path-prefix=$CARGO_HOME=/cargo --remap-path-prefix=$CARGO_TARGET_DIR=/target --remap-path-prefix=$GITHUB_WORKSPACE=/workspace"
+          cargo +1.99.1 build --locked --release --target wasm32-unknown-unknown
+          sha256sum "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/marketing_v2_decoder.wasm"
+      - name: Reproduce locked candidate independently
+        shell: bash
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/marketing-decoder-repro-target
+          CARGO_HOME: ${{ runner.temp }}/marketing-decoder-repro-cargo
+          RUSTFLAGS: '-C link-arg=--max-memory=67108864'
+        run: |
+          set -euo pipefail
+          cd scripts/marketing-v2-edge-decoder
+          export RUSTFLAGS="$RUSTFLAGS --remap-path-prefix=$CARGO_HOME=/cargo --remap-path-prefix=$CARGO_TARGET_DIR=/target --remap-path-prefix=$GITHUB_WORKSPACE=/workspace"
+          cargo +1.99.1 build --locked --release --target wasm32-unknown-unknown
+          a="$RUNNER_TEMP/marketing-decoder-target/wasm32-unknown-unknown/release/marketing_v2_decoder.wasm"
+          b="$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/marketing_v2_decoder.wasm"
+          sha256sum "$a" "$b"
+          cmp "$a" "$b"
+          echo 'PASS: independent clean Cargo home and target reproduce identical WASM'
+      - name: Check exact registry versions against OSV
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: python scripts/marketing-v2-edge-decoder/check_osv.py
+      - name: Test all formats and malformed input in local Pages runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/edge-decoder-python"
+          "$RUNNER_TEMP/edge-decoder-python/bin/python" -m pip install --require-hashes --only-binary=:all: --no-deps -r scripts/marketing-v2-local/requirements.txt
+          script=scripts/marketing-v2-edge-decoder
+          "$RUNNER_TEMP/edge-decoder-python/bin/python" "$script/fixtures.py" "$RUNNER_TEMP/decoder-fixtures"
+          node --check "$script/adapter.mjs"
+          node --check "$script/qa.mjs"
+          node "$script/qa.mjs" "$RUNNER_TEMP/marketing-decoder-target/wasm32-unknown-unknown/release/marketing_v2_decoder.wasm" "$RUNNER_TEMP/decoder-fixtures" "$RUNNER_TEMP"
+          "$RUNNER_TEMP/edge-decoder-python/bin/python" "$script/fixtures.py" "$RUNNER_TEMP/decoder-fixtures" verify
+      - name: Retain lockfile and candidate binary for provenance only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: marketing-v2-wasm-candidate
+          path: |
+            scripts/marketing-v2-edge-decoder/Cargo.lock
+            ${{ runner.temp }}/marketing-decoder-target/wasm32-unknown-unknown/release/marketing_v2_decoder.wasm
+            ${{ runner.temp }}/marketing-decoder-repro-target/wasm32-unknown-unknown/release/marketing_v2_decoder.wasm
+          if-no-files-found: ignore
+          retention-days: 7
