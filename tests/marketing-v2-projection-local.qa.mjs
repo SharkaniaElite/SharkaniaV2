@@ -258,6 +258,33 @@ try{
   assert.equal(admission.syntheticEvents().length,3);assert.ok(admissionAuthReads>0&&admissionSqlReads>0);
   console.log("PASS: 6E private synthetic analytics admission with real local Auth and SQL; session, replay, consent generation, revisions, content and emergency OFF");
  }finally{admission.dispose();scopeSet.clear();contentChanged=false;}
+ // Dedicated directory: two real local campaigns, private PNG for each device,
+ // one shared snapshot, one card per partner. No real jurisdiction or event.
+ const directoryPath="/promociones",directoryImage=join(root,"directory.png");
+ const directoryCampaign="00000000-0000-4000-8000-000000004011";
+ const directoryDesktop=["00000000-0000-4000-8000-000000004012","00000000-0000-4000-8000-000000004013"];
+ const directoryMobile=["00000000-0000-4000-8000-000000004014","00000000-0000-4000-8000-000000004015"];
+ assert.equal(spawnSync(process.env.QA_MARKETING_PYTHON,["-c","from PIL import Image;import sys;Image.new('RGB',(720,405),(72,90,120)).save(sys.argv[1])",directoryImage]).status,0);
+ const db=readFileSync(directoryImage),dh=createHash("sha256").update(db).digest("hex");
+ for(const ids of [directoryDesktop,directoryMobile]){
+  for(const [index,id] of ids.entries())ok(await svc.storage.from("marketing-v2-drafts").upload((index===0?campaign:directoryCampaign)+"/"+id+".png",db,{contentType:"image/png",upsert:false}));
+ }
+ owner(["-v","sha="+dh,"-v","bytes="+db.length,"-f","tests/marketing-v2-directory-fixture.sql"]);
+ const directoryProjection=createBoundedEvidenceProjection(config,ep),directoryGate=createBoundedEvidenceAssetGate(config,{...ep,readProof,downloadPrivate});
+ const beforeDirectoryReads=reads;
+ const dr=await directoryProjection(directoryPath,"desktop",handle);
+ assert.deepEqual(dr.pieces.map(x=>x.creativeId),directoryDesktop);assert.equal(reads,beforeDirectoryReads+1);
+ assert.deepEqual((await directoryProjection(directoryPath,"mobile",handle)).pieces.map(x=>x.creativeId),directoryMobile);
+ for(const id of directoryDesktop){
+  const got=await directoryGate(directoryPath,"desktop",handle,id);assert.ok(got);assert.deepEqual(Buffer.from(got.bytes),db);
+ }
+ assert.equal(await directoryGate(directoryPath,"desktop",handle,directoryMobile[0]),null);
+ owner(["-c","update public.marketing_campaigns set status='paused' where id='"+directoryCampaign+"'"]);
+ assert.equal(await directoryGate(directoryPath,"desktop",handle,directoryDesktop[1]),null);
+ assert.deepEqual((await directoryProjection(directoryPath,"desktop",handle)).pieces.map(x=>x.creativeId),[directoryDesktop[0]]);
+ owner(["-c","update public.marketing_campaigns set status='approved' where id='"+directoryCampaign+"'"]);
+ display=false;assert.equal((await directoryProjection(directoryPath,"desktop",handle)).pieces.length,0);assert.equal(await directoryGate(directoryPath,"desktop",handle,directoryDesktop[0]),null);display=true;
+ console.log("PASS: real local directory snapshot, two partners, device-specific private PNG, consent and campaign revocation");
  // Synthetic mobile image and actual shared page/asset HTTP + browser harness.
  const mobile=join(root,"mobile.png");
  assert.equal(spawnSync(process.env.QA_MARKETING_PYTHON,["-c","from PIL import Image;import sys;Image.new('RGB',(640,200),(36,110,130)).save(sys.argv[1])",mobile]).status,0);

@@ -130,3 +130,54 @@ test("6E measurement re-read gates synthetic analytics sink after consent withdr
  await send();e.b.measurement.revokedAt=now;await send();assert.deepEqual(sink,["synthetic"]);assert.ok(await r.readAudience(e.handle));
  e.b.display.revokedAt=now;await send();assert.deepEqual(sink,["synthetic"]);
 });
+
+function directoryFixture(n=4){
+ const f=fixture(),base=structuredClone(f.snapshot);
+ f.snapshot={partners:[],campaigns:[],permissions:[],creatives:[],assignments:[],enabledPlacements:["promotion_directory"]};
+ for(let i=0;i<n;i++){
+  const id=String(i).padStart(3,"0"),p="partner-"+id,c="campaign-"+id;
+  f.snapshot.partners.push({...base.partners[0],id:p,slug:p});
+  f.snapshot.campaigns.push({...base.campaigns[0],id:c,partnerId:p,revision:1});
+  f.snapshot.permissions.push({...base.permissions[0],campaignId:c});
+  f.snapshot.creatives.push({...base.creatives[0],id:"creative-"+id,campaignId:c,format:"card",width:720,height:405,revision:1});
+  f.snapshot.assignments.push({...base.assignments[0],id:"assignment-"+id,campaignId:c,placement:"promotion_directory",priority:n-i});
+ }
+ return f;
+}
+test("dedicated directory projects several eligible partners in one snapshot, deterministic priority and earliest expiry",async()=>{
+ const f=directoryFixture();
+ // Deny one, duplicate partner on another and keep lower-priority alternative.
+ f.snapshot.permissions[1].advertising="denied";
+ f.snapshot.campaigns[2].partnerId=f.snapshot.campaigns[0].partnerId;
+ f.snapshot.permissions[3].legalReviewDueAt="2026-12-05T12:00:03Z";
+ const r=await f.run("/promociones");
+ assert.deepEqual(r.pieces.map(p=>p.campaignId),["campaign-000","campaign-003"]);
+ assert.equal(r.validUntil,"2026-12-05T12:00:03.000Z");
+ assert.deepEqual(f.calls,{audience:1,content:0,snapshot:1});
+ assert.ok(r.pieces.every(p=>p.placement==="promotion_directory"&&p.telemetry?.campaignRevision===1));
+ assert.equal(r.legacyFallback,false);
+ for(const key of ["legal.example","permissions","approvedDestinationHosts","storage_path","verifiedAgeThreshold"])assert.ok(!JSON.stringify(r).includes(key));
+ f.snapshot.assignments.reverse();
+ assert.deepEqual((await f.run("/promociones")).pieces.map(p=>p.campaignId),r.pieces.map(p=>p.campaignId));
+});
+test("directory remains OFF by default, filters missing creative, and bounds cards without expanding other surfaces",async()=>{
+ const f=directoryFixture(16);
+ const {MARKETING_V2_DIRECTORY_CARD_LIMIT}=await import(core);
+ assert.equal(MARKETING_V2_DIRECTORY_CARD_LIMIT,12);
+ assert.equal((await f.run("/promociones")).pieces.length,12);
+ f.snapshot.creatives[0].approved=false;
+ assert.equal((await f.run("/promociones")).pieces[0].campaignId,"campaign-001");
+ f.config.emergencyOff=true;assert.equal((await f.run("/promociones")).pieces.length,0);
+ f.config.emergencyOff=false;delete f.config.enabled;assert.equal((await f.run("/promociones")).pieces.length,0);
+ f.config.enabled=true;f.snapshot.enabledPlacements=["home_directory"];
+ for(const a of f.snapshot.assignments)a.placement="home_directory";
+ assert.equal((await f.run("/")).pieces.length,1);
+});
+test("directory requires fresh display evidence and rejects consent revocation after the shared snapshot",async()=>{
+ const f=directoryFixture(3),e=evidenceFixture(),r=e.reader();
+ f.providers.readAudience=()=>r.readAudience(e.handle);
+ const project=createEvidenceBoundProjection(f.config,f.providers);
+ assert.equal((await project("/promociones","desktop",f.handle)).pieces.length,3);
+ f.providers.readSnapshot=async()=>{e.b.display.granted=false;return f.snapshot;};
+ assert.equal((await project("/promociones","desktop",f.handle)).pieces.length,0);
+});

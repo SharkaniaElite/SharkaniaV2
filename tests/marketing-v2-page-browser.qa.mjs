@@ -83,6 +83,12 @@ export async function runProjectionBrowserQA({resolve,gate,owner}){
   console.log("PASS: real Chromium DOM visibility, localhost exclusion, continuous threshold, hidden/opacity reset, trusted click and dedup, projected versions, synthetic sink only");
 
   console.log("PASS: isolated loopback page/asset HTTP, real Chromium shared page request, desktop/mobile native images, expiry, excluded route, OFF, no legacy fallback and stale navigation isolation");
+  const directoryImages=()=>eventually(()=>evaluate('document.querySelectorAll("[data-marketing-v2-directory] img").length===2&&[...document.querySelectorAll("[data-marketing-v2-directory] img")].every(i=>i.naturalWidth===720&&i.naturalHeight===405)'),"two real directory images");
+  await click("Directorio");await directoryImages();assert.equal(pages,9);
+  await shot("directory-mobile",390,844,true);
+  await click("Escritorio");await directoryImages();assert.equal(pages,10);await shot("directory-desktop",1440,1000,false);
+  await click("OFF");await noImage();assert.equal(pages,10);
+  console.log("PASS: isolated directory renders two eligible private cards in one shared page request on mobile and desktop; OFF, no active links");
  }finally{
   if(socket)socket.close();if(chrome){chrome.kill("SIGTERM");await wait(300);}if(vite)await vite.close();if(server)await new Promise(r=>server.close(()=>r()));rmSync(root,{recursive:true,force:true});
  }

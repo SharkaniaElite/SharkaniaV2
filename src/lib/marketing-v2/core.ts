@@ -35,6 +35,9 @@ const LIMITS: Readonly<Partial<Record<Family, number>>> = {
   home: 2, ranking: 1, calendar: 1, tournament: 1, club: 1, league: 1,
   news_index: 1, article: 2, education: 1, promotion_directory: 1, promotion_detail: 1,
 };
+// One dedicated directory block, bounded cards, one per partner. Other routes
+// retain exactly the previous block limits; no directory pagination or fallback.
+export const MARKETING_V2_DIRECTORY_CARD_LIMIT = 12;
 const DIMENSIONS: Readonly<Record<Format, Readonly<Record<Device, readonly [number, number]>>>> = {
   billboard: { desktop: [970, 250], mobile: [640, 200] },
   compact: { desktop: [728, 90], mobile: [320, 100] },
@@ -186,7 +189,8 @@ export function resolveMarketingPage(input: Input): Decision[] {
     if (usedCampaigns.size >= (ctx.articleLength === "short" && ctx.family === "article" ? 1 : limit)) { reject("page_limit"); continue; }
     const candidates = input.assignments.filter(a => a.placement === placement)
       .sort((a,b) => scope(b) - scope(a) || b.priority - a.priority || stable(a.id,b.id));
-    let selection: Selection | null = null;
+    const directory = ctx.family === "promotion_directory" && placement === "promotion_directory";
+    let selection: Selection | null = null, directoryCount = 0;
     for (const a of candidates) {
       if (!assignmentMatches(a, ctx, now)) { reasons.add("assignment_ineligible"); continue; }
       const campaign = unique(input.campaigns, c => c.id === a.campaignId);
@@ -197,8 +201,13 @@ export function resolveMarketingPage(input: Input): Decision[] {
       const creative = input.creatives.filter(c => creativeMatches(c,a,rule,input)).sort((a,b) => stable(a.id,b.id))[0];
       if (!creative) { reasons.add("creative_missing"); continue; }
       selection = { placement, campaignId: campaign.id, partnerId: campaign.partnerId, creativeId: creative.id };
-      usedPartners.add(campaign.partnerId); usedCampaigns.add(campaign.id); break;
+      usedPartners.add(campaign.partnerId); usedCampaigns.add(campaign.id);
+      if (!directory) break;
+      decisions.push({ placement, selection, reasons: [] });
+      directoryCount++;
+      if (directoryCount >= MARKETING_V2_DIRECTORY_CARD_LIMIT) break;
     }
+    if (directoryCount > 0) continue;
     decisions.push({ placement, selection, reasons: selection ? [] : [...(reasons.size ? reasons : new Set<BlockReason>(["no_candidate"]))] });
   }
   return decisions;
