@@ -1,0 +1,64 @@
+/** Server-only isolated evidence contract, successor 0AF (not the recovered 0AC bytes).
+ * A trusted adapter must authenticate and return a current, consistent snapshot.
+ * No browser claim, network call, storage, SDK, or real issuer is implemented here.
+ */
+export type AudienceEvidence={countryCode:string;verifiedAgeThreshold:number;validUntil:string};
+export type MeasurementEvidence={allowed:true;validUntil:string};
+type Bound={sessionId:string;issuer:string;issuedAt:string;expiresAt:string;revokedAt:null|string};
+export type EvidenceBundle={
+ session:Bound&{active:boolean};
+ age:Bound&{threshold:number};
+ location:Bound&{countryCode:string;networkRisk:"clear"|"unknown"|"suspected"};
+ residence?:Bound&{countryCode:string};
+ display:Bound&{purpose:"commercial_display";version:string;granted:boolean};
+ measurement?:Bound&{purpose:"commercial_measurement";version:string;granted:boolean};
+};
+export type TerritoryRule={countryCode:string;scope:"location_only"|"location_and_residence";minAge:number};
+export type EvidencePolicy={territories:readonly TerritoryRule[];sessionIssuers:readonly string[];ageIssuers:readonly string[];locationIssuers:readonly string[];residenceIssuers:readonly string[];consentIssuers:readonly string[];displayVersion:string;measurementVersion:string};
+export type EvidenceSource<H>={read:(handle:H,signal:AbortSignal)=>Promise<EvidenceBundle|null>;now:()=>string};
+const MAX_MS=15000;
+const token=(v:unknown):v is string=>typeof v==="string"&&v.length>0&&v.length<=256&&v===v.trim();
+function instant(v:unknown):number|null{
+ if(typeof v!=="string"||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(v))return null;
+ const n=Date.parse(v);return Number.isFinite(n)&&new Date(n).toISOString()===(v.length===20?v.replace("Z",".000Z"):v)?n:null;
+}
+function expiry(b:Bound|undefined,sessionId:string,issuers:readonly string[],now:number):number|null{
+ if(!b||!token(sessionId)||b.sessionId!==sessionId||!token(b.issuer)||!issuers.includes(b.issuer)||b.revokedAt!==null)return null;
+ const start=instant(b.issuedAt),end=instant(b.expiresAt);
+ return start!==null&&end!==null&&start<=now&&end>now&&end>start?end:null;
+}
+function consent(b:EvidenceBundle["display"]|EvidenceBundle["measurement"],purpose:string,version:string,id:string,p:EvidencePolicy,now:number){
+ return b?.purpose===purpose&&b.granted===true&&token(version)&&b.version===version?expiry(b,id,p.consentIssuers,now):null;
+}
+export function createAudienceEvidenceReader<H>(source:EvidenceSource<H>,policy:EvidencePolicy,timeoutMs=MAX_MS){
+ async function evaluate(handle:H,measure:boolean):Promise<{audience:AudienceEvidence;measurement:MeasurementEvidence|null}|null>{
+  if(typeof window!=="undefined"||!Number.isInteger(timeoutMs)||timeoutMs<=0||timeoutMs>MAX_MS)return null;
+  const controller=new AbortController();let timer:ReturnType<typeof setTimeout>|undefined;
+  try{
+   const start=instant(source.now()),mono=performance.now();
+   if(start===null||!policy.territories.length)return null;
+   const deadline=new Promise<null>(resolve=>{timer=setTimeout(()=>{controller.abort();resolve(null);},timeoutMs);});
+   const b=await Promise.race([Promise.resolve().then(()=>source.read(handle,controller.signal)),deadline]);
+   const now=instant(source.now()),elapsed=performance.now()-mono;
+   if(!b||controller.signal.aborted||now===null||now<start||now-start>=timeoutMs||!Number.isFinite(elapsed)||elapsed>=timeoutMs||b.session?.active!==true)return null;
+   const id=b.session.sessionId,code=b.location?.countryCode;
+   if(typeof code!=="string"||!/^[A-Z]{2}$/.test(code)||b.location.networkRisk!=="clear")return null;
+   const rules=policy.territories.filter(r=>r.countryCode===code),rule=rules[0];
+   if(rules.length!==1||!rule||!["location_only","location_and_residence"].includes(rule.scope)||!Number.isInteger(rule.minAge)||rule.minAge<18||rule.minAge>120)return null;
+   const age=b.age?.threshold;
+   if(!Number.isInteger(age)||age<rule.minAge||age>120)return null;
+   const bounds=[start+timeoutMs,expiry(b.session,id,policy.sessionIssuers,now),expiry(b.age,id,policy.ageIssuers,now),expiry(b.location,id,policy.locationIssuers,now),consent(b.display,"commercial_display",policy.displayVersion,id,policy,now)];
+   if(rule.scope==="location_and_residence"){
+    if(b.residence?.countryCode!==code)return null;
+    bounds.push(expiry(b.residence,id,policy.residenceIssuers,now));
+   }
+   if(bounds.some(x=>x===null))return null;
+   const end=Math.min(...bounds.map(x=>x??0));
+   if(end<=now)return null;
+   const audience={countryCode:code,verifiedAgeThreshold:age,validUntil:new Date(end).toISOString()};
+   const measurementEnd=measure?consent(b.measurement,"commercial_measurement",policy.measurementVersion,id,policy,now):null;
+   return {audience,measurement:measurementEnd===null?null:{allowed:true,validUntil:new Date(Math.min(end,measurementEnd)).toISOString()}};
+  }catch{return null;}finally{if(timer!==undefined)clearTimeout(timer);controller.abort();}
+ }
+ return {readAudience:async(h:H)=>(await evaluate(h,false))?.audience??null,readMeasurement:async(h:H)=>(await evaluate(h,true))?.measurement??null};
+}

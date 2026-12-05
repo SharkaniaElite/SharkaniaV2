@@ -67,3 +67,66 @@ test("network failure, missing snapshot, duplicate asset or pause never reuse pr
  f.snapshot.campaigns[0].status="approved";f.snapshot.creatives.push({...f.snapshot.creatives[0]});assert.equal((await f.run()).pieces.length,0);
  f.providers.readSnapshot=async()=>{throw Error("network");};assert.equal((await f.run()).pieces.length,0);
 });
+
+const evidenceModule=await load("audience-evidence");
+const {createAudienceEvidenceReader}=await import(evidenceModule);
+const {createEvidenceBoundProjection}=await import(await load("evidence-projection",{"page-projection":await load("page-projection",{core,"page-routes":routes})}));
+const {allowedEnvironment}=await import(await load("analytics",{core}));
+const evidenceFixture=()=>{
+ const issuedAt="2026-12-05T11:59:00Z",expiresAt="2026-12-05T12:01:00Z",sessionId="synthetic-session";
+ const bound=()=>({sessionId,issuer:"synthetic-issuer",issuedAt,expiresAt,revokedAt:null});
+ const b={session:{...bound(),active:true},age:{...bound(),threshold:21},location:{...bound(),countryCode:"XY",networkRisk:"clear"},residence:{...bound(),countryCode:"XY"},display:{...bound(),purpose:"commercial_display",version:"d1",granted:true},measurement:{...bound(),purpose:"commercial_measurement",version:"m1",granted:true}};
+ const p={territories:[{countryCode:"XY",scope:"location_and_residence",minAge:21}],sessionIssuers:["synthetic-issuer"],ageIssuers:["synthetic-issuer"],locationIssuers:["synthetic-issuer"],residenceIssuers:["synthetic-issuer"],consentIssuers:["synthetic-issuer"],displayVersion:"d1",measurementVersion:"m1"};
+ const f={b,p,clock:now,handle:{opaque:true,countryCode:"US",verifiedAgeThreshold:99},reads:0};
+ f.source={now:()=>f.clock,read:async h=>{assert.equal(h,f.handle);f.reads++;return structuredClone(f.b);}};
+ f.reader=()=>createAudienceEvidenceReader(f.source,f.p);
+ return f;
+};
+test("6E new successor returns minimal evidence, disregards handle claims, separate measurement",async()=>{
+ const f=evidenceFixture(),r=f.reader();
+ assert.deepEqual(await r.readAudience(f.handle),{countryCode:"XY",verifiedAgeThreshold:21,validUntil:"2026-12-05T12:00:15.000Z"});
+ assert.deepEqual(await r.readMeasurement(f.handle),{allowed:true,validUntil:"2026-12-05T12:00:15.000Z"});
+ f.b.measurement.granted=false;
+ assert.ok(await r.readAudience(f.handle));assert.equal(await r.readMeasurement(f.handle),null);
+});
+test("6E missing, expired, untrusted, inconsistent, revoked evidence denies",async()=>{
+ for(const mutate of [
+ f=>f.b.session.active=false,f=>f.b.age.threshold=20,f=>f.b.age.threshold=121,f=>f.b.age.sessionId="other",
+ f=>f.b.age.issuer="unknown",f=>f.b.age.expiresAt=now,f=>f.b.age.issuedAt="2026-12-05T12:00:01Z",
+ f=>f.b.age.issuedAt="2026-02-30T12:00:00Z",f=>f.b.age.revokedAt=now,f=>delete f.b.age.revokedAt,
+ f=>f.b.location.networkRisk="unknown",f=>f.b.location.countryCode="US",f=>f.b.residence.countryCode="US",
+ f=>delete f.b.residence,f=>f.b.display.version="old",f=>f.b.display.purpose="commercial_measurement",
+ f=>f.b.display.granted=false,f=>f.b.display.revokedAt=now,f=>f.p.territories=[],f=>f.p.territories.push({...f.p.territories[0]})
+ ]){const f=evidenceFixture();mutate(f);const r=f.reader();assert.equal(await r.readAudience(f.handle),null,mutate.toString());assert.equal(await r.readMeasurement(f.handle),null,mutate.toString());}
+});
+test("6E explicit location-only scope, earliest expiry, clock rollback, source errors",async()=>{
+ const f=evidenceFixture(),r=f.reader();f.p.territories[0].scope="location_only";delete f.b.residence;
+ f.b.display.expiresAt="2026-12-05T12:00:02Z";assert.equal((await r.readAudience(f.handle)).validUntil,"2026-12-05T12:00:02.000Z");
+ f.b.measurement.expiresAt="2026-12-05T12:00:01Z";assert.equal((await r.readMeasurement(f.handle)).validUntil,"2026-12-05T12:00:01.000Z");
+ f.source.read=async()=>{f.clock="2026-12-05T11:59:59Z";return f.b;};assert.equal(await r.readAudience(f.handle),null);
+ f.source.read=async()=>{throw Error("unavailable");};assert.equal(await r.readAudience(f.handle),null);
+});
+test("6E hung source actively times out and aborts, late evidence not reused",async()=>{
+ const f=evidenceFixture();let signal;
+ f.source.read=async(_h,s)=>{signal=s;return new Promise(()=>{});};
+ const r=createAudienceEvidenceReader(f.source,f.p,30);
+ assert.equal(await r.readAudience(f.handle),null);assert.equal(signal.aborted,true);
+ f.source.read=async()=>{await new Promise(resolve=>setTimeout(resolve,60));return f.b;};
+ assert.equal(await r.readMeasurement(f.handle),null);
+});
+test("6E real projection contract rechecks audience and content after snapshot",async()=>{
+ const f=fixture(),e=evidenceFixture();const r=e.reader();f.providers.readAudience=()=>r.readAudience(e.handle);
+ const project=createEvidenceBoundProjection(f.config,f.providers);
+ assert.equal((await project(path,"desktop",f.handle)).pieces.length,1);assert.equal(e.reads,2);assert.equal(f.calls.snapshot,1);
+ f.providers.readSnapshot=async()=>{e.b.display.revokedAt=now;return f.snapshot;};
+ assert.equal((await project(path,"desktop",f.handle)).pieces.length,0);
+ e.b.display.revokedAt=null;
+ f.providers.readSnapshot=async()=>{f.content.sponsorship={kind:"exclusive",partnerId:"other",partnerSlug:"other"};return f.snapshot;};
+ assert.equal((await project(path,"desktop",f.handle)).pieces.length,0);
+});
+test("6E measurement re-read gates synthetic analytics sink after consent withdrawal",async()=>{
+ const e=evidenceFixture(),r=e.reader(),sink=[];
+ const send=async()=>{const evidence=await r.readMeasurement(e.handle);if(evidence&&Date.parse(evidence.validUntil)>Date.parse(e.clock)&&allowedEnvironment({enabled:true,consent:evidence.allowed,eligible:true,host:"sharkania.com",protocol:"https:",preview:false,development:false,bot:false}))sink.push("synthetic");};
+ await send();e.b.measurement.revokedAt=now;await send();assert.deepEqual(sink,["synthetic"]);assert.ok(await r.readAudience(e.handle));
+ e.b.display.revokedAt=now;await send();assert.deepEqual(sink,["synthetic"]);
+});
