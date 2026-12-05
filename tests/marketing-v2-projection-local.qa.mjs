@@ -120,6 +120,100 @@ try{
  const stalledSnapshot=createBoundedEvidenceProjection(config,{...immediate,readSnapshot:()=>new Promise(()=>{})},40);
  assert.equal((await stalledSnapshot(path,"desktop",handle)).pieces.length,0);
  console.log("PASS: 6E evidence bound to local Auth, real SQL and private Storage; consent and content revocation, final proof recheck, total read deadline and late result denial");
+
+ // 6E private analytics admission: real loopback Auth and SQL, synthetic evidence only.
+ // No browser or production endpoint; only the fixture server creates navigation scopes.
+ const analyticsModule=load("analytics",{core});
+ const {selectionMetaFromProjection}=await import(analyticsModule);
+ const {createIsolatedAnalyticsAdmission}=await import(load("analytics-admission",{analytics:analyticsModule}));
+ const session=ok(await player.auth.getSession()).session;
+ assert.ok(session?.access_token);
+ const sessionBinding=randomUUID(),admissionHandle={opaque:Symbol("admission session")};
+ let generation=1,displayAllowed=true,measurementAllowed=true;
+ const scopeSet=new Set();
+ const setConsent=(d,m)=>{displayAllowed=d;measurementAllowed=m;generation++;};
+ // Each actual fetch receives the caller's cancellation plus a per-request deadline.
+ // Responses are streamed and bounded before JSON parsing; redirects are not followed.
+ async function localJson(pathname,headers,signal,body,limit){
+  assert.ok(["/auth/v1/user","/rest/v1/rpc/marketing_read_page_snapshot"].includes(pathname));
+  const deadline=AbortSignal.any([signal,AbortSignal.timeout(3000)]);
+  const response=await fetch(process.env.QA_SUPABASE_URL+pathname,{method:body===undefined?"GET":"POST",headers:{...headers,"Content-Type":"application/json"},body:body===undefined?undefined:JSON.stringify(body),redirect:"error",cache:"no-store",signal:deadline});
+  if(!response.ok||!response.headers.get("content-type")?.includes("application/json")||!response.body){await response.body?.cancel();throw Error("local upstream denied");}
+  const length=response.headers.get("content-length");
+  if(length!==null&&(!/^\d+$/.test(length)||Number(length)>limit)){await response.body.cancel();throw Error("local upstream size");}
+  const chunks=[],stream=response.body.getReader();let size=0;
+  try{
+   while(true){const {done,value}=await stream.read();if(done)break;size+=value.byteLength;if(size>limit)throw Error("local upstream size");chunks.push(value);}
+   if(deadline.aborted)throw Error("local upstream deadline");
+   return JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(Buffer.concat(chunks,size)));
+  }finally{await stream.cancel().catch(()=>{});stream.releaseLock();}
+ }
+ const userHeaders={apikey:process.env.QA_SUPABASE_ANON_KEY,Authorization:"Bearer "+session.access_token};
+ const serviceHeaders={apikey:process.env.QA_SUPABASE_SERVICE_ROLE_KEY,Authorization:"Bearer "+process.env.QA_SUPABASE_SERVICE_ROLE_KEY};
+ let admissionAuthReads=0,admissionSqlReads=0;
+ const admissionSource={now:Date.now,read:async(h,scope,outer)=>{
+  if(h!==admissionHandle||!scopeSet.has(scope)||outer.aborted)return null;
+  const startedGeneration=generation;
+  const currentReader=createAudienceEvidenceReader({now:providers.now,read:async(innerHandle,inner)=>{
+   if(innerHandle!==admissionHandle||generation!==startedGeneration)return null;
+   const signal=AbortSignal.any([outer,inner]);admissionAuthReads++;
+   const current=await localJson("/auth/v1/user",userHeaders,signal,undefined,65536);
+   if(signal.aborted||current?.id!==user.id||generation!==startedGeneration)return null;
+   const bound={sessionId:sessionBinding,issuer:"qa-only",issuedAt:new Date(Date.now()-1000).toISOString(),expiresAt:new Date(Date.now()+60000).toISOString(),revokedAt:null};
+   return {session:{...bound,active:true},age:{...bound,threshold:21},location:{...bound,countryCode:"XY",networkRisk:"clear"},residence:{...bound,countryCode:"XY"},display:{...bound,purpose:"commercial_display",version:"d1",granted:displayAllowed},measurement:{...bound,purpose:"commercial_measurement",version:"m1",granted:measurementAllowed}};
+  }},policy);
+  const before=await currentReader.readMeasurement(h);if(!before||outer.aborted)return null;
+  const currentSnapshot=createIsolatedSnapshotReader(async(name,args)=>{
+   assert.equal(name,"marketing_read_page_snapshot");
+   if(outer.aborted)return {data:null,error:"cancelled"};
+   admissionSqlReads++;
+   return {data:await localJson("/rest/v1/rpc/marketing_read_page_snapshot",serviceHeaders,outer,args,1048576),error:null};
+  });
+  const projection=await createBoundedEvidenceProjection(config,{...ep,readAudience:currentReader.readAudience,readSnapshot:currentSnapshot})(path,"desktop",h);
+  if(outer.aborted||projection.pieces.length!==1||!projection.validUntil)return null;
+  const after=await currentReader.readMeasurement(h);
+  if(!after||outer.aborted||generation!==startedGeneration)return null;
+  const selected=selectionMetaFromProjection(projection.pieces[0],"article","desktop",projection.validUntil,Date.now());
+  if(!selected)return null;
+  return {session:sessionBinding,generation:"g"+startedGeneration,scope,selection:selected,measurement:{allowed:true,validUntil:Math.min(Date.parse(before.validUntil),Date.parse(after.validUntil))}};
+ }};
+ const admission=createIsolatedAnalyticsAdmission(admissionSource,8000);
+ const impressionEvent="partner_promotion_impression",clickEvent="partner_promotion_click",termsEvent="partner_promotion_terms_click";
+ const issue=async()=>{const scope=randomUUID();scopeSet.add(scope);const id=await admission.issue(admissionHandle,scope);assert.ok(id,"expected authorized capability");return id;};
+ const accept=(capability,event=clickEvent,h=admissionHandle)=>admission.accept(h,{capability,event});
+ try{
+  assert.equal(await admission.issue(admissionHandle,"unknown"),null);
+  const first=await issue();
+  assert.equal(await accept(first,clickEvent,handle),false);
+  assert.equal(await admission.accept(admissionHandle,{capability:first,event:clickEvent,properties:{campaign_id:"forged"}}),false);
+  await new Promise(r=>setTimeout(r,1050));
+  assert.equal((await Promise.all([accept(first,impressionEvent),accept(first,impressionEvent)])).filter(Boolean).length,1);
+  assert.equal(await accept(first),true);assert.equal(await accept(first),false);
+  assert.equal(await accept(first,termsEvent),true);
+  const events=admission.syntheticEvents();assert.equal(events.length,3);
+  assert.equal(events[0].properties.campaign_id,campaign);assert.equal(events[0].properties.creative_id,piece);
+  assert.equal(events[1].properties.impression_id,events[0].event_id);
+  assert.equal(events[1].properties.campaign_revision,1);assert.equal(events[1].properties.creative_revision,1);
+  for(const forbidden of [sessionBinding,first,user.id,"https://","private-proof"])assert.ok(!JSON.stringify(events).includes(forbidden));
+  const revoked=await issue();setConsent(true,false);assert.equal(await accept(revoked),false);
+  setConsent(true,true);assert.equal(await accept(revoked),false,"regrant must not revive old capability");
+  const displayRevoked=await issue();setConsent(false,true);assert.equal(await accept(displayRevoked),false);
+  setConsent(true,true);assert.equal(await accept(displayRevoked),false);
+  const changed=await issue();
+  owner(["-c","update public.marketing_campaigns set revision=revision+1 where id='"+campaign+"'"]);
+  assert.equal(await accept(changed),false);
+  owner(["-c","update public.marketing_campaigns set revision=revision-1 where id='"+campaign+"'"]);
+  const changedCreative=await issue();
+  owner(["-c","update public.marketing_creatives set revision=revision+1 where id='"+piece+"'"]);
+  assert.equal(await accept(changedCreative),false);
+  owner(["-c","update public.marketing_creatives set revision=revision-1 where id='"+piece+"'"]);
+  const wrongContent=await issue();contentChanged=true;assert.equal(await accept(wrongContent),false);contentChanged=false;
+  const off=await issue();owner(["-c","update marketing_v2_private.publication_control set emergency_off=true"]);
+  assert.equal(await accept(off),false);
+  owner(["-c","update marketing_v2_private.publication_control set emergency_off=false"]);
+  assert.equal(admission.syntheticEvents().length,3);assert.ok(admissionAuthReads>0&&admissionSqlReads>0);
+  console.log("PASS: 6E private synthetic analytics admission with real local Auth and SQL; session, replay, consent generation, revisions, content and emergency OFF");
+ }finally{admission.dispose();scopeSet.clear();contentChanged=false;}
  // Synthetic mobile image and actual shared page/asset HTTP + browser harness.
  const mobile=join(root,"mobile.png");
  assert.equal(spawnSync(process.env.QA_MARKETING_PYTHON,["-c","from PIL import Image;import sys;Image.new('RGB',(640,200),(36,110,130)).save(sys.argv[1])",mobile]).status,0);
