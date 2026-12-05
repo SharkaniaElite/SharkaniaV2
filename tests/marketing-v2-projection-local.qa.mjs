@@ -285,6 +285,29 @@ try{
  owner(["-c","update public.marketing_campaigns set status='approved' where id='"+directoryCampaign+"'"]);
  display=false;assert.equal((await directoryProjection(directoryPath,"desktop",handle)).pieces.length,0);assert.equal(await directoryGate(directoryPath,"desktop",handle,directoryDesktop[0]),null);display=true;
  console.log("PASS: real local directory snapshot, two partners, device-specific private PNG, consent and campaign revocation");
+ // Exact Pages Request/Response boundary with real local Auth/SQL/Storage, synthetic eligibility.
+ const boundarySource=readFileSync(new URL("../functions/api/marketing-v2/[[path]].ts",import.meta.url),"utf8");
+ const boundaryJs=ts.transpileModule(boundarySource,{compilerOptions:{target:ts.ScriptTarget.ES2023,module:ts.ModuleKind.ESNext}}).outputText;
+ const {handleMarketingV2Request:publicHttp}=await import("data:text/javascript;base64,"+Buffer.from(boundaryJs).toString("base64"));
+ const httpRuntime={mode:"isolated",enabled:()=>config.enabled===true&&config.emergencyOff===false,
+  resolveSession:async(token,signal)=>{if(token!==session.access_token)return null;const actual=await localJson("/auth/v1/user",userHeaders,signal,undefined,65536);return actual?.id===user.id&&!actual.is_anonymous?handle:null;},
+  page:directoryProjection,asset:directoryGate};
+ const httpBase="https://sharkania.com/api/marketing-v2",query="?path=%2Fpromociones&device=desktop";
+ const requestPublic=(route,headers={Authorization:"Bearer "+session.access_token})=>new Request(httpBase+route+query,{headers});
+ const httpRead=(route,runtime=httpRuntime,headers)=>publicHttp({request:requestPublic(route,headers),env:{}},()=>{throw Error("unexpected admin transport");},runtime);
+ const priorReads=reads,reply=await httpRead("/page");assert.equal(reply.status,200);
+ assert.equal(reads,priorReads+1);assert.equal(reply.headers.get("cache-control"),"private, no-store, max-age=0");
+ const data=await reply.json();assert.equal(data.legacyFallback,false);assert.deepEqual(data.pieces.map(x=>x.creativeId),directoryDesktop);
+ for(const p of data.pieces){assert.equal(p.image.src,"/api/marketing-v2/asset/"+p.creativeId+query);assert.equal(p.destinationUrl,undefined);assert.equal(p.sourceUrl,undefined);assert.equal(p.telemetry,undefined);}
+ const imageReply=await httpRead("/asset/"+directoryDesktop[0]);assert.equal(imageReply.status,200);
+ assert.equal(imageReply.headers.get("content-type"),"image/png");assert.deepEqual(Buffer.from(await imageReply.arrayBuffer()),db);
+ assert.equal((await httpRead("/asset/"+directoryMobile[0])).status,404);
+ assert.equal((await httpRead("/page",httpRuntime,{Authorization:"Bearer fake.jwt.signature"})).status,404);
+ display=false;assert.equal((await httpRead("/page")).status,404);assert.equal((await httpRead("/asset/"+directoryDesktop[0])).status,404);display=true;
+ assert.equal((await publicHttp({request:requestPublic("/page"),env:{MARKETING_V2_PUBLIC_ENABLED:"true"}},()=>{throw Error("network while OFF");})).status,404);
+ assert.equal((await httpRead("/page",{...httpRuntime,enabled:()=>false})).status,404);
+ console.log("PASS: exact protected Pages HTTP seam, real local Auth/SQL/private PNG, minimal DTO, device/session/consent and hard production OFF");
+
  // Synthetic mobile image and actual shared page/asset HTTP + browser harness.
  const mobile=join(root,"mobile.png");
  assert.equal(spawnSync(process.env.QA_MARKETING_PYTHON,["-c","from PIL import Image;import sys;Image.new('RGB',(640,200),(36,110,130)).save(sys.argv[1])",mobile]).status,0);

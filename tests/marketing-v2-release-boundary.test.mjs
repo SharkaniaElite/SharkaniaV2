@@ -69,3 +69,26 @@ test("production admin integration explicitly opt-in and no automatic request",(
   assert.ok(component.includes('onClick={() => void check()}'));
   assert.ok(component.includes('credentials: "omit"'));
 });
+
+test("public production entrypoint stays hard OFF even if invented browser/server flags are true",async()=>{
+ const {onRequest}=await import("data:text/javascript;base64,"+Buffer.from(js).toString("base64"));
+ const hostileEnv={...env,MARKETING_V2_PUBLIC_ENABLED:"true",MARKETING_V2_SURFACE_MODE:"v2"};
+ const q="?path=%2Fpromociones&device=mobile";
+ for(const p of ["/page"+q,"/asset/00000000-0000-4000-8000-000000004012"+q,"/page"+q+"&country=CL","/page"+q+"&path=%2F"]){
+  const res=await onRequest({request:request(host+"/api/marketing-v2"+p),env:hostileEnv});
+  assert.equal(res.status,404);assert.equal(res.headers.get("cache-control"),"private, no-store, max-age=0");
+  assert.equal(res.headers.get("access-control-allow-origin"),null);assert.deepEqual(await res.json(),{error:"not_available"});
+ }
+});
+test("isolated public seam rejects malformed requests and OFF before provider access",async()=>{
+ const never=()=>{assert.fail("provider must not be called")};
+ const runtime={mode:"isolated",enabled:()=>true,resolveSession:never,page:never,asset:never};
+ const q="?path=%2Fpromociones&device=mobile",base=host+"/api/marketing-v2";
+ for(const r of [request(base+"/page"+q+"&country=CL"),request(base+"/page"+q+"&device=desktop"),
+   request(base+"/page?path=%2F..%2Fadmin&device=mobile"),request(base+"/asset/not-uuid"+q),
+   request(base+"/page"+q,{}),request(base+"/page"+q,{...auth,origin:"https://evil.example"}),
+   request(base+"/page"+q,auth,"POST"),request("https://preview.pages.dev/api/marketing-v2/page"+q)]){
+  assert.equal((await handle({request:r,env},never,runtime)).status,404);
+ }
+ assert.equal((await handle({request:request(base+"/page"+q),env},never,{...runtime,enabled:()=>false})).status,404);
+});
