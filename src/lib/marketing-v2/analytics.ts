@@ -19,6 +19,13 @@ function valid(m:SelectionMeta,now:number){
  const rule=Object.prototype.hasOwnProperty.call(PLACEMENTS,m.placement)?PLACEMENTS[m.placement]:undefined;
  return !!rule&&rule.family===m.family&&!!routes[m.family]&&["desktop","mobile"].includes(m.device)&&!(rule.desktopOnly&&m.device==="mobile")&&UUID.test(m.campaignId)&&UUID.test(m.creativeId)&&/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(m.partner)&&m.partner.length<=80&&Number.isSafeInteger(m.campaignRevision)&&m.campaignRevision>=1&&Number.isSafeInteger(m.creativeRevision)&&m.creativeRevision>=1&&Number.isFinite(now)&&Number.isFinite(m.validUntil)&&now<m.validUntil&&!!host(m.destinationUrl,m.approvedHosts)&&!!host(m.termsUrl);
 }
+/** Canonical allowlisted payload; authorization remains the caller's responsibility. */
+export function buildMarketingEvent(m:SelectionMeta,name:EventName,id:string,impression:string|null,now:number):MarketingEvent|null{
+ if(!valid(m,now)||!UUID.test(id)||(impression!==null&&!UUID.test(impression))||!Number.isSafeInteger(now)||Math.abs(now)>8640000000000000||!["partner_promotion_impression","partner_promotion_click","partner_promotion_terms_click"].includes(name))return null;
+  const terms=name==="partner_promotion_terms_click",destination=host(terms?m.termsUrl:m.destinationUrl,terms?undefined:m.approvedHosts),template=routes[m.family];
+  if(!destination||!template)return null;
+  return {event:name,event_id:id,occurred_at:new Date(now).toISOString(),properties:{schema_version:2,campaign_id:m.campaignId,creative_id:m.creativeId,campaign_revision:m.campaignRevision,creative_revision:m.creativeRevision,partner:m.partner,placement:m.placement,page_family:m.family,device_class:m.device,destination_type:terms?"official_terms":"affiliate",destination_host:destination,$host:"sharkania.com",$pathname:template,$device_type:m.device==="desktop"?"Desktop":"Mobile",visible_impression:impression!==null,impression_id:impression}};
+}
 type State={since:number|null;last:number;variant:string;recorded:boolean;impression:string|null;clicked:boolean;terms:boolean};
 type Dependencies={environment:()=>Environment;wallNow:()=>number;monotonicNow:()=>number;newId:()=>string;emit:(event:MarketingEvent)=>void};
 /** In-memory contract only. No SDK, network, account ID, cookies or storage. Shared per page navigation. */
@@ -31,9 +38,7 @@ export function createPageTelemetry(d:Dependencies){
  const permitted=(m:SelectionMeta)=>!disposed&&allowedEnvironment(d.environment())&&valid(m,d.wallNow());
  function emit(m:SelectionMeta,name:EventName,id:string,impression:string|null){
   if(!permitted(m)||!UUID.test(id))return;
-  const terms=name==="partner_promotion_terms_click",destination=host(terms?m.termsUrl:m.destinationUrl,terms?undefined:m.approvedHosts),template=routes[m.family];
-  if(!destination||!template)return;
-  const e:MarketingEvent={event:name,event_id:id,occurred_at:new Date(d.wallNow()).toISOString(),properties:{schema_version:2,campaign_id:m.campaignId,creative_id:m.creativeId,campaign_revision:m.campaignRevision,creative_revision:m.creativeRevision,partner:m.partner,placement:m.placement,page_family:m.family,device_class:m.device,destination_type:terms?"official_terms":"affiliate",destination_host:destination,$host:"sharkania.com",$pathname:template,$device_type:m.device==="desktop"?"Desktop":"Mobile",visible_impression:impression!==null,impression_id:impression}};
+  const e=buildMarketingEvent(m,name,id,impression,d.wallNow());if(!e)return;
   try{d.emit(e);}catch{/* No retry, no UI interruption. */}
  }
  function resetVisibility(){for(const s of states.values()){s.since=null;s.last=-Infinity;}}
