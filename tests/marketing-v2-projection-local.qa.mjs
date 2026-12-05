@@ -9,7 +9,7 @@ import ts from "typescript";
 import {runProjectionBrowserQA} from "./marketing-v2-page-browser.qa.mjs";
 assert.equal(process.env.GITHUB_ACTIONS,"true");
 assert.equal(process.env.QA_SUPABASE_URL,"http://127.0.0.1:54321");
-assert.equal(process.env.PGHOST,"127.0.0.1");assert.equal(process.env.PGPORT,"54322");assert.equal(process.env.PGDATABASE,"postgres");
+assert.equal(process.env.PGHOST,"127.0.0.1");assert.equal(process.env.PGPORT,"55432");assert.equal(process.env.PGDATABASE,"postgres");
 const opts={auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}};
 const svc=createClient(process.env.QA_SUPABASE_URL,process.env.QA_SUPABASE_SERVICE_ROLE_KEY,opts),anon=createClient(process.env.QA_SUPABASE_URL,process.env.QA_SUPABASE_ANON_KEY,opts);
 const ok=r=>{assert.ok(!r.error,r.error?.message);return r.data;};

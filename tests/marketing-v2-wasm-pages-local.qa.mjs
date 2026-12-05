@@ -13,7 +13,7 @@ assert.equal(createHash("sha256").update(readFileSync(process.env.QA_MARKETING_W
 const opts={auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}};
 const svc=createClient(url,serviceKey,opts);
 function ok(r){assert.ok(!r.error,r.error?.message);return r.data;}
-function sql(statement){return execFileSync("psql",["-X","-h","127.0.0.1","-p","54322","-U","postgres","-d","postgres","-v","ON_ERROR_STOP=1","-Atc",statement],{encoding:"utf8",env:{...process.env,PGPASSWORD:"postgres"}}).trim();}
+function sql(statement){return execFileSync("psql",["-X","-h","127.0.0.1","-p","55432","-U","postgres","-d","postgres","-v","ON_ERROR_STOP=1","-Atc",statement],{encoding:"utf8",env:{...process.env,PGPASSWORD:"postgres"}}).trim();}
 const gates=(editor,upload)=>sql("update marketing_v2_private.editor_control set enabled="+editor+" where singleton; update marketing_v2_private.upload_control set enabled="+upload+" where singleton;");
 const reset=()=>sql("delete from marketing_v2_private.upload_actor_rate; update marketing_v2_private.upload_control set attempts=0,window_start='-infinity' where singleton;");
 async function identity(role){
