@@ -4,10 +4,12 @@ import {randomBytes,randomUUID,createHash} from "node:crypto";
 import {spawnSync} from "node:child_process";
 import {createClient} from "@supabase/supabase-js";
 import {createLocalCreativeGateway} from "../scripts/marketing-v2-local/gateway.mjs";
+import {startLocalCreativeServer} from "../scripts/marketing-v2-local/http.mjs";
 const url=process.env.QA_SUPABASE_URL,anonKey=process.env.QA_SUPABASE_ANON_KEY,serviceKey=process.env.QA_SUPABASE_SERVICE_ROLE_KEY;
 assert.equal(process.env.GITHUB_ACTIONS,"true");assert.equal(url,"http://127.0.0.1:54321");
 const python=process.env.QA_MARKETING_PYTHON;
-const gateway=createLocalCreativeGateway({url,anonKey,serviceKey,operationSecret:randomBytes(32),python});
+const config={url,anonKey,serviceKey,operationSecret:randomBytes(32),python};
+const gateway=createLocalCreativeGateway(config);
 assert.throws(()=>createLocalCreativeGateway({url:"https://example.test",anonKey,serviceKey,operationSecret:randomBytes(32),python}));
 const opts={auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}};
 const svc=createClient(url,serviceKey,opts);
@@ -78,3 +80,30 @@ assert.deepEqual(final,{revision:4,status:"draft"});
 const audit=ok(await admin.c.from("marketing_change_log").select("action").eq("entity_id",draft.id));
 assert.equal(audit.filter(a=>a.action==="creative_attached").length,3);
 console.log("PASS: real raster decoding, bounded requests, sanitized PNG, authenticated preview and idempotent gateway");
+
+const server=await startLocalCreativeServer(config);
+try{
+ const httpBase="http://127.0.0.1:54323";
+ const headers={Authorization:"Bearer "+admin.token};
+ const wrongOrigin=await fetch(httpBase+previewPath,{headers:{...headers,Origin:"https://example.test"}});
+ assert.equal(wrongOrigin.status,403);
+ const unauthorized=await fetch(httpBase+previewPath);assert.equal(unauthorized.status,401);
+ const realPreview=await fetch(httpBase+previewPath,{headers});
+ assert.equal(realPreview.status,200);assert.deepEqual(Buffer.from(await realPreview.arrayBuffer()),clean);
+ assert.equal(realPreview.headers.get("access-control-allow-origin"),null);
+ const over=await fetch(httpBase+"/creatives",{method:"POST",headers:{...headers,"Content-Type":"application/json"},body:" ".repeat(2800001)});
+ assert.equal(over.status,413);
+ const actualUpload=await fetch(httpBase+"/creatives",{method:"POST",headers:{...headers,"Content-Type":"application/json"},body:JSON.stringify({...base,expectedRevision:4,requestId:randomUUID()})});
+ assert.equal(actualUpload.status,200,await actualUpload.clone().text());assert.equal((await actualUpload.json()).campaignRevision,5);
+ // Simulate an interrupted operation by adding an unregistered private object with service credentials.
+ const orphan=draft.id+"/"+randomUUID()+".png";
+ ok(await svc.storage.from("marketing-v2-drafts").upload(orphan,png,{contentType:"image/png",upsert:false}));
+ const reportPath=httpBase+"/reconcile/"+draft.id;
+ assert.equal((await fetch(reportPath,{headers:{Authorization:"Bearer "+player.token}})).status,403);
+ const report=await fetch(reportPath,{headers});assert.equal(report.status,200);
+ assert.deepEqual(await report.json(),{registered:4,unregistered:1,missing:[],mode:"read_only_snapshot",deleted:0});
+ assert.ok(ok(await svc.storage.from("marketing-v2-drafts").download(orphan)));
+ console.log("PASS: real loopback HTTP upload/preview, origin and body controls, read-only orphan reconciliation");
+}finally{
+ await new Promise((resolve,reject)=>server.close(err=>err?reject(err):resolve()));
+}

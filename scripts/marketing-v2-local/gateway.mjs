@@ -106,6 +106,21 @@ export function createLocalCreativeGateway({url,anonKey,serviceKey,operationSecr
     }
     return json(200,registration.data);
    }
+   // Non-destructive reconciliation for one persisted draft. Never delete from a read snapshot.
+   const report=/^\/reconcile\/([0-9a-f-]+)$/.exec(endpoint.pathname);
+   if(request.method==="GET"&&report&&UUID.test(report[1])){
+    const {userClient}=await authenticate(request);
+    await getDraft(userClient,report[1]);
+    const rows=checked(await userClient.from("marketing_creatives").select("id,storage_path,checksum,verified_bytes").eq("campaign_id",report[1]).limit(101));
+    const objects=checked(await svc.storage.from(BUCKET).list(report[1],{limit:101,sortBy:{column:"name",order:"asc"}}));
+    if(rows.length>100||objects.length>100)fail(409,"reconciliation_limit");
+    const objectNames=new Set(objects.map(x=>report[1]+"/"+x.name));
+    const registered=new Set(rows.map(x=>x.storage_path));
+    const missing=rows.filter(x=>!objectNames.has(x.storage_path)).map(x=>x.id);
+    const unregistered=objects.filter(x=>!registered.has(report[1]+"/"+x.name)).length;
+    await authenticate(request);
+    return json(200,{registered:rows.length,unregistered,missing,mode:"read_only_snapshot",deleted:0});
+   }
    const match=/^\/creatives\/([0-9a-f-]+)$/.exec(endpoint.pathname);
    if(request.method==="GET"&&match&&UUID.test(match[1])){
     const {userClient}=await authenticate(request);

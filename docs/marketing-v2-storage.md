@@ -64,3 +64,16 @@ checksum verification, no signed URL. Current tests exercise handler directly (n
 transport or UI); no network-facing service enabled. Canonical PNG means input JPEG/WebP
 are normalized, not preserved byte-for-byte. Future work: orphan reconciliation, HTTP
 transport hardening and runtime choice, advanced editor and UI tests. No publish.
+
+## Local HTTP and safe reconciliation
+Node HTTP adapter binds exclusively to 127.0.0.1:54323, validates Host, loopback peer,
+Origin, method, content encoding and bounded body. No CORS grants, cookies, proxy,
+public listener, Cloudflare deployment or production runtime. Explicit local CLI flag,
+loopback Supabase URL and server-only stable operation secret are required.
+GET /reconcile/:draftId compares current draft metadata with object listing, for admin
+only, capped at 100 each. Returns counts and missing registered IDs, not public URLs.
+Snapshot can race with uploads; never delete based on this report. An ambiguous object
+stays private and can be recovered by repeating its original operation ID and evidence.
+No automatic destructive cleanup. Real HTTP test includes upload, preview, forbidden
+origin, anonymous denial, body cap and synthetic orphan report. Next: guarded Vite
+proxy and persistent editor, advanced revision/archive, dry-run, visual QA.
