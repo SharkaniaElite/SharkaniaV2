@@ -66,6 +66,33 @@ try{
  gates(true,false);reset();
  draft=ok(await admin.c.rpc("marketing_save_draft",{p_id:null,p_expected_revision:null,p_payload:meta}));
  const base=make(1);
+ // No credential-bearing redirects and no success after cancelled or stalled requests.
+ let requests=0;
+ const rejected=createWasmCreativeGateway({...config,userFetch:async(input,init)=>{
+  requests++;assert.equal(init.redirect,"error");assert.equal(init.cache,"no-store");
+  assert.ok(init.signal instanceof AbortSignal);
+  return new Response(null,{status:302,headers:{Location:"https://example.test"}});
+ }});
+ const makeRequest=(init={})=>new Request("http://127.0.0.1:54323/creatives",{method:"POST",headers:{Authorization:"Bearer "+admin.token,"Content-Type":"application/json"},body:JSON.stringify(base),...init});
+ assert.equal((await rejected(makeRequest())).status,503);assert.equal(requests,1);
+ const aborted=new AbortController();aborted.abort();
+ assert.equal((await rejected(makeRequest({signal:aborted.signal}))).status,503);assert.equal(requests,1);
+ const stalled=createWasmCreativeGateway({...config,userFetch:async(input,init)=>{
+  await new Promise((_,reject)=>{if(init.signal.aborted)reject(init.signal.reason);else init.signal.addEventListener("abort",()=>reject(init.signal.reason),{once:true});});
+ }});
+ const networkStart=Date.now();assert.equal((await stalled(makeRequest())).status,503);
+ assert.ok(Date.now()-networkStart<8000,"auth deadline");
+ let cancelled=false;
+ const slow=new ReadableStream({start(controller){controller.enqueue(new TextEncoder().encode("{"));},cancel(){cancelled=true;}});
+ const bodyStart=Date.now();
+ assert.equal((await gateway(makeRequest({body:slow,duplex:"half"}))).status,408);
+ assert.ok(cancelled&&Date.now()-bodyStart<6000,"body deadline and cancellation");
+ assert.equal((await gateway(makeRequest({body:new Uint8Array([0xc0,0xaf])}))).status,400);
+ assert.equal((await gateway(makeRequest({headers:{Authorization:"Bearer "+admin.token,"Content-Type":"application/json","Content-Length":"2"}}))).status,400);
+ await status(403,admin,base,{"Sec-Fetch-Site":"same-site"});
+ assert.equal(await revision(),1);
+ console.log("PASS: bounded user/service transport, redirect denial, request cancellation, body deadline and strict envelope");
+
  await status(401,null,base);await status(403,player,base);
  await status(403,admin,base,{Origin:"https://example.test"});
  await status(413,admin,{...base,base64:"A".repeat(2800001)});

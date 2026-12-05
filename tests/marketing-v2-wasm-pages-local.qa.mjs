@@ -82,6 +82,18 @@ try{
  await status(400,admin,make(1,jpeg,"image/jpeg"));
  await status(422,admin,make(1,jpeg,"image/png"));
  reset();
+ // Exercise the real HTTP 429 mapping with actual SQL counters.
+ // Avoid a fixed-minute rollover while seeding and issuing the two requests.
+ const seconds=Number(sql("select extract(second from clock_timestamp());"));
+ if(seconds>53)await new Promise(resolve=>setTimeout(resolve,Math.ceil((60-seconds)*1000)+250));
+ sql("insert into marketing_v2_private.upload_actor_rate(actor,window_start,attempts) values ('"+admin.id+"',date_trunc('minute',now()),6);");
+ const actorLimit=await status(429,admin,base);assert.deepEqual(await actorLimit.json(),{error:"upload_rate_limit"});
+ reset();
+ sql("update marketing_v2_private.upload_control set attempts=30,window_start=date_trunc('minute',now()) where singleton;");
+ const globalLimit=await status(429,admin,base);assert.deepEqual(await globalLimit.json(),{error:"upload_rate_limit"});
+ assert.equal(ok(await admin.c.from("marketing_campaigns").select("revision").eq("id",draft.id).single()).revision,1);
+ reset();
+ console.log("PASS: real Pages HTTP 429 for actor and global upload admission, no draft mutation");
  const first=await (await status(200,admin,base)).json();assert.equal(first.campaignRevision,2);
  assert.deepEqual(await (await status(200,admin,base)).json(),first);
  const second=await (await status(200,admin,make(2,webp,"image/webp"))).json();assert.equal(second.campaignRevision,3);

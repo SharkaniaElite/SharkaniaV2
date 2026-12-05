@@ -21,15 +21,43 @@ function decodeBase64(value){
  if(value.endsWith("=")&&!value.endsWith("==")&&(alphabet.indexOf(value[value.length-2])&3)!==0)fail(400,"invalid_bytes");
  try{const raw=atob(value);return Uint8Array.from(raw,c=>c.charCodeAt(0));}catch{fail(400,"invalid_bytes");}
 }
+// Each request owns its own deadline; no cross-request mutable state.
+function requireLive(signal){if(signal.aborted)fail(503,"request_cancelled_or_timeout");}
+async function readChunk(reader,signal,status,code){
+ if(signal.aborted)fail(status,code);
+ let onAbort;
+ try{return await Promise.race([reader.read(),new Promise((_,reject)=>{
+  onAbort=()=>reject(new Failure(status,code));signal.addEventListener("abort",onAbort,{once:true});
+  if(signal.aborted)onAbort();
+ })]);}finally{if(onAbort)signal.removeEventListener("abort",onAbort);}
+}
+function boundedTransport(base,transport,signal){
+ return async(input,init={})=>{
+  requireLive(signal);
+  const target=new URL(input instanceof Request?input.url:String(input));
+  if(target.origin!==base||target.username||target.password||target.hash||
+   !["/auth/v1/","/rest/v1/","/storage/v1/"].some(p=>target.pathname.startsWith(p)))fail(503,"upstream_denied");
+  const signals=[signal,AbortSignal.timeout(5000)];
+  if(input instanceof Request)signals.push(input.signal);
+  if(init.signal)signals.push(init.signal);
+  const combined=AbortSignal.any(signals);
+  const response=await transport(input,{...init,signal:combined,redirect:"error",cache:"no-store"});
+  requireLive(combined);
+  if(response.status>=300&&response.status<400)fail(503,"upstream_denied");
+  return response;
+ };
+}
 const checked=(r)=>{if(r.error)fail(503,"service_unavailable");return r.data;};
-async function readBounded(request){
+async function readBounded(request,signal){
  if(request.headers.get("content-type")!=="application/json")fail(415,"json_required");
  const length=request.headers.get("content-length");
  if(length&&(!/^\d+$/.test(length)||Number(length)>BODY_LIMIT))fail(413,"body_too_large");
  if(!request.body)fail(400,"body_required");
- const reader=request.body.getReader(),parts=[];let total=0;
- try{while(true){const {done,value}=await reader.read();if(done)break;total+=value.length;if(total>BODY_LIMIT){await reader.cancel();fail(413,"body_too_large");}parts.push(value);}}
- finally{reader.releaseLock();}
+ const reader=request.body.getReader(),parts=[];let total=0,finished=false;
+ const bodySignal=AbortSignal.any([signal,AbortSignal.timeout(3000)]);
+ try{while(true){const {done,value}=await readChunk(reader,bodySignal,408,"body_timeout");if(done){finished=true;break;}total+=value.length;if(total>BODY_LIMIT)fail(413,"body_too_large");parts.push(value);}}
+ finally{if(!finished)void reader.cancel().catch(()=>{});reader.releaseLock();}
+ if(length!==null&&Number(length)!==total)fail(400,"body_length_mismatch");
  try{return JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(joinBytes(parts,total)));}catch{fail(400,"invalid_json");}
 }
 function parseUpload(b){
@@ -51,17 +79,22 @@ async function operationId(secret,actor,campaign,requestId){
  a[6]=(a[6]&15)|128;a[8]=(a[8]&63)|128;const h=hex(a);
  return h.slice(0,8)+"-"+h.slice(8,12)+"-"+h.slice(12,16)+"-"+h.slice(16,20)+"-"+h.slice(20);
 }
-export function createWasmCreativeGateway({url,anonKey,serviceKey,operationSecret,wasmModule,serviceFetch=fetch}){
+export function createWasmCreativeGateway({url,anonKey,serviceKey,operationSecret,wasmModule,serviceFetch=fetch,userFetch=fetch}){
  if(url!=="http://127.0.0.1:54321"||!anonKey||!serviceKey||anonKey===serviceKey||
- !(operationSecret instanceof Uint8Array)||operationSecret.length<32||!(wasmModule instanceof WebAssembly.Module)||WebAssembly.Module.imports(wasmModule).length!==0||typeof serviceFetch!=="function")throw new Error("Local isolated configuration required");
- const svc=createClient(url,serviceKey,{...opts,global:{fetch:(input,init={})=>serviceFetch(input,{...init,signal:AbortSignal.any([AbortSignal.timeout(10000),...(init.signal?[init.signal]:[])])})}});
+ !(operationSecret instanceof Uint8Array)||operationSecret.length<32||!(wasmModule instanceof WebAssembly.Module)||WebAssembly.Module.imports(wasmModule).length!==0||typeof serviceFetch!=="function"||typeof userFetch!=="function")throw new Error("Local isolated configuration required");
+ return async request=>{
+  const signal=AbortSignal.any([request.signal,AbortSignal.timeout(20000)]);
+  const serviceTransport=boundedTransport(url,serviceFetch,signal);
+  const svc=createClient(url,serviceKey,{...opts,global:{fetch:serviceTransport}});
  async function authenticate(request){
+  requireLive(signal);
   const authorization=request.headers.get("authorization")??"";
-  if(!/^Bearer [A-Za-z0-9_.-]+$/.test(authorization)||authorization.length>8192)fail(401,"authentication_required");
+  if(!/^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(authorization)||authorization.length>8192)fail(401,"authentication_required");
   const token=authorization.slice(7);
-  const userClient=createClient(url,anonKey,{...opts,global:{headers:{Authorization:authorization}}});
+  const userClient=createClient(url,anonKey,{...opts,global:{headers:{Authorization:authorization},fetch:boundedTransport(url,userFetch,signal)}});
   const auth=await userClient.auth.getUser(token);
-  if(auth.error||!auth.data.user?.id)fail(401,"authentication_required");
+  if(auth.error&&(!auth.error.status||auth.error.status>=500))fail(503,"authentication_unavailable");
+  if(auth.error||!auth.data.user?.id||auth.data.user.is_anonymous===true||!UUID.test(auth.data.user.id))fail(401,"authentication_required");
   const actor=auth.data.user.id;
   const role=checked(await userClient.from("profiles").select("role").eq("id",actor).maybeSingle());
   if(role?.role!=="super_admin")fail(403,"super_admin_required");
@@ -78,15 +111,15 @@ export function createWasmCreativeGateway({url,anonKey,serviceKey,operationSecre
   if(r.data.size>LIMIT||!r.data.size)fail(503,"object_integrity");
   return new Uint8Array(await r.data.arrayBuffer());
  }
- return async request=>{
   try{
+   requireLive(signal);
    const endpoint=new URL(request.url);
    if(endpoint.origin!=="http://127.0.0.1:54323"||endpoint.search)fail(404,"not_found");
-   if(request.headers.has("origin")&&request.headers.get("origin")!==endpoint.origin||request.headers.get("sec-fetch-site")==="cross-site")fail(403,"origin_denied");
+   if(request.headers.has("origin")&&request.headers.get("origin")!==endpoint.origin||(request.headers.has("sec-fetch-site")&&request.headers.get("sec-fetch-site")!=="same-origin"))fail(403,"origin_denied");
    if(request.headers.has("content-encoding")&&request.headers.get("content-encoding")!=="identity")fail(415,"encoding_not_supported");
    if(request.method==="POST"&&endpoint.pathname==="/creatives"){
     const {actor,userClient}=await authenticate(request);
-    const b=parseUpload(await readBounded(request));
+    const b=parseUpload(await readBounded(request,signal));
     const draft=await getDraft(userClient,b.campaignId);
     const id=await operationId(operationSecret,actor,b.campaignId,b.requestId);
     const path=b.campaignId+"/"+id+".png";
@@ -96,12 +129,15 @@ export function createWasmCreativeGateway({url,anonKey,serviceKey,operationSecre
     if(admission.error?.code==="54000")fail(429,"upload_rate_limit");
     if(admission.error?.code==="42501")fail(403,"upload_disabled_or_role");
     if(admission.error||admission.data!==true)fail(503,"admission_unavailable");
+    requireLive(signal);
     let clean;
     try{clean=(await sanitizeRaster(wasmModule,b.bytes,b.size[0],b.size[1],b.mime)).bytes;}
     catch{fail(422,"invalid_image");}
+    requireLive(signal);
     const digest=await hash(clean);
     await authenticate(request);
     // Immutable path, no overwrite. An ambiguous write is reconciled by exact bytes.
+    requireLive(signal);
     if(!prior){
      const upload=await svc.storage.from(BUCKET).upload(path,clean,{contentType:"image/png",upsert:false,cacheControl:"0"});
      if(upload.error){/* May be a lost response or an already uploaded operation. Read back below. */}
@@ -109,6 +145,7 @@ export function createWasmCreativeGateway({url,anonKey,serviceKey,operationSecre
     const stored=await download(path);
     if(!sameBytes(stored,clean))fail(409,"operation_conflict");
     await authenticate(request);
+    requireLive(signal);
     const registration=await svc.rpc("marketing_register_creative",{p_actor:actor,p_campaign:b.campaignId,p_creative:id,
      p_expected_revision:b.expectedRevision,p_device:b.device,p_format:b.format,p_width:b.size[0],p_height:b.size[1],
      p_alt:b.alt,p_mime:"image/png",p_bytes:stored.length,p_checksum:digest});
@@ -119,6 +156,7 @@ export function createWasmCreativeGateway({url,anonKey,serviceKey,operationSecre
      fail(503,"retry_same_request");
     }
     await authenticate(request);
+    requireLive(signal);
     return json(200,registration.data);
    }
    // Non-destructive reconciliation for one persisted draft. Never delete from a read snapshot.
@@ -134,6 +172,7 @@ export function createWasmCreativeGateway({url,anonKey,serviceKey,operationSecre
     const missing=rows.filter(x=>!objectNames.has(x.storage_path)).map(x=>x.id);
     const unregistered=objects.filter(x=>!registered.has(report[1]+"/"+x.name)).length;
     await authenticate(request);
+    requireLive(signal);
     return json(200,{registered:rows.length,unregistered,missing,mode:"read_only_snapshot",deleted:0});
    }
    const match=/^\/creatives\/([0-9a-f-]+)$/.exec(endpoint.pathname);
@@ -146,6 +185,7 @@ export function createWasmCreativeGateway({url,anonKey,serviceKey,operationSecre
     if(stored.length!==row.verified_bytes||await hash(stored)!==row.checksum)fail(503,"object_integrity");
     // Recheck role after the privileged download, before returning bytes.
     await authenticate(request);
+    requireLive(signal);
     return new Response(stored,{headers:{"Content-Type":"image/png","Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'","Cross-Origin-Resource-Policy":"same-origin","Content-Disposition":"inline; filename=creative.png"}});
    }
    fail(404,"not_found");
