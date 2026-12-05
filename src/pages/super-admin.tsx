@@ -1,3 +1,4 @@
+import { MarketingV2ReleaseStatus } from "../components/admin/marketing-v2-release-status";
 import { MarketingV2AdminPreview } from "../components/admin/marketing-v2-admin-preview";
 // src/pages/super-admin.tsx
 import { useState, useEffect } from "react";
@@ -1956,6 +1957,7 @@ export function SuperAdminPage() {
               {!bannersLoading && bannersConfig && (
                 <>
                   {import.meta.env.DEV && <MarketingV2AdminPreview legacy={bannersConfig} />}
+                  {import.meta.env.VITE_MARKETING_V2_ADMIN_READ === "true" && <MarketingV2ReleaseStatus />}
                   <div className="bg-sk-bg-2 border border-sk-border-2 rounded-xl p-5">
                     <div className="flex items-center gap-3 mb-3">
                       <span className="text-lg">🎁</span>
