@@ -33,3 +33,16 @@ no new remote resources. Verifies actual user JWTs (including spoofed user_metad
 admin/non-admin/anon API denials, service-only upload/download, MIME/size enforcement,
 private public-URL denial, and legacy test bucket access. Still not the image decoder,
 trusted registration gateway, or editor; a synthetic one-pixel file tests only Storage.
+
+## Transactional registration candidate
+After the local Storage boundary PASS, a service-only invoker RPC delegates to a private
+SECURITY DEFINER function, with explicit role recheck and profile/campaign row locks.
+It requires canonical UUID object name, matching actual Storage size/MIME metadata,
+validated evidence from the future trusted gateway, current draft revision and audit.
+A retry of the same creative UUID and evidence returns the original receipt; conflicting
+retry, missing object, stale revision and direct user RPC fail. Creative remains unapproved;
+assignments and permissions are untouched. Storage metadata is read, not modified by SQL.
+Real local API test generates a valid synthetic 970x250 PNG and hashes it; tests registration,
+rollback, current role, private reads and idempotency. The test fixture's known dimensions
+are NOT a server decoder. Decoder, bounded HTTP request, authenticated gateway, upload
+reconciliation and preview endpoint still need implementation before editor integration.

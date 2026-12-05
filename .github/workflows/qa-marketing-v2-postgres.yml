@@ -84,7 +84,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$QA_SUPABASE_URL" == "http://127.0.0.1:54321" && "$PGHOST" == "127.0.0.1" && "$PGPORT" == "54322" ]] || exit 1
-          for f in tests/marketing-v2-storage-real-auth-fixture.sql docs/marketing-v2-schema-candidate.sql docs/marketing-v2-draft-writer-candidate.sql docs/marketing-v2-storage-candidate.sql; do
+          for f in tests/marketing-v2-storage-real-auth-fixture.sql docs/marketing-v2-schema-candidate.sql docs/marketing-v2-draft-writer-candidate.sql docs/marketing-v2-storage-candidate.sql docs/marketing-v2-creative-register-candidate.sql; do
             psql -X -v ON_ERROR_STOP=1 -f "$f"
           done
           psql -X -v ON_ERROR_STOP=1 -c "NOTIFY pgrst, 'reload schema';"

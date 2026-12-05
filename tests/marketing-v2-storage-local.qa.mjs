@@ -1,6 +1,7 @@
 // Real local GoTrue/PostgREST/Storage API tests. Never imported by general unit tests.
 import assert from "node:assert/strict";
-import {randomUUID} from "node:crypto";
+import {randomUUID,createHash} from "node:crypto";
+import {deflateSync} from "node:zlib";
 import {createClient} from "@supabase/supabase-js";
 const url=process.env.QA_SUPABASE_URL;
 assert.equal(process.env.GITHUB_ACTIONS,"true","Run only in isolated CI");
@@ -30,8 +31,14 @@ const saved=ok(await admin.rpc("marketing_save_draft",{p_id:null,p_expected_revi
 assert.equal(saved.revision,1);
 denied(await player.rpc("marketing_save_draft",{p_id:null,p_expected_revision:null,p_payload:meta}),"spoofed user_metadata role");
 denied(await anon.rpc("marketing_save_draft",{p_id:null,p_expected_revision:null,p_payload:meta}),"anonymous RPC");
-const path=saved.id+"/"+randomUUID()+".png";
-const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jf2sAAAAASUVORK5CYII=","base64");
+const creativeId=randomUUID(),path=saved.id+"/"+creativeId+".png";
+// Generate a real, deterministic synthetic 970x250 RGB PNG without a new dependency.
+// Fixture knows its dimensions; this is not the future server's untrusted image decoder.
+function crc32(bytes){let c=0xffffffff;for(const b of bytes){c^=b;for(let i=0;i<8;i++)c=(c>>>1)^((c&1)?0xedb88320:0);}return (c^0xffffffff)>>>0;}
+function chunk(name,data){const t=Buffer.from(name),length=Buffer.alloc(4),crc=Buffer.alloc(4);length.writeUInt32BE(data.length);crc.writeUInt32BE(crc32(Buffer.concat([t,data])));return Buffer.concat([length,t,data,crc]);}
+const ihdr=Buffer.alloc(13);ihdr.writeUInt32BE(970);ihdr.writeUInt32BE(250,4);ihdr[8]=8;ihdr[9]=2;
+const png=Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk("IHDR",ihdr),chunk("IDAT",deflateSync(Buffer.alloc((970*3+1)*250))),chunk("IEND",Buffer.alloc(0))]);
+let registered=false;
 const info=ok(await svc.storage.getBucket(bucket),"private bucket");
 assert.equal(info.public,false);
 assert.equal(info.file_size_limit,2097152);
@@ -42,6 +49,35 @@ ok(await svc.storage.from(legacy).upload("qa.png",png,{contentType:"image/png",u
 try{
  const read=ok(await svc.storage.from(bucket).download(path),"service download");
  assert.deepEqual(Buffer.from(await read.arrayBuffer()),png);
+ const adminId=ok(await admin.auth.getUser(),"admin identity").user.id;
+ const playerId=ok(await player.auth.getUser(),"player identity").user.id;
+ const input={p_actor:adminId,p_campaign:saved.id,p_creative:creativeId,p_expected_revision:1,p_device:"desktop",
+  p_format:"billboard",p_width:970,p_height:250,p_alt:"Synthetic QA",p_mime:"image/png",p_bytes:png.length,
+  p_checksum:createHash("sha256").update(png).digest("hex")};
+ for(const [label,c] of [["anon",anon],["player",player],["admin",admin]]){
+  denied(await c.rpc("marketing_register_creative",input),label+" registration RPC");
+ }
+ denied(await svc.rpc("marketing_register_creative",{...input,p_actor:playerId}),"nonadmin actor");
+ denied(await svc.rpc("marketing_register_creative",{...input,p_creative:randomUUID()}),"missing object");
+ denied(await svc.rpc("marketing_register_creative",{...input,p_bytes:png.length-1}),"storage size mismatch");
+ denied(await svc.rpc("marketing_register_creative",{...input,p_expected_revision:2}),"stale campaign revision");
+ const before=ok(await admin.from("marketing_campaigns").select("revision").eq("id",saved.id).single(),"unchanged draft");
+ assert.equal(before.revision,1);
+ const receipt=ok(await svc.rpc("marketing_register_creative",input),"trusted registration");
+ registered=true;
+ assert.deepEqual(receipt,{id:creativeId,campaignRevision:2,creativeRevision:1});
+ assert.deepEqual(ok(await svc.rpc("marketing_register_creative",input),"idempotent retry"),receipt);
+ denied(await svc.rpc("marketing_register_creative",{...input,p_checksum:"0".repeat(64)}),"conflicting retry");
+ const row=ok(await admin.from("marketing_creatives").select("approved,checksum,storage_path,verified_bytes").eq("id",creativeId).single(),"admin metadata");
+ assert.equal(row.approved,false);assert.equal(row.checksum,input.p_checksum);assert.equal(row.storage_path,path);assert.equal(row.verified_bytes,png.length);
+ const rows=ok(await player.from("marketing_creatives").select("id").eq("id",creativeId),"nonadmin metadata filtering");
+ assert.equal(rows.length,0);
+ const campaign=ok(await admin.from("marketing_campaigns").select("status,revision").eq("id",saved.id).single(),"campaign after attachment");
+ assert.deepEqual(campaign,{status:"draft",revision:2});
+ const audit=ok(await admin.from("marketing_change_log").select("action").eq("entity_id",creativeId),"creative audit");
+ assert.deepEqual(audit,[{action:"creative_registered"}]);
+ denied(await admin.rpc("marketing_save_draft",{p_id:saved.id,p_expected_revision:2,p_payload:meta}),"legacy simple writer cannot overwrite advanced draft");
+ console.log("PASS: service-only registration, actual object metadata, optimistic revision, idempotency and audit");
  denied(await svc.storage.from(bucket).upload("bad.svg",Buffer.from("<svg/>"),{contentType:"image/svg+xml",upsert:false}),"bucket MIME enforcement");
  denied(await svc.storage.from(bucket).upload("large.png",Buffer.alloc(2097153),{contentType:"image/png",upsert:false}),"bucket size enforcement");
  for(const [label,client] of [["anon",anon],["player",player],["admin",admin]]){
@@ -64,6 +100,7 @@ try{
  assert.deepEqual(Buffer.from(await legacyRead.arrayBuffer()),png);
  console.log("PASS: real local GoTrue JWT, Storage API privacy, size/MIME limits and legacy isolation");
 }finally{
- ok(await svc.storage.from(bucket).remove([path]),"synthetic cleanup");
+ // A registered object is retained until the disposable local stack is destroyed.
+ if(!registered)ok(await svc.storage.from(bucket).remove([path]),"unregistered synthetic cleanup");
  ok(await svc.storage.from(legacy).remove(["qa.png"]),"legacy cleanup");
 }
