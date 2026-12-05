@@ -46,3 +46,21 @@ Real local API test generates a valid synthetic 970x250 PNG and hashes it; tests
 rollback, current role, private reads and idempotency. The test fixture's known dimensions
 are NOT a server decoder. Decoder, bounded HTTP request, authenticated gateway, upload
 reconciliation and preview endpoint still need implementation before editor integration.
+
+## Isolated decoder / gateway candidate
+Uses a local-only Node Request/Response handler and Python Pillow 13.0.0 locked to
+CPython 3.12 Linux x64 wheel SHA-256 (PyPI). No frontend dependency, remote resource,
+HTTP listener, deployment or production runtime choice. Restrict decode to declared PNG,
+JPEG or WebP, exact dimensions, single frame, bounded input and pixels, verify and full
+load, reconstruct RGBA PNG without metadata; reject non-normalized EXIF orientation.
+Separate subprocess, 256 MiB address-space / CPU and wall limits, sanitized environment.
+Not a complete production sandbox; deployment/runtime security still requires approval.
+Gateway verifies real JWT and current profile, caps request, derives operation UUID from
+server secret plus actor/campaign/request UUID, never overwrites objects, compares actual
+stored bytes, calls service-only transactional RPC. Failed/ambiguous operations keep
+unregistered objects private; no deletion until explicit reconciliation. Stable secret
+must be retained across retries in future production. Preview via bearer auth, no-store,
+checksum verification, no signed URL. Current tests exercise handler directly (not HTTP
+transport or UI); no network-facing service enabled. Canonical PNG means input JPEG/WebP
+are normalized, not preserved byte-for-byte. Future work: orphan reconciliation, HTTP
+transport hardening and runtime choice, advanced editor and UI tests. No publish.

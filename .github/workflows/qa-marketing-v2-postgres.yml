@@ -6,6 +6,8 @@ on:
       - 'docs/marketing-v2-*.sql'
       - 'tests/marketing-v2-*.sql'
       - 'src/lib/marketing-v2/**'
+      - 'scripts/marketing-v2-local/**'
+      - 'tests/marketing-v2-*.qa.mjs'
       - '.github/workflows/qa-marketing-v2-postgres.yml'
   workflow_dispatch:
 permissions:
@@ -46,6 +48,16 @@ jobs:
             sudo apt-get update -qq
             sudo apt-get install -y postgresql-client
           fi
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install hash-pinned decoder in isolated venv
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/marketing-decoder"
+          "$RUNNER_TEMP/marketing-decoder/bin/python" -m pip install --require-hashes --only-binary=:all: --no-deps -r scripts/marketing-v2-local/requirements.txt
+          echo "QA_MARKETING_PYTHON=$RUNNER_TEMP/marketing-decoder/bin/python" >> "$GITHUB_ENV"
       - name: Start unlinked disposable Auth, REST and Storage
         shell: bash
         run: |
@@ -90,6 +102,7 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -c "NOTIFY pgrst, 'reload schema';"
           sleep 2
           node tests/marketing-v2-storage-local.qa.mjs
+          node tests/marketing-v2-gateway-local.qa.mjs
       - name: Stop disposable local services and remove local credentials
         if: always()
         shell: bash
