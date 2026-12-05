@@ -68,7 +68,7 @@ try{
  async function shot(name,width,height,mobile){
   await cdp("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile});await wait(250);
   assert.equal(await evaluate("document.documentElement.scrollWidth<=innerWidth+1"),true,name+" layout overflow");
-  await evaluate("document.querySelector('img[alt=\"Synthetic image\"]')?.scrollIntoView({block:'center'})");await wait(300);
+  await evaluate(`document.querySelector('img[alt^="Synthetic image"]')?.scrollIntoView({block:'center'})`);await wait(300);
   const s=await cdp("Page.captureScreenshot",{format:"png",captureBeyondViewport:false});
   writeFileSync(join(artifacts,name+".png"),Buffer.from(s.data,"base64"));
  }
@@ -76,9 +76,9 @@ try{
  assert.equal(await evaluate("document.querySelector(\'input[type=file]\').value"),"");
  await cdp("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true});
  await set("Dispositivo","mobile");await set("Texto alternativo","Synthetic image mobile");
- const mobileDoc=await cdp("DOM.getDocument"),mobileInput=await cdp("DOM.querySelector",{nodeId:mobileDoc.root.nodeId,selector:\'input[type="file"]\'});
- await cdp("DOM.setFileInputFiles",{nodeId:mobileInput.nodeId,files:[mobileFile]});await click("Guardar creatividad privada");await has("Revisión 3");await click("Previsualizar v3");await has("Vista previa privada");
- await eventually(()=>evaluate("document.querySelector(\'img[alt=\\\"Synthetic image mobile\\\"]\')?.naturalWidth===640"),"Native mobile preview");
+ const mobileDoc=await cdp("DOM.getDocument"),mobileInput=await cdp("DOM.querySelector",{nodeId:mobileDoc.root.nodeId,selector:'input[type="file"]'});
+ await cdp("DOM.setFileInputFiles",{nodeId:mobileInput.nodeId,files:[mobileFile]});await click("Guardar creatividad privada");await has("Creatividad privada guardada. Revisión 3.");await click("Previsualizar v3");await has("Vista previa privada");
+ await eventually(()=>evaluate(`document.querySelector('img[alt="Synthetic image mobile"]')?.naturalWidth===640`),"Native mobile preview");
  await shot("editor-mobile",390,844,true);
  const campaign=ok(await admin.c.from("marketing_campaigns").select("id,revision").eq("title","QA browser draft").single());assert.equal(campaign.revision,3);
  await cdp("Page.navigate",{url:route});await has("Centro de promociones V2 · Editor persistente");await click("Consultar catálogo");await has("Catálogo consultado");

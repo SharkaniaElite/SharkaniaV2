@@ -48,6 +48,7 @@ jobs:
         run: |
           set -euo pipefail
           npm ci
+          node --check tests/marketing-v2-browser-local.qa.mjs
           if ! command -v psql >/dev/null 2>&1; then
             sudo apt-get update -qq
             sudo apt-get install -y postgresql-client
