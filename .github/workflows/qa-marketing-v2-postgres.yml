@@ -31,5 +31,5 @@ jobs:
           PG_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           set -euo pipefail
-          cat tests/marketing-v2-postgres-fixture.sql docs/marketing-v2-schema-candidate.sql docs/marketing-v2-draft-writer-candidate.sql tests/marketing-v2-postgres-smoke.sql |
+          cat tests/marketing-v2-postgres-fixture.sql docs/marketing-v2-schema-candidate.sql docs/marketing-v2-draft-writer-candidate.sql tests/marketing-v2-postgres-smoke.sql tests/marketing-v2-storage-fixture.sql docs/marketing-v2-storage-candidate.sql tests/marketing-v2-storage-smoke.sql |
             docker exec -i "$PG_CONTAINER" psql -U postgres -d marketing_v2_test -v ON_ERROR_STOP=1

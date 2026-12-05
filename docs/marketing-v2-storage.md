@@ -1,0 +1,27 @@
+# Marketing V2 / 3B.1 — private storage boundary
+2026-12-05. Isolated SQL candidate; no migration or production resource.
+Based on validated PR #118 head 03a8015f; earlier draft writer is preserved.
+
+- Bucket marketing-v2-drafts, private, max 2 MiB, PNG/JPEG/WebP only.
+- Restrictive policies for storage.objects and storage.buckets block all client access,
+  including direct super-admin downloads, signed URLs, uploads and moves.
+  Other buckets remain unchanged. Service-role bypass is a server-only trust boundary.
+- Metadata requires SHA-256, byte count, MIME, verifier and timestamp, alt, canonical
+  campaign UUID/creative UUID path; existing dimension constraints still apply.
+  No creative write grants or registration RPC; existing rows/name collisions fail closed.
+- SQL tests run with synthetic storage tables and deliberately broad legacy policy.
+  They do not validate the actual Storage API, GoTrue, HTTP uploads or decoded images.
+- Future server must authenticate with getUser and check current super-admin profile,
+  reject non-draft or stale revision, bound request and pixel count before decoding,
+  reject unsupported/animated/malformed files, decode full image and sanitize metadata,
+  hash actual stored bytes, allocate UUID path server-side, upload without upsert,
+  register evidence and audit in one DB transaction with optimistic revision.
+  On ambiguous network failure reconcile by server-generated operation ID; never delete
+  an object that a committed creative references. Quarantine unreachable objects and
+  reconcile them without public access. Preview via authenticated server response,
+  no-store and correct MIME; no direct client or public URLs. Never trust client checksum.
+- No production runtime or decoder dependency selected in this increment.
+  Next: choose/test decoder, server gateway, actual local Supabase Auth/Storage tests;
+  only then advanced editor and import/visual QA. No real files or player data.
+- References: https://supabase.com/docs/guides/storage/security/access-control
+  and https://supabase.com/docs/guides/storage/buckets/fundamentals.
