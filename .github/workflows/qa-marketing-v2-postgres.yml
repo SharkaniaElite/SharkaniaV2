@@ -110,6 +110,15 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f tests/marketing-v2-browser-fixture.sql
           sleep 2
           QA_MARKETING_SCREENSHOTS="$RUNNER_TEMP/marketing-v2-screenshots" node tests/marketing-v2-browser-local.qa.mjs
+      - name: Verify production build omits DEV marketing editor and gateway
+        shell: bash
+        run: |
+          set -euo pipefail
+          VITE_MARKETING_V2_DRAFTS=true VITE_MARKETING_V2_ADVANCED=true VITE_SUPABASE_URL=http://127.0.0.1:54321 VITE_SUPABASE_ANON_KEY="$QA_SUPABASE_ANON_KEY" npx vite build --outDir "$RUNNER_TEMP/marketing-v2-prod-build" >"$RUNNER_TEMP/marketing-v2-prod-build.log" 2>&1
+          if grep -R -l -F -e "Centro de promociones V2 · Editor persistente" -e "/__marketing-v2" -e "marketing_register_creative" "$RUNNER_TEMP/marketing-v2-prod-build/assets" --include='*.js'; then
+            echo "DEV marketing code leaked to production JS"; exit 1
+          fi
+          echo "PASS: production JS excludes DEV marketing editor and gateway"
       - name: Retain synthetic desktop and mobile screenshots
         if: always()
         uses: actions/upload-artifact@v4

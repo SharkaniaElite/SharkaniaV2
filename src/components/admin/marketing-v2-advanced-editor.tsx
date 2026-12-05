@@ -11,13 +11,15 @@ const action="rounded-lg border border-sk-border-2 px-3 py-2 text-sm text-sk-acc
 const fresh=():EditorDraft=>newDraft(crypto.randomUUID());
 const fields=[["title","Título"],["summary","Resumen factual"],["sourceUrl","Fuente oficial HTTPS"],["destinationUrl","Destino HTTPS"],["startsAt","Inicio oficial UTC (ISO)"],["endsAt","Fin oficial UTC (ISO)"],["reviewDueAt","Próxima revisión UTC (ISO)"]] as const;
 const stateLabels={draft:"Borrador",paused:"Pausada",archived:"Archivada"};
+const formatLabels:Record<Format,string>={billboard:"Editorial horizontal",compact:"Compacto",rectangle:"Rectángulo lateral",card:"Tarjeta"};
+const deviceLabels:Record<Device,string>={desktop:"Escritorio",mobile:"Móvil"};
 export function MarketingV2AdvancedEditor(){
  const [draft,setDraft]=useState<EditorDraft>(fresh),[catalog,setCatalog]=useState<EditorDraft[]>([]),[partners,setPartners]=useState<Partner[]>([]);
  const [pieces,setPieces]=useState<Piece[]>([]),[dirty,setDirty]=useState(false),[busy,setBusy]=useState(false),[conflict,setConflict]=useState(false);
  const [message,setMessage]=useState(""),[reason,setReason]=useState(""),[alt,setAlt]=useState(""),[file,setFile]=useState<File|null>(null);
  const [device,setDevice]=useState<Device>("desktop"),[format,setFormat]=useState<Format>("billboard");
  const [preview,setPreview]=useState<{url:string;piece:Piece}|null>(null),[pending,setPending]=useState<Upload|null>(null);
- const mounted=useRef(true),locked=useRef(false),epoch=useRef(0);
+ const mounted=useRef(true),locked=useRef(false),epoch=useRef(0),fileInput=useRef<HTMLInputElement>(null);
  useEffect(()=>{
   mounted.current=true;
   const {data}=supabase.auth.onAuthStateChange((event)=>{
@@ -33,7 +35,7 @@ export function MarketingV2AdvancedEditor(){
   finally{locked.current=false;if(mounted.current)setBusy(false);}
  }
  function edit(patch:Partial<EditorDraft>){if(!busy&&!pending&&draft.status==="draft"){setDraft(d=>({...d,...patch}));setDirty(true);}}
- function reset(next:EditorDraft){setDraft(next);setDirty(false);setConflict(false);setPreview(null);setPieces([]);setFile(null);setPending(null);setAlt("");setReason("");}
+ function reset(next:EditorDraft){setDraft(next);setDirty(false);setConflict(false);setPreview(null);setPieces([]);setFile(null);if(fileInput.current)fileInput.current.value="";setPending(null);setAlt("");setReason("");}
  function duplicate(){const next={...fresh(),title:draft.title+" (copia)",partner:draft.partner,summary:draft.summary,sourceUrl:draft.sourceUrl,destinationUrl:draft.destinationUrl};reset(next);setDirty(true);setMessage("Copia local sin imágenes, vigencia, ubicaciones ni aprobaciones.");}
  async function refresh(){await run(async current=>{const [p,c]=await Promise.all([readPartners(),readEditorDrafts()]);if(current()){setPartners(p);setCatalog(old=>[...c,...old.filter(x=>!x.persistedId)]);setMessage("Catálogo consultado; cambios abiertos conservados.");}});}
  async function open(id:string,keepCopy=false){await run(async current=>{
@@ -48,7 +50,7 @@ export function MarketingV2AdvancedEditor(){
   const input=pending??(file?await makeUpload(draft,file,device,format,alt):null);if(!input)throw new Error("Selecciona un archivo.");if(!current())return;
   setPending(input);const r=await uploadPiece(input);if(!current())return;
   // Receipt is durable; clear pending before any independent listing error.
-  setDraft(d=>({...d,revision:r.campaignRevision}));setPending(null);setFile(null);setAlt("");setConflict(false);
+  setDraft(d=>({...d,revision:r.campaignRevision}));setPending(null);setFile(null);if(fileInput.current)fileInput.current.value="";setAlt("");setConflict(false);
   const list=await readPieces(input.campaignId);if(current()){setPieces(list);setMessage("Creatividad privada guardada. Revisión "+r.campaignRevision+".");}
  });}
  async function show(piece:Piece){await run(async current=>{const blob=await previewPiece(piece.id);if(current()){setPreview({url:URL.createObjectURL(blob),piece});setMessage("Vista previa privada, sin enlace comercial.");}});}
@@ -56,7 +58,7 @@ export function MarketingV2AdvancedEditor(){
  const [width,height]=CREATIVE_SIZES[format][device];
  const editable=!busy&&!pending&&draft.status==="draft",saved=!!draft.persistedId&&!dirty&&!conflict;
  return <section className="min-w-0 space-y-5 rounded-xl border border-sk-border-2 bg-sk-bg-2 p-4 sm:p-6" aria-label="Editor avanzado V2">
-  <header><h2 className="text-xl font-bold text-sk-text-1">Centro de promociones V2 · Editor persistente</h2><p className="text-sm text-sk-text-3">Entorno local aislado · publicación desactivada · solo datos de prueba.</p></header>
+  <header><h2 className="text-xl font-bold text-sk-text-1">Centro de promociones V2 · Editor persistente</h2><p className="text-sm text-sk-text-2">Entorno local aislado · publicación desactivada · solo datos de prueba.</p></header>
   <div className="flex flex-wrap gap-2">
    <button className={action} disabled={busy||!!pending} onClick={()=>void refresh()}>Consultar catálogo</button>
    <button className={action} disabled={busy||!!pending||dirty} onClick={()=>reset(fresh())}>Nuevo borrador</button>
@@ -78,19 +80,19 @@ export function MarketingV2AdvancedEditor(){
    {conflict&&draft.persistedId&&<button className={action} disabled={busy||!!pending} onClick={()=>void open(draft.persistedId!,true)}>Conservar copia y recargar revisión</button>}
   </div>
   <div className="border-t border-sk-border-2 pt-4 space-y-3">
-   <h3 className="font-bold text-sk-text-1">Biblioteca privada · {pieces.length} versiones</h3>
+   <h3 className="font-bold text-sk-text-1">Biblioteca privada · {pieces.length} {pieces.length===1?"versión":"versiones"}</h3>
    <div className="grid gap-2 sm:grid-cols-2"><label className="text-sm text-sk-text-1">Dispositivo<select className={field} value={device} disabled={!editable} onChange={e=>setDevice(e.target.value as Device)}><option value="desktop">Escritorio</option><option value="mobile">Móvil</option></select></label>
-   <label className="text-sm text-sk-text-1">Formato<select className={field} disabled={!editable} value={format} onChange={e=>setFormat(e.target.value as Format)}>{Object.keys(CREATIVE_SIZES).map(f=><option key={f}>{f}</option>)}</select></label></div>
-   <label className="block text-sm text-sk-text-1">Archivo · {width} × {height}<input className={field} type="file" accept="image/png,image/jpeg,image/webp" disabled={!editable||!saved} onChange={e=>setFile(e.target.files?.[0]??null)}/></label>
+   <label className="text-sm text-sk-text-1">Formato<select className={field} disabled={!editable} value={format} onChange={e=>setFormat(e.target.value as Format)}>{(Object.keys(CREATIVE_SIZES) as Format[]).map(f=><option key={f} value={f}>{formatLabels[f]}</option>)}</select></label></div>
+   <label className="block text-sm text-sk-text-1">Archivo · {width} × {height}<input ref={fileInput} className={field} type="file" accept="image/png,image/jpeg,image/webp" disabled={!editable||!saved} onChange={e=>setFile(e.target.files?.[0]??null)}/></label>
    <label className="block text-sm text-sk-text-1">Texto alternativo<input className={field} disabled={!editable||!saved} maxLength={300} value={alt} onChange={e=>setAlt(e.target.value)}/></label>
    <div className="flex flex-wrap gap-2"><button className={action} disabled={busy||(!pending&&(!saved||!editable||!file||!alt.trim()))} onClick={()=>void upload()}>{pending?"Reintentar la misma subida":"Guardar creatividad privada"}</button>
-    {pending&&<button className={action} disabled={busy} onClick={()=>{setPending(null);setFile(null);setConflict(true);setMessage("Operación abandonada localmente; puede quedar un archivo privado sin registro. Consulta la versión y conciliación.");}}>Abandonar reintento</button>}
+    {pending&&<button className={action} disabled={busy} onClick={()=>{setPending(null);setFile(null);if(fileInput.current)fileInput.current.value="";setConflict(true);setMessage("Operación abandonada localmente; puede quedar un archivo privado sin registro. Consulta la versión y conciliación.");}}>Abandonar reintento</button>}
     <button className={action} disabled={busy||!draft.persistedId||draft.status!=="draft"} onClick={()=>void run(async current=>{const r=await reconcileDraft(draft.persistedId!);if(current())setMessage("Conciliación: "+r.registered+" registradas, "+r.unregistered+" sin registro, "+r.missing.length+" faltantes. No se eliminó nada.");})}>Conciliar archivos</button></div>
-   <ul className="space-y-2">{pieces.map(p=><li key={p.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sk-border-2 p-2 text-sm text-sk-text-1"><span className="min-w-0 break-words">v{p.version} · {p.device} · {p.format} · {p.width}×{p.height} · {p.alt}</span><button className={action} disabled={busy||draft.status!=="draft"} onClick={()=>void show(p)}>Previsualizar v{p.version}</button></li>)}</ul>
+   <ul className="space-y-2">{pieces.map(p=><li key={p.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sk-border-2 p-2 text-sm text-sk-text-1"><span className="min-w-0 break-words">v{p.version} · {deviceLabels[p.device]} · {formatLabels[p.format]} · {p.width}×{p.height} · {p.alt}</span><button className={action} disabled={busy||draft.status!=="draft"} onClick={()=>void show(p)}>Previsualizar v{p.version}</button></li>)}</ul>
    {preview&&<div className="mx-auto overflow-hidden rounded-lg border border-sk-border-2" style={{maxWidth:preview.piece.device==="mobile"?360:preview.piece.width}}><img className="block w-full h-auto" src={preview.url} width={preview.piece.width} height={preview.piece.height} alt={preview.piece.alt}/><p className="p-2 text-sm text-sk-text-1">SIMULACIÓN · sin enlace activo</p></div>}
   </div>
   <div className="border-t border-sk-border-2 pt-4 space-y-2"><h3 className="font-bold text-sk-text-1">Revisión y estado</h3>
-   <ul className="text-sm text-sk-text-3">{draftIssues({...draft,status:"draft"}).map(i=><li key={i}>{i}</li>)}</ul>
+   <ul className="text-sm text-sk-text-2">{draftIssues({...draft,status:"draft"}).map(i=><li key={i}>{i}</li>)}</ul>
    <label className="block text-sm text-sk-text-1">Motivo de pausa o archivo<input className={field} maxLength={500} value={reason} disabled={busy||!!pending||!saved||draft.status==="archived"} onChange={e=>setReason(e.target.value)}/></label>
    <div className="flex flex-wrap gap-2"><button className={action} disabled={busy||!!pending||!saved||!reason.trim()||draft.status!=="draft"} onClick={()=>void stop("paused")}>Pausar</button><button className={action} disabled={busy||!!pending||!saved||!reason.trim()||draft.status==="archived"} onClick={()=>void stop("archived")}>Archivar</button></div>
   </div>

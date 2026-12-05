@@ -23,9 +23,10 @@ async function identity(role){
 const admin=await identity("super_admin"),player=await identity("player");
 const root=mkdtempSync(join(tmpdir(),"marketing-v2-browser-")),artifacts=process.env.QA_MARKETING_SCREENSHOTS??join(root,"screens");
 mkdirSync(artifacts,{recursive:true});
-const file=join(root,"creative.png");
+const file=join(root,"creative.png"),mobileFile=join(root,"creative-mobile.png");
 const image=spawnSync(python,["-c","from PIL import Image;import sys;Image.new('RGB',(970,250),(28,120,140)).save(sys.argv[1])",file]);
 assert.equal(image.status,0);
+assert.equal(spawnSync(python,["-c","from PIL import Image;import sys;Image.new(\'RGB\',(640,200),(28,120,140)).save(sys.argv[1])",mobileFile]).status,0);
 process.env.VITE_SUPABASE_URL=url;process.env.VITE_SUPABASE_ANON_KEY=anonKey;
 process.env.VITE_MARKETING_V2_DRAFTS="true";process.env.VITE_MARKETING_V2_ADVANCED="true";
 const {createServer}=await import("vite");
@@ -71,20 +72,27 @@ try{
   const s=await cdp("Page.captureScreenshot",{format:"png",captureBeyondViewport:false});
   writeFileSync(join(artifacts,name+".png"),Buffer.from(s.data,"base64"));
  }
- await shot("editor-desktop",1440,1000,false);await shot("editor-mobile",390,844,true);
- const campaign=ok(await admin.c.from("marketing_campaigns").select("id,revision").eq("title","QA browser draft").single());assert.equal(campaign.revision,2);
+ await shot("editor-desktop",1440,1000,false);
+ assert.equal(await evaluate("document.querySelector(\'input[type=file]\').value"),"");
+ await cdp("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true});
+ await set("Dispositivo","mobile");await set("Texto alternativo","Synthetic image mobile");
+ const mobileDoc=await cdp("DOM.getDocument"),mobileInput=await cdp("DOM.querySelector",{nodeId:mobileDoc.root.nodeId,selector:\'input[type="file"]\'});
+ await cdp("DOM.setFileInputFiles",{nodeId:mobileInput.nodeId,files:[mobileFile]});await click("Guardar creatividad privada");await has("Revisión 3");await click("Previsualizar v3");await has("Vista previa privada");
+ await eventually(()=>evaluate("document.querySelector(\'img[alt=\\\"Synthetic image mobile\\\"]\')?.naturalWidth===640"),"Native mobile preview");
+ await shot("editor-mobile",390,844,true);
+ const campaign=ok(await admin.c.from("marketing_campaigns").select("id,revision").eq("title","QA browser draft").single());assert.equal(campaign.revision,3);
  await cdp("Page.navigate",{url:route});await has("Centro de promociones V2 · Editor persistente");await click("Consultar catálogo");await has("Catálogo consultado");
  await set("Campañas guardadas",campaign.id);await has("Versión guardada consultada");await click("Previsualizar v2");await has("Vista previa privada");
  const payload={title:"Concurrent server edit",partner:"wptglobal",summary:"",sourceUrl:"",destinationUrl:"",startsAt:"",endsAt:"",reviewDueAt:"",placements:[]};
- assert.equal(ok(await admin.c.rpc("marketing_save_advanced_draft",{p_id:campaign.id,p_expected_revision:2,p_payload:payload})).revision,3);
+ assert.equal(ok(await admin.c.rpc("marketing_save_advanced_draft",{p_id:campaign.id,p_expected_revision:3,p_payload:payload})).revision,4);
  await set("Título","Unsaved local edit");await click("Guardar borrador");await has("Conflicto de revisión");
  await click("Conservar copia y recargar revisión");await has("Versión guardada abierta");assert.equal(await evaluate("[...document.querySelectorAll('option')].some(o=>o.textContent.includes('Unsaved local edit (copia de conflicto)'))"),true);
  await click("Consultar catálogo");await has("Catálogo consultado");assert.equal(await evaluate("[...document.querySelectorAll('option')].some(o=>o.textContent.includes('Unsaved local edit (copia de conflicto)'))"),true);
  await click("Simular importación");await has("Simulación terminada");await has("0 escrituras · 0 aprobadas");
- const after=ok(await admin.c.from("marketing_campaigns").select("revision,status").eq("id",campaign.id).single());assert.deepEqual(after,{revision:3,status:"draft"});
+ const after=ok(await admin.c.from("marketing_campaigns").select("revision,status").eq("id",campaign.id).single());assert.deepEqual(after,{revision:4,status:"draft"});
  await set("Motivo de pausa o archivo","Synthetic QA pause");await click("Pausar");await has("Estado: Pausada");await set("Motivo de pausa o archivo","Synthetic QA archive");await click("Archivar");await has("Estado: Archivada");
- const end=ok(await admin.c.from("marketing_campaigns").select("revision,status").eq("id",campaign.id).single());assert.deepEqual(end,{revision:5,status:"archived"});
- assert.equal(ok(await admin.c.from("marketing_creatives").select("id").eq("campaign_id",campaign.id)).length,1);
+ const end=ok(await admin.c.from("marketing_campaigns").select("revision,status").eq("id",campaign.id).single());assert.deepEqual(end,{revision:6,status:"archived"});
+ assert.equal(ok(await admin.c.from("marketing_creatives").select("id").eq("campaign_id",campaign.id)).length,2);
  console.log("PASS: real Chromium admin/normal/anon guard, save, upload, reload, preview, conflict copy, dry-run, pause/archive, desktop/mobile layout");
 }finally{
  if(socket)socket.close();if(chrome){chrome.kill("SIGTERM");await wait(300);}
