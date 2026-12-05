@@ -15,8 +15,20 @@ test("dry-run preserves all inputs, slots, overrides, promotions and exclusive s
  assert.equal(r.rows.find(x=>x.id==="floating:configured").legacyEnabled,false);
  assert.equal(r.rows.find(x=>x.id==="ignition:p2").exclusive,true);
 });
-test("static legacy sources still exactly match immutable recorded blobs",()=>{
- for(const s of STATIC_LEGACY_SOURCES){const raw=readFileSync(new URL("../"+s.path,import.meta.url));const hash=createHash("sha1").update("blob "+raw.length+"\0").update(raw).digest("hex");assert.equal(hash,s.blob,s.path);for(const marker of s.markers)assert.ok(raw.toString("utf8").includes(marker),s.path+":"+marker);}
+// Original manifest stays immutable. main advanced independently to a verified Rumble-only
+// revision of blog-post.tsx; its exact blob is compatible, not a wildcard for future changes.
+// Both historical branch and pull_request merge checkout must pass; all markers/excerpts still checked.
+const VERIFIED_COMPATIBLE_SOURCE_BLOBS={
+ "src/pages/blog-post.tsx":{original:"e935d54f8d2725caf65d2b0dadb9782ef39674a2",commit:"8d38c27cb53ef201112bba2c42a70aa18396c639",blob:"f80d6f0c878331d9bd5f8568ab9c3186243d769e"}
+};
+test("static legacy sources exactly match immutable recorded blobs or separately verified compatible revision",()=>{
+ for(const s of STATIC_LEGACY_SOURCES){
+  const raw=readFileSync(new URL("../"+s.path,import.meta.url)),hash=createHash("sha1").update("blob "+raw.length+"\0").update(raw).digest("hex");
+  const compatible=VERIFIED_COMPATIBLE_SOURCE_BLOBS[s.path];
+  if(compatible)assert.equal(s.blob,compatible.original,s.path+": historical provenance");
+  assert.ok(hash===s.blob||(compatible&&hash===compatible.blob),s.path+": unverified source blob "+hash);
+  for(const marker of s.markers)assert.ok(raw.toString("utf8").includes(marker),s.path+":"+marker);
+ }
 });
 
 test("every hardcoded variant preserves an exact source excerpt and remains blocked",()=>{
