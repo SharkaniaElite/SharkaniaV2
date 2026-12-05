@@ -76,6 +76,50 @@ try{
  assert.equal(await pausedDuringDownload(path,"desktop",{},piece),null);assert.equal(await gate(path,"desktop",{},piece),null);
  owner(["-c","update marketing_v2_private.publication_control set emergency_off=false"]);
  console.log("PASS: real private asset bytes, service-only proof, selected ID, hash, device/path, no-store and revoke during download");
+
+ // 6E evidence-bound server read against real local Auth, PostgREST and private Storage.
+ // The age, territory and consents are deliberately synthetic; Auth proves only identity.
+ const evidenceProjection=load("evidence-projection",{"page-projection":load("page-projection",{core,"page-routes":routes})});
+ const gateModule=load("page-asset-gate",{"page-projection":load("page-projection",{core,"page-routes":routes})});
+ const {createBoundedEvidenceProjection,createBoundedEvidenceAssetGate}=await import(load("evidence-bound-io",{"evidence-projection":evidenceProjection,"page-asset-gate":gateModule}));
+ const {createAudienceEvidenceReader}=await import(load("audience-evidence"));
+ const user=ok(await player.auth.getUser()).user,handle={opaque:Symbol("local session")};
+ const issuers=["qa-only"],policy={territories:[{countryCode:"XY",scope:"location_and_residence",minAge:21}],sessionIssuers:issuers,ageIssuers:issuers,locationIssuers:issuers,residenceIssuers:issuers,consentIssuers:issuers,displayVersion:"d1",measurementVersion:"m1"};
+ let display=true,measurement=true,contentChanged=false;
+ const source={now:providers.now,read:async(h,signal)=>{
+  if(h!==handle||signal.aborted)return null;
+  const current=ok(await player.auth.getUser()).user;if(signal.aborted||current.id!==user.id)return null;
+  const bound={sessionId:current.id,issuer:"qa-only",issuedAt:new Date(Date.now()-1000).toISOString(),expiresAt:new Date(Date.now()+60000).toISOString(),revokedAt:null};
+  return {session:{...bound,active:true},age:{...bound,threshold:21},location:{...bound,countryCode:"XY",networkRisk:"clear"},residence:{...bound,countryCode:"XY"},display:{...bound,purpose:"commercial_display",version:"d1",granted:display},measurement:{...bound,purpose:"commercial_measurement",version:"m1",granted:measurement}};
+ }};
+ const reader=createAudienceEvidenceReader(source,policy);
+ const ep={...providers,readAudience:reader.readAudience,readContent:async()=>({path,family:"article",contentId:contentChanged?"other":"qa-post",category:"Noticias",sponsorship:{kind:"none"},articleLength:"long",validUntil:new Date(Date.now()+60000).toISOString()})};
+ const bounded=createBoundedEvidenceProjection(config,ep),assetBounded=createBoundedEvidenceAssetGate(config,{...ep,readProof,downloadPrivate});
+ const r0=reads;
+ assert.equal((await bounded(path,"desktop",handle)).pieces.length,1);assert.equal(reads,r0+1);
+ const asset0=await assetBounded(path,"desktop",handle,piece);assert.ok(asset0);assert.deepEqual(Buffer.from(asset0.bytes),bytes);
+ assert.equal((await bounded(path,"desktop",{countryCode:"XY",verifiedAgeThreshold:99})).pieces.length,0);
+ const deniedCount=downloads;display=false;
+ assert.equal(await assetBounded(path,"desktop",handle,piece),null);assert.equal(downloads,deniedCount);display=true;
+ const revokeDuringSnapshot=createBoundedEvidenceProjection(config,{...ep,readSnapshot:async s=>{const v=await readSnapshot(s);display=false;return v;}});
+ assert.equal((await revokeDuringSnapshot(path,"desktop",handle)).pieces.length,0);display=true;
+ const changeDuringSnapshot=createBoundedEvidenceProjection(config,{...ep,readSnapshot:async s=>{const v=await readSnapshot(s);contentChanged=true;return v;}});
+ assert.equal((await changeDuringSnapshot(path,"desktop",handle)).pieces.length,0);contentChanged=false;
+ const revokeDuringBytes=createBoundedEvidenceAssetGate(config,{...ep,readProof,downloadPrivate:async p=>{const v=await downloadPrivate(p);display=false;return v;}});
+ assert.equal(await revokeDuringBytes(path,"desktop",handle,piece),null);display=true;
+ let proofReads=0;
+ const revokeAfterProof=createBoundedEvidenceAssetGate(config,{...ep,readProof:async(s,id)=>{const v=await readProof(s,id);if(++proofReads===2)display=false;return v;},downloadPrivate});
+ assert.equal(await revokeAfterProof(path,"desktop",handle,piece),null);assert.equal(proofReads,2);display=true;
+ assert.ok(await reader.readMeasurement(handle));measurement=false;assert.equal(await reader.readMeasurement(handle),null);assert.equal((await bounded(path,"desktop",handle)).pieces.length,1);
+ // Short deterministic watchdog tests use immediate synthetic evidence and a deliberately stalled read.
+ const immediate={...ep,readAudience:async()=>({countryCode:"XY",verifiedAgeThreshold:21,validUntil:new Date(Date.now()+60000).toISOString()})};
+ let resume,lateReads=0;
+ const stalled=createBoundedEvidenceProjection(config,{...immediate,readContent:()=>new Promise(r=>{resume=r;}),readSnapshot:async()=>{lateReads++;return null;}},40);
+ assert.equal((await stalled(path,"desktop",handle)).pieces.length,0);assert.equal(typeof resume,"function");
+ resume(await ep.readContent());await new Promise(r=>setTimeout(r,10));assert.equal(lateReads,0);
+ const stalledSnapshot=createBoundedEvidenceProjection(config,{...immediate,readSnapshot:()=>new Promise(()=>{})},40);
+ assert.equal((await stalledSnapshot(path,"desktop",handle)).pieces.length,0);
+ console.log("PASS: 6E evidence bound to local Auth, real SQL and private Storage; consent and content revocation, final proof recheck, total read deadline and late result denial");
  // Synthetic mobile image and actual shared page/asset HTTP + browser harness.
  const mobile=join(root,"mobile.png");
  assert.equal(spawnSync(process.env.QA_MARKETING_PYTHON,["-c","from PIL import Image;import sys;Image.new('RGB',(640,200),(36,110,130)).save(sys.argv[1])",mobile]).status,0);

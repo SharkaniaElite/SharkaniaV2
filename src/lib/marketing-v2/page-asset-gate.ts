@@ -32,12 +32,12 @@ export type AssetResult={bytes:Uint8Array;mime:AssetProof["mime"];cacheControl:"
  * Resolve once per page render. A separate image request reauthorizes before and after download.
  * No already-served bytes can be retroactively recalled; no cache or signed URL is issued.
  */
-export function createIsolatedAssetGate<Handle>(config:IsolatedConfig,providers:AssetProviders<Handle>){
+export function createIsolatedAssetGate<Handle>(config:IsolatedConfig,providers:AssetProviders<Handle>,projectionFactory:typeof createIsolatedPageProjection=createIsolatedPageProjection){
  return async(path:string,device:Device,handle:Handle,id:string):Promise<AssetResult|null>=>{
   if(typeof window!=="undefined"||config.mode!=="isolated"||!uuid(id)||config.enabled!==true||config.emergencyOff!==false)return null;
   async function authorize(){
    const state:{scope?:QueryScope}={};
-   const projection=await createIsolatedPageProjection(config,{...providers,readSnapshot:async scope=>{state.scope=scope;return providers.readSnapshot(scope);}})(path,device,handle);
+   const projection=await projectionFactory(config,{...providers,readSnapshot:async scope=>{state.scope=scope;return providers.readSnapshot(scope);}})(path,device,handle);
    const selected=projection.pieces.filter(x=>x.creativeId===id);
    if(!state.scope||selected.length!==1||!selected[0]||!projection.validUntil)return null;
    const proof=parseProof(await providers.readProof(state.scope,id),id);
