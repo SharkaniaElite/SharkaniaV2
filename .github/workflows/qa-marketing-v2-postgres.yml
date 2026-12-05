@@ -128,12 +128,6 @@ jobs:
             echo "DEV marketing code leaked to production JS"; exit 1
           fi
           echo "PASS: production JS excludes DEV marketing editor and gateway"
-      - name: Verify actual App navigation in isolated Chromium
-        shell: bash
-        run: |
-          set -euo pipefail
-          node --check tests/marketing-v2-app-navigation.qa.mjs
-          QA_MARKETING_SCREENSHOTS="$RUNNER_TEMP/marketing-v2-screenshots" node tests/marketing-v2-app-navigation.qa.mjs
       - name: Retain synthetic desktop and mobile screenshots
         if: always()
         uses: actions/upload-artifact@v4
@@ -151,3 +145,32 @@ jobs:
             "$GITHUB_WORKSPACE/node_modules/.bin/supabase" stop --no-backup >/dev/null 2>&1 || true
           fi
           rm -f "$RUNNER_TEMP/marketing-v2-local.env" "$RUNNER_TEMP/marketing-v2-start.log"
+
+  app_navigation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Verify actual App navigation in isolated Chromium
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check tests/marketing-v2-app-navigation.qa.mjs
+          QA_MARKETING_SCREENSHOTS="$RUNNER_TEMP/marketing-v2-app-screenshots" node tests/marketing-v2-app-navigation.qa.mjs
+      - name: Retain actual App synthetic screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: marketing-v2-app-navigation-screenshots
+          path: ${{ runner.temp }}/marketing-v2-app-screenshots/*.png
+          if-no-files-found: ignore
+          retention-days: 7

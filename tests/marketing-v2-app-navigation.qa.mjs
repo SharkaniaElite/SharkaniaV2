@@ -47,14 +47,14 @@ const promo=post("qa-promotion","QA PROMOCION VIGENTE","Promociones",{
  body:[...body,{type:"button",content:"QA enlace editorial (afiliado)",value:"https://tracking.wptpartners.com/qa-synthetic-never-open"}]});
 const archive=post("qa-archive","QA ARCHIVO HISTORICO","Promociones");
 const posts=[ordinary,override,exclusive,promo,archive];
-let chrome,socket,vite,serial=0;
+let chrome,socket,vite,serial=0,stage="startup";
 const calls=new Map();
 const intercepted=[];
 const errors=[];
 const jsonHeaders=[{name:"Content-Type",value:"application/json"},{name:"Access-Control-Allow-Origin",value:"*"},{name:"Cache-Control",value:"no-store"},{name:"Content-Range",value:"0-0/0"}];
 const svg='<svg xmlns="http://www.w3.org/2000/svg" width="970" height="250"><rect width="970" height="250" fill="#222"/><text x="30" y="60" fill="white">Synthetic QA</text></svg>';
 const cdp=(method,params={})=>new Promise((resolve,reject)=>{
- const id=++serial,timer=setTimeout(()=>{calls.delete(id);reject(Error("CDP timeout "+method));},20000);
+ const id=++serial,timer=setTimeout(()=>{calls.delete(id);reject(Error("CDP timeout "+method+" at "+stage));},method==="Page.navigate"?60000:20000);
  calls.set(id,{resolve,reject,timer});socket.send(JSON.stringify({id,method,params}));
 });
 async function fulfill(id,data,headers=jsonHeaders,code=200){
@@ -117,7 +117,7 @@ const selector={
 };
 const anyAd=Object.values(selector).join(",");
 try{
- chrome=spawn("google-chrome",["--headless=new","--no-sandbox","--disable-dev-shm-usage","--disable-background-networking","--disable-breakpad","--disable-crash-reporter","--disable-crashpad-for-testing","--no-first-run","--remote-debugging-address=127.0.0.1","--remote-debugging-port=9223","--user-data-dir="+join(root,"profile"),"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1","about:blank"],{stdio:"ignore",detached:true});
+ chrome=spawn("google-chrome",["--headless=new","--no-sandbox","--disable-dev-shm-usage","--disable-background-networking","--no-first-run","--remote-debugging-address=127.0.0.1","--remote-debugging-port=9223","--user-data-dir="+join(root,"profile"),"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1","about:blank"],{stdio:"ignore",detached:true});
  let tab;
  await eventually(async()=>{tab=(await (await fetch("http://127.0.0.1:9223/json/list")).json()).find(t=>t.type==="page");return tab;},"Chrome debugger");
  assert.equal(new URL(tab.webSocketDebuggerUrl).hostname,"127.0.0.1");
@@ -133,6 +133,7 @@ try{
  await cdp("Fetch.enable",{patterns:[{urlPattern:"*",requestStage:"Request"}]});
  await cdp("Page.addScriptToEvaluateOnNewDocument",{source:"if(location.origin==="+JSON.stringify(origin)+"){localStorage.setItem('sharkania_age_verified','true');}"});
  for(const mode of ["legacy","off","v2"]){
+  stage="start Vite "+mode;console.log("QA App: "+stage);
   const legacy=mode==="legacy";
   vite=await createServer({mode:"development",define:{
    "import.meta.env.VITE_MARKETING_V2_SURFACE_MODE":JSON.stringify(mode),
@@ -140,6 +141,8 @@ try{
    "import.meta.env.VITE_SUPABASE_ANON_KEY":JSON.stringify("synthetic-not-a-real-key")
   },server:{host:"127.0.0.1",port:5174,strictPort:true}});
   await vite.listen();
+  await eventually(async()=>{const r=await fetch(origin+"/",{signal:AbortSignal.timeout(2000)});return r.ok;},"Vite HTTP "+mode);
+  stage="load home "+mode;console.log("QA App: "+stage);
   await cdp("Emulation.setDeviceMetricsOverride",{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
   await cdp("Page.navigate",{url:origin+"/"});
   await eventually(()=>present("#home-news-title"),"actual home "+mode);
@@ -150,6 +153,7 @@ try{
    assert.equal(await count(anyAd),0,mode+" home");
   }
   await shot("app-"+mode+"-desktop");
+  stage="directory "+mode;
   await route("/promociones","Publicaciones anteriores");
   assert.equal(await hasText("QA ARCHIVO HISTORICO"),true);
   assert.equal(await hasText("Promociones destacadas de SHARKANIA"),legacy);
@@ -160,9 +164,11 @@ try{
    await eventually(()=>present(selector.mid),"legacy ordinary mid");
    await eventually(()=>present(selector.end),"legacy ordinary final");
   }else assert.equal(await count(anyAd),0);
+  stage="override "+mode;
   await route("/noticias/qa-override","QA ARTICULO OVERRIDE");
   assert.equal(await count(selector.overrides),legacy?2:0,mode+" custom overrides after article heading");
   assert.equal(await count(selector.mid+","+selector.end),0,"custom overrides must retain priority");
+  stage="exclusive "+mode;
   await route("/noticias/"+exclusive.slug,"QA ARTICULO EXCLUSIVO");
   assert.equal(await count(selector.exclusive),legacy?2:0,mode+" exclusive article");
   assert.equal(await count([selector.top,selector.strip,selector.floating,selector.mid,selector.end].join(",")),0,"exclusive article must not inherit competitors");
@@ -177,11 +183,13 @@ try{
   await route("/","Entiende el póker.");
   assert.equal(await present("#arena-hero-title"),true);
   if(!legacy)assert.equal(await count(anyAd),0,"return navigation must not resurrect legacy");
+  stage="unload "+mode;console.log("QA App: "+stage);
   await cdp("Page.navigate",{url:"about:blank"});
   await vite.close();vite=null;
  }
  assert.equal(intercepted.filter(x=>x==="V2").length,0,"V2 request must not run before transport");
  assert.deepEqual(errors,[]);
+ console.log("PASS: all actual App navigation assertions before teardown");
  }finally{
  // The Chrome launcher may exit before its descendants finish writing the
  // disposable profile. Signal only the process group created by this test.
