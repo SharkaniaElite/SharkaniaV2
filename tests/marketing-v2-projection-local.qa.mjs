@@ -4,6 +4,8 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {spawnSync} from "node:child_process";
 import {randomUUID,createHash} from "node:crypto";
+import {createServer} from "node:http";
+import {once} from "node:events";
 import {createClient} from "@supabase/supabase-js";
 import ts from "typescript";
 import {boundedRead} from "../scripts/marketing-v2-local/bounded-read.mjs";
@@ -49,8 +51,23 @@ try{
  assert.equal(ok(await call(svc,{p_sponsor_id:partner,p_sponsor_slug:"qa-projection"})).campaigns.length,1);
  const core=load("core"),routes=load("page-routes"),{createIsolatedPageProjection}=await import(load("page-projection",{core,"page-routes":routes}));
  const {createIsolatedSnapshotReader}=await import(load("page-snapshot-reader"));
+ const session=ok(await player.auth.getSession()).session;
+ assert.ok(session?.access_token);
+ const userHeaders={apikey:process.env.QA_SUPABASE_ANON_KEY,Authorization:"Bearer "+session.access_token};
+ const serviceHeaders={apikey:process.env.QA_SUPABASE_SERVICE_ROLE_KEY,Authorization:"Bearer "+process.env.QA_SUPABASE_SERVICE_ROLE_KEY};
+ const localJson=(pathname,headers,signal,body,limit)=>boundedRead(process.env.QA_SUPABASE_URL,pathname,{headers,signal,body,limit});
+ // The switch below is exclusively a test seam for a stalled loopback HTTP peer.
+ let stalledTarget=null,stallOrigin=null;
+ const readTransport=(pathname,headers,signal,body,limit)=>{
+  const origin=stalledTarget===pathname?stallOrigin:process.env.QA_SUPABASE_URL;
+  return boundedRead(origin,pathname,{headers,signal:signal??new AbortController().signal,body,limit});
+ };
+ const rpcTransport=async(name,args,signal)=>{
+  assert.ok(["marketing_read_page_snapshot","marketing_read_asset_proof"].includes(name));
+  return {data:await readTransport("/rest/v1/rpc/"+name,serviceHeaders,signal,args,1048576),error:null};
+ };
  let reads=0;
- const readSnapshot=createIsolatedSnapshotReader(async(name,args)=>{reads++;return await svc.rpc(name,args);});
+ const readSnapshot=createIsolatedSnapshotReader(async(name,args,signal)=>{reads++;return await rpcTransport(name,args,signal);});
  const path="/noticias/qa",validUntil=new Date(Date.now()+60000).toISOString();
  const config={mode:"isolated",enabled:true,emergencyOff:false,approvedAssetHosts:["assets.example"]};
  const providers={now:()=>new Date().toISOString(),readAudience:async()=>({countryCode:"XY",verifiedAgeThreshold:21,validUntil}),readContent:async()=>({path,family:"article",contentId:"qa-post",category:"Noticias",sponsorship:{kind:"none"},articleLength:"long",validUntil}),readSnapshot};
@@ -65,9 +82,13 @@ try{
  const {createIsolatedAssetGate,createIsolatedAssetProofReader}=await import(load("page-asset-gate",{"page-projection":load("page-projection",{core,"page-routes":routes})}));
  for(const c of [anon,player,admin])assert.ok((await c.rpc("marketing_read_asset_proof",{...params,p_creative:piece})).error);
  assert.equal(ok(await svc.rpc("marketing_read_asset_proof",{...params,p_country:"US",p_creative:piece})),null);
- const readProof=createIsolatedAssetProofReader(async(name,args)=>await svc.rpc(name,args));
+ const readProof=createIsolatedAssetProofReader(rpcTransport);
  let downloads=0;
- const downloadPrivate=async proof=>{downloads++;const b=ok(await svc.storage.from("marketing-v2-drafts").download(proof.path));assert.ok(b.size<=2097152);return new Uint8Array(await b.arrayBuffer());};
+ const downloadPrivate=async(proof,signal)=>{
+  downloads++;
+  if(proof.mime!=="image/png")return null;
+  return readTransport("/storage/v1/object/authenticated/marketing-v2-drafts/"+proof.path,serviceHeaders,signal,undefined,proof.bytes);
+ };
  const gate=createIsolatedAssetGate(config,{...providers,readProof,downloadPrivate});
  const delivered=await gate(path,"desktop",{},piece);assert.ok(delivered);assert.equal(delivered.mime,"image/png");assert.equal(delivered.nosniff,"nosniff");assert.equal(delivered.cacheControl,"private, no-store, max-age=0");assert.deepEqual(Buffer.from(delivered.bytes),bytes);
  const count=downloads;assert.equal(await gate(path,"mobile",{},piece),null);assert.equal(await gate("/admin","desktop",{},piece),null);assert.equal(await gate(path,"desktop",{},campaign),null);assert.equal(downloads,count);
@@ -89,7 +110,7 @@ try{
  let display=true,measurement=true,contentChanged=false;
  const source={now:providers.now,read:async(h,signal)=>{
   if(h!==handle||signal.aborted)return null;
-  const current=ok(await player.auth.getUser()).user;if(signal.aborted||current.id!==user.id)return null;
+  const current=await readTransport("/auth/v1/user",userHeaders,signal,undefined,65536);if(signal.aborted||current?.id!==user.id)return null;
   const bound={sessionId:current.id,issuer:"qa-only",issuedAt:new Date(Date.now()-1000).toISOString(),expiresAt:new Date(Date.now()+60000).toISOString(),revokedAt:null};
   return {session:{...bound,active:true},age:{...bound,threshold:21},location:{...bound,countryCode:"XY",networkRisk:"clear"},residence:{...bound,countryCode:"XY"},display:{...bound,purpose:"commercial_display",version:"d1",granted:display},measurement:{...bound,purpose:"commercial_measurement",version:"m1",granted:measurement}};
  }};
@@ -102,14 +123,14 @@ try{
  assert.equal((await bounded(path,"desktop",{countryCode:"XY",verifiedAgeThreshold:99})).pieces.length,0);
  const deniedCount=downloads;display=false;
  assert.equal(await assetBounded(path,"desktop",handle,piece),null);assert.equal(downloads,deniedCount);display=true;
- const revokeDuringSnapshot=createBoundedEvidenceProjection(config,{...ep,readSnapshot:async s=>{const v=await readSnapshot(s);display=false;return v;}});
+ const revokeDuringSnapshot=createBoundedEvidenceProjection(config,{...ep,readSnapshot:async(s,signal)=>{const v=await readSnapshot(s,signal);display=false;return v;}});
  assert.equal((await revokeDuringSnapshot(path,"desktop",handle)).pieces.length,0);display=true;
- const changeDuringSnapshot=createBoundedEvidenceProjection(config,{...ep,readSnapshot:async s=>{const v=await readSnapshot(s);contentChanged=true;return v;}});
+ const changeDuringSnapshot=createBoundedEvidenceProjection(config,{...ep,readSnapshot:async(s,signal)=>{const v=await readSnapshot(s,signal);contentChanged=true;return v;}});
  assert.equal((await changeDuringSnapshot(path,"desktop",handle)).pieces.length,0);contentChanged=false;
- const revokeDuringBytes=createBoundedEvidenceAssetGate(config,{...ep,readProof,downloadPrivate:async p=>{const v=await downloadPrivate(p);display=false;return v;}});
+ const revokeDuringBytes=createBoundedEvidenceAssetGate(config,{...ep,readProof,downloadPrivate:async(p,signal)=>{const v=await downloadPrivate(p,signal);display=false;return v;}});
  assert.equal(await revokeDuringBytes(path,"desktop",handle,piece),null);display=true;
  let proofReads=0;
- const revokeAfterProof=createBoundedEvidenceAssetGate(config,{...ep,readProof:async(s,id)=>{const v=await readProof(s,id);if(++proofReads===2)display=false;return v;},downloadPrivate});
+ const revokeAfterProof=createBoundedEvidenceAssetGate(config,{...ep,readProof:async(s,id,signal)=>{const v=await readProof(s,id,signal);if(++proofReads===2)display=false;return v;},downloadPrivate});
  assert.equal(await revokeAfterProof(path,"desktop",handle,piece),null);assert.equal(proofReads,2);display=true;
  assert.ok(await reader.readMeasurement(handle));measurement=false;assert.equal(await reader.readMeasurement(handle),null);assert.equal((await bounded(path,"desktop",handle)).pieces.length,1);
  // Short deterministic watchdog tests use immediate synthetic evidence and a deliberately stalled read.
@@ -121,23 +142,58 @@ try{
  const stalledSnapshot=createBoundedEvidenceProjection(config,{...immediate,readSnapshot:()=>new Promise(()=>{})},40);
  assert.equal((await stalledSnapshot(path,"desktop",handle)).pieces.length,0);
  console.log("PASS: 6E evidence bound to local Auth, real SQL and private Storage; consent and content revocation, final proof recheck, total read deadline and late result denial");
+ // End-to-end cancellation: substitute only one upstream with a real stalled
+ // HTTP peer, keep all other reads on real disposable Auth/PostgREST/Storage.
+ // Wait for actual request arrival before cancelling; verify response/socket closes.
+ const waitBounded=async(p,ms=5000)=>{
+  let timer;
+  try{return await Promise.race([p,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error("HTTP cancellation QA timeout")),ms);})]);}
+  finally{clearTimeout(timer);}
+ };
+ async function exerciseCancellation(target,watchdog=false){
+  let arrived,closed,requests=0;
+  const arrival=new Promise(r=>{arrived=r;}),closure=new Promise(r=>{closed=r;});
+  const peer=createServer((req,res)=>{
+   requests++;req.resume();res.once("close",closed);
+   // Exercise a partial body for private PNG, stalled headers elsewhere.
+   if(target.startsWith("/storage/")){res.writeHead(200,{"Content-Type":"image/png"});res.write(bytes.subarray(0,8));}
+   arrived(req.url);
+  });
+  peer.listen(0,"127.0.0.1");await once(peer,"listening");
+  stallOrigin="http://127.0.0.1:"+peer.address().port;stalledTarget=target;
+  const controller=new AbortController();
+  try{
+   const assetTarget=target.includes("asset_proof")||target.startsWith("/storage/");
+   const operation=assetTarget?createBoundedEvidenceAssetGate(config,{...ep,readProof,downloadPrivate},watchdog?1000:10000)(path,"desktop",handle,piece,controller.signal):
+    createBoundedEvidenceProjection(config,ep,watchdog?1000:10000)(path,"desktop",handle,controller.signal);
+   assert.equal(await waitBounded(arrival),target);
+   if(!watchdog)controller.abort();
+   const result=await waitBounded(operation,2000);
+   if(assetTarget)assert.equal(result,null);else assert.equal(result.pieces.length,0);
+   await waitBounded(closure,2000);assert.equal(requests,1);
+  }finally{
+   controller.abort();stalledTarget=null;stallOrigin=null;
+   peer.closeAllConnections();await new Promise(r=>peer.close(r));
+  }
+ }
+ for(const target of ["/auth/v1/user","/rest/v1/rpc/marketing_read_page_snapshot","/rest/v1/rpc/marketing_read_asset_proof","/storage/v1/object/authenticated/marketing-v2-drafts/"+asset])await exerciseCancellation(target);
+ await exerciseCancellation("/auth/v1/user",true);
+ // Positive recovery through the same bounded transports; no stale authorization.
+ const recovered=await assetBounded(path,"desktop",handle,piece);assert.ok(recovered);assert.deepEqual(Buffer.from(recovered.bytes),bytes);
+ console.log("PASS: 6E bounded Auth/evidence, snapshot, proof and private PNG HTTP cancellation; parent and total watchdog, socket closure and fresh recovery");
+
 
  // 6E private analytics admission: real loopback Auth and SQL, synthetic evidence only.
  // No browser or production endpoint; only the fixture server creates navigation scopes.
  const analyticsModule=load("analytics",{core});
  const {selectionMetaFromProjection}=await import(analyticsModule);
  const {createIsolatedAnalyticsAdmission}=await import(load("analytics-admission",{analytics:analyticsModule}));
- const session=ok(await player.auth.getSession()).session;
- assert.ok(session?.access_token);
  const sessionBinding=randomUUID(),admissionHandle={opaque:Symbol("admission session")};
  let generation=1,displayAllowed=true,measurementAllowed=true;
  const scopeSet=new Set();
  const setConsent=(d,m)=>{displayAllowed=d;measurementAllowed=m;generation++;};
  // Each actual fetch receives the caller's cancellation plus a per-request deadline.
  // Responses are streamed and bounded before JSON parsing; redirects are not followed.
- const localJson=(pathname,headers,signal,body,limit)=>boundedRead(process.env.QA_SUPABASE_URL,pathname,{headers,signal,body,limit});
- const userHeaders={apikey:process.env.QA_SUPABASE_ANON_KEY,Authorization:"Bearer "+session.access_token};
- const serviceHeaders={apikey:process.env.QA_SUPABASE_SERVICE_ROLE_KEY,Authorization:"Bearer "+process.env.QA_SUPABASE_SERVICE_ROLE_KEY};
  let admissionAuthReads=0,admissionSqlReads=0;
  const admissionSource={now:Date.now,read:async(h,scope,outer)=>{
   if(h!==admissionHandle||!scopeSet.has(scope)||outer.aborted)return null;
