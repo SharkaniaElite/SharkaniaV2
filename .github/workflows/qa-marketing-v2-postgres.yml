@@ -123,6 +123,7 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f tests/marketing-v2-editor-control-smoke.sql
           psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-upload-control-candidate.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/marketing-v2-upload-control-smoke.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/marketing-v2-shutdown-smoke.sql
       - name: Retrieve same-run validated WASM artifact
         uses: actions/download-artifact@v4
         with:
