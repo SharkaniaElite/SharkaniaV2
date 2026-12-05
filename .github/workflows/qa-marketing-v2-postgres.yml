@@ -49,6 +49,7 @@ jobs:
           set -euo pipefail
           npm ci
           node --check tests/marketing-v2-browser-local.qa.mjs
+          node --check tests/marketing-v2-projection-local.qa.mjs
           if ! command -v psql >/dev/null 2>&1; then
             sudo apt-get update -qq
             sudo apt-get install -y postgresql-client
@@ -101,7 +102,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$QA_SUPABASE_URL" == "http://127.0.0.1:54321" && "$PGHOST" == "127.0.0.1" && "$PGPORT" == "54322" ]] || exit 1
-          for f in tests/marketing-v2-storage-real-auth-fixture.sql docs/marketing-v2-schema-candidate.sql docs/marketing-v2-draft-writer-candidate.sql docs/marketing-v2-storage-candidate.sql docs/marketing-v2-creative-register-candidate.sql docs/marketing-v2-advanced-editor-candidate.sql; do
+          for f in tests/marketing-v2-storage-real-auth-fixture.sql docs/marketing-v2-schema-candidate.sql docs/marketing-v2-draft-writer-candidate.sql docs/marketing-v2-storage-candidate.sql docs/marketing-v2-creative-register-candidate.sql docs/marketing-v2-advanced-editor-candidate.sql docs/marketing-v2-page-projection-candidate.sql; do
             psql -X -v ON_ERROR_STOP=1 -f "$f"
           done
           psql -X -v ON_ERROR_STOP=1 -c "NOTIFY pgrst, 'reload schema';"
@@ -111,12 +112,13 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f tests/marketing-v2-browser-fixture.sql
           sleep 2
           QA_MARKETING_SCREENSHOTS="$RUNNER_TEMP/marketing-v2-screenshots" node tests/marketing-v2-browser-local.qa.mjs
+          node tests/marketing-v2-projection-local.qa.mjs
       - name: Verify production build omits DEV marketing editor and gateway
         shell: bash
         run: |
           set -euo pipefail
           VITE_MARKETING_V2_DRAFTS=true VITE_MARKETING_V2_ADVANCED=true VITE_SUPABASE_URL=http://127.0.0.1:54321 VITE_SUPABASE_ANON_KEY="$QA_SUPABASE_ANON_KEY" npx vite build --outDir "$RUNNER_TEMP/marketing-v2-prod-build" >"$RUNNER_TEMP/marketing-v2-prod-build.log" 2>&1
-          if grep -R -l -F -e "Centro de promociones V2 · Editor persistente" -e "/__marketing-v2" -e "marketing_register_creative" "$RUNNER_TEMP/marketing-v2-prod-build/assets" --include='*.js'; then
+          if grep -R -l -F -e "Centro de promociones V2 · Editor persistente" -e "/__marketing-v2" -e "marketing_register_creative" -e "marketing_read_page_snapshot" "$RUNNER_TEMP/marketing-v2-prod-build/assets" --include='*.js'; then
             echo "DEV marketing code leaked to production JS"; exit 1
           fi
           echo "PASS: production JS excludes DEV marketing editor and gateway"

@@ -9,7 +9,7 @@ import {classifyMarketingPath} from "./page-routes";
 export type Audience={countryCode:string;verifiedAgeThreshold:number;validUntil:string};
 export type Sponsorship={kind:"none"}|{kind:"exclusive";partnerId:string;partnerSlug:string};
 export type ContentContext={path:string;family:Family;contentId:string;category?:string;sponsorship:Sponsorship;validUntil:string;articleLength?:"short"|"long";editoriallyRelevant?:boolean};
-export type QueryScope={countryCode:string;verifiedAgeThreshold:number;device:Device;placements:readonly PlacementKey[];contentId?:string;category?:string;exclusivePartnerId?:string};
+export type QueryScope={countryCode:string;verifiedAgeThreshold:number;device:Device;placements:readonly PlacementKey[];contentId?:string;category?:string;exclusivePartnerId?:string;exclusivePartnerSlug?:string};
 export type Snapshot=Pick<Input,"partners"|"campaigns"|"permissions"|"creatives"|"assignments"|"enabledPlacements">;
 export type PublicPiece={placement:PlacementKey;campaignId:string;partnerId:string;creativeId:string;title:string;disclosure:string;sourceUrl:string;destinationUrl:string;image:{src:string;width:number;height:number;alt:string}};
 export type PageProjection={pieces:readonly PublicPiece[];validUntil:string|null;cacheControl:"private, no-store, max-age=0";legacyFallback:false};
@@ -45,7 +45,7 @@ export function createIsolatedPageProjection<Handle>(config:IsolatedConfig,provi
    const exclusive=sponsor?.kind==="exclusive"?sponsor.partnerId:undefined;
    const requested=route.placements.filter(p=>!(device==="mobile"&&p==="article_sidebar")&&!(content?.articleLength==="short"&&p!=="article_end"));
    if(!requested.length)return empty();
-   const scope:QueryScope={countryCode:audience.countryCode,verifiedAgeThreshold:audience.verifiedAgeThreshold,device,placements:requested,contentId:content?.contentId,category:content?.category,exclusivePartnerId:exclusive};
+   const scope:QueryScope={countryCode:audience.countryCode,verifiedAgeThreshold:audience.verifiedAgeThreshold,device,placements:requested,contentId:content?.contentId,category:content?.category,exclusivePartnerId:exclusive,exclusivePartnerSlug:sponsor?.kind==="exclusive"?sponsor.partnerSlug:undefined};
    const snapshot=await providers.readSnapshot(scope);
    const now=providers.now(),t=instant(now);
    if(!snapshot||t===null||t<start||t>=ageEnd||contentEnd===null||t>=contentEnd||config.enabled!==true||config.emergencyOff!==false)return empty();
