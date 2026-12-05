@@ -14,7 +14,7 @@ export type Snapshot=Pick<Input,"permissions"|"assignments"|"enabledPlacements">
 export type PieceTelemetry={partner:string;campaignRevision:number;creativeRevision:number};
 export type PublicPiece={placement:PlacementKey;campaignId:string;partnerId:string;creativeId:string;title:string;disclosure:string;sourceUrl:string;destinationUrl:string;image:{src:string;width:number;height:number;alt:string};telemetry?:PieceTelemetry};
 export type PageProjection={pieces:readonly PublicPiece[];validUntil:string|null;cacheControl:"private, no-store, max-age=0";legacyFallback:false};
-export type Providers<Handle>={readAudience:(handle:Handle)=>Promise<Audience|null>;readContent:(path:string)=>Promise<ContentContext|null>;readSnapshot:(scope:QueryScope)=>Promise<Snapshot|null>;now:()=>string};
+export type Providers<Handle>={readAudience:(handle:Handle,signal?:AbortSignal)=>Promise<Audience|null>;readContent:(path:string,signal?:AbortSignal)=>Promise<ContentContext|null>;readSnapshot:(scope:QueryScope,signal?:AbortSignal)=>Promise<Snapshot|null>;now:()=>string};
 export type IsolatedConfig={mode:"isolated";enabled?:boolean;emergencyOff:boolean;approvedAssetHosts:readonly string[]};
 const empty=():PageProjection=>({pieces:[],validUntil:null,cacheControl:"private, no-store, max-age=0",legacyFallback:false});
 function instant(s:unknown):number|null{

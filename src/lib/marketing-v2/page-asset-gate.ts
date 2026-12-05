@@ -2,7 +2,7 @@ import {createIsolatedPageProjection} from "./page-projection";
 import type {Device} from "./core";
 import type {IsolatedConfig,Providers,QueryScope} from "./page-projection";
 export type AssetProof={id:string;campaignId:string;path:string;sha256:string;bytes:number;mime:"image/png"|"image/jpeg"|"image/webp";revision:number};
-type Rpc=(name:string,args:Record<string,unknown>)=>Promise<{data:unknown;error:unknown}>;
+type Rpc=(name:string,args:Record<string,unknown>,signal?:AbortSignal)=>Promise<{data:unknown;error:unknown}>;
 const uuid=(x:unknown):x is string=>typeof x==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(x);
 const rec=(x:unknown):x is Record<string,unknown>=>typeof x==="object"&&x!==null&&!Array.isArray(x);
 const suffix:Record<AssetProof["mime"],string>={"image/png":".png","image/jpeg":".jpg","image/webp":".webp"};
@@ -15,17 +15,17 @@ function parseProof(x:unknown,id:string):AssetProof|null{
  return {id:x.id,campaignId:x.campaignId,path:x.path,sha256:x.sha256,bytes:x.bytes,mime,revision:x.revision};
 }
 export function createIsolatedAssetProofReader(rpc:Rpc){
- return async(scope:QueryScope,id:string):Promise<AssetProof|null>=>{
+ return async(scope:QueryScope,id:string,signal?:AbortSignal):Promise<AssetProof|null>=>{
   if(typeof window!=="undefined"||!uuid(id))return null;
   try{
-   const {data,error}=await rpc("marketing_read_asset_proof",{p_country:scope.countryCode,p_age:scope.verifiedAgeThreshold,p_device:scope.device,p_placements:[...scope.placements],p_content_id:scope.contentId??null,p_category:scope.category??null,p_sponsor_id:scope.exclusivePartnerId??null,p_sponsor_slug:scope.exclusivePartnerSlug??null,p_creative:id});
+   const {data,error}=await rpc("marketing_read_asset_proof",{p_country:scope.countryCode,p_age:scope.verifiedAgeThreshold,p_device:scope.device,p_placements:[...scope.placements],p_content_id:scope.contentId??null,p_category:scope.category??null,p_sponsor_id:scope.exclusivePartnerId??null,p_sponsor_slug:scope.exclusivePartnerSlug??null,p_creative:id},signal);
    return error?null:parseProof(data,id);
   }catch{return null;}
  };
 }
 export type AssetProviders<Handle>=Providers<Handle>&{
- readProof:(scope:QueryScope,id:string)=>Promise<AssetProof|null>;
- downloadPrivate:(proof:AssetProof)=>Promise<Uint8Array|null>;
+ readProof:(scope:QueryScope,id:string,signal?:AbortSignal)=>Promise<AssetProof|null>;
+ downloadPrivate:(proof:AssetProof,signal?:AbortSignal)=>Promise<Uint8Array|null>;
 };
 export type AssetResult={bytes:Uint8Array;mime:AssetProof["mime"];cacheControl:"private, no-store, max-age=0";nosniff:"nosniff"};
 /** Server-only fixture gate. No endpoint, no service key imported, no real audience verifier.

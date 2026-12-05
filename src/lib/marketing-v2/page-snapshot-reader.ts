@@ -1,16 +1,16 @@
 import type {QueryScope,Snapshot} from "./page-projection";
 type RpcResult={data:unknown;error:unknown};
-type ServerRpc=(name:string,args:Record<string,unknown>)=>Promise<RpcResult>;
+type ServerRpc=(name:string,args:Record<string,unknown>,signal?:AbortSignal)=>Promise<RpcResult>;
 const record=(x:unknown):x is Record<string,unknown>=>typeof x==="object"&&x!==null&&!Array.isArray(x);
 const uuid=(s:unknown):s is string=>typeof s==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(s);
 /** Isolated adapter only. URLs refer to a synthetic host; no public asset endpoint exists.
  * A future real transport must reauthorize and verify the private bytes, not expose Storage paths.
  */
 export function createIsolatedSnapshotReader(rpc:ServerRpc){
- return async(scope:QueryScope):Promise<Snapshot|null>=>{
+ return async(scope:QueryScope,signal?:AbortSignal):Promise<Snapshot|null>=>{
   if(typeof window!=="undefined")return null;
   try{
-   const {data,error}=await rpc("marketing_read_page_snapshot",{p_country:scope.countryCode,p_age:scope.verifiedAgeThreshold,p_device:scope.device,p_placements:[...scope.placements],p_content_id:scope.contentId??null,p_category:scope.category??null,p_sponsor_id:scope.exclusivePartnerId??null,p_sponsor_slug:scope.exclusivePartnerSlug??null});
+   const {data,error}=await rpc("marketing_read_page_snapshot",{p_country:scope.countryCode,p_age:scope.verifiedAgeThreshold,p_device:scope.device,p_placements:[...scope.placements],p_content_id:scope.contentId??null,p_category:scope.category??null,p_sponsor_id:scope.exclusivePartnerId??null,p_sponsor_slug:scope.exclusivePartnerSlug??null},signal);
    if(error||!record(data))return null;
    for(const key of ["partners","campaigns","permissions","creatives","assignments","enabledPlacements"]){
     if(!Array.isArray(data[key])||(data[key] as unknown[]).length>200)return null;

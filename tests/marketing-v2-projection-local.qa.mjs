@@ -6,6 +6,7 @@ import {spawnSync} from "node:child_process";
 import {randomUUID,createHash} from "node:crypto";
 import {createClient} from "@supabase/supabase-js";
 import ts from "typescript";
+import {boundedRead} from "../scripts/marketing-v2-local/bounded-read.mjs";
 import {runProjectionBrowserQA} from "./marketing-v2-page-browser.qa.mjs";
 assert.equal(process.env.GITHUB_ACTIONS,"true");
 assert.equal(process.env.QA_SUPABASE_URL,"http://127.0.0.1:54321");
@@ -134,20 +135,7 @@ try{
  const setConsent=(d,m)=>{displayAllowed=d;measurementAllowed=m;generation++;};
  // Each actual fetch receives the caller's cancellation plus a per-request deadline.
  // Responses are streamed and bounded before JSON parsing; redirects are not followed.
- async function localJson(pathname,headers,signal,body,limit){
-  assert.ok(["/auth/v1/user","/rest/v1/rpc/marketing_read_page_snapshot"].includes(pathname));
-  const deadline=AbortSignal.any([signal,AbortSignal.timeout(3000)]);
-  const response=await fetch(process.env.QA_SUPABASE_URL+pathname,{method:body===undefined?"GET":"POST",headers:{...headers,"Content-Type":"application/json"},body:body===undefined?undefined:JSON.stringify(body),redirect:"error",cache:"no-store",signal:deadline});
-  if(!response.ok||!response.headers.get("content-type")?.includes("application/json")||!response.body){await response.body?.cancel();throw Error("local upstream denied");}
-  const length=response.headers.get("content-length");
-  if(length!==null&&(!/^\d+$/.test(length)||Number(length)>limit)){await response.body.cancel();throw Error("local upstream size");}
-  const chunks=[],stream=response.body.getReader();let size=0;
-  try{
-   while(true){const {done,value}=await stream.read();if(done)break;size+=value.byteLength;if(size>limit)throw Error("local upstream size");chunks.push(value);}
-   if(deadline.aborted)throw Error("local upstream deadline");
-   return JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(Buffer.concat(chunks,size)));
-  }finally{await stream.cancel().catch(()=>{});stream.releaseLock();}
- }
+ const localJson=(pathname,headers,signal,body,limit)=>boundedRead(process.env.QA_SUPABASE_URL,pathname,{headers,signal,body,limit});
  const userHeaders={apikey:process.env.QA_SUPABASE_ANON_KEY,Authorization:"Bearer "+session.access_token};
  const serviceHeaders={apikey:process.env.QA_SUPABASE_SERVICE_ROLE_KEY,Authorization:"Bearer "+process.env.QA_SUPABASE_SERVICE_ROLE_KEY};
  let admissionAuthReads=0,admissionSqlReads=0;
@@ -162,16 +150,16 @@ try{
    const bound={sessionId:sessionBinding,issuer:"qa-only",issuedAt:new Date(Date.now()-1000).toISOString(),expiresAt:new Date(Date.now()+60000).toISOString(),revokedAt:null};
    return {session:{...bound,active:true},age:{...bound,threshold:21},location:{...bound,countryCode:"XY",networkRisk:"clear"},residence:{...bound,countryCode:"XY"},display:{...bound,purpose:"commercial_display",version:"d1",granted:displayAllowed},measurement:{...bound,purpose:"commercial_measurement",version:"m1",granted:measurementAllowed}};
   }},policy);
-  const before=await currentReader.readMeasurement(h);if(!before||outer.aborted)return null;
-  const currentSnapshot=createIsolatedSnapshotReader(async(name,args)=>{
+  const before=await currentReader.readMeasurement(h,outer);if(!before||outer.aborted)return null;
+  const currentSnapshot=createIsolatedSnapshotReader(async(name,args,signal)=>{
    assert.equal(name,"marketing_read_page_snapshot");
    if(outer.aborted)return {data:null,error:"cancelled"};
    admissionSqlReads++;
-   return {data:await localJson("/rest/v1/rpc/marketing_read_page_snapshot",serviceHeaders,outer,args,1048576),error:null};
+   return {data:await localJson("/rest/v1/rpc/marketing_read_page_snapshot",serviceHeaders,signal??outer,args,1048576),error:null};
   });
-  const projection=await createBoundedEvidenceProjection(config,{...ep,readAudience:currentReader.readAudience,readSnapshot:currentSnapshot})(path,"desktop",h);
+  const projection=await createBoundedEvidenceProjection(config,{...ep,readAudience:currentReader.readAudience,readSnapshot:currentSnapshot})(path,"desktop",h,outer);
   if(outer.aborted||projection.pieces.length!==1||!projection.validUntil)return null;
-  const after=await currentReader.readMeasurement(h);
+  const after=await currentReader.readMeasurement(h,outer);
   if(!after||outer.aborted||generation!==startedGeneration)return null;
   const selected=selectionMetaFromProjection(projection.pieces[0],"article","desktop",projection.validUntil,Date.now());
   if(!selected)return null;

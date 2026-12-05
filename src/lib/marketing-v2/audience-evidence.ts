@@ -31,16 +31,17 @@ function consent(b:EvidenceBundle["display"]|EvidenceBundle["measurement"],purpo
  return b?.purpose===purpose&&b.granted===true&&token(version)&&b.version===version?expiry(b,id,p.consentIssuers,now):null;
 }
 export function createAudienceEvidenceReader<H>(source:EvidenceSource<H>,policy:EvidencePolicy,timeoutMs=MAX_MS){
- async function evaluate(handle:H,measure:boolean):Promise<{audience:AudienceEvidence;measurement:MeasurementEvidence|null}|null>{
+ async function evaluate(handle:H,measure:boolean,parent?:AbortSignal):Promise<{audience:AudienceEvidence;measurement:MeasurementEvidence|null}|null>{
   if(typeof window!=="undefined"||!Number.isInteger(timeoutMs)||timeoutMs<=0||timeoutMs>MAX_MS)return null;
-  const controller=new AbortController();let timer:ReturnType<typeof setTimeout>|undefined;
+  const controller=new AbortController();let timer:ReturnType<typeof setTimeout>|undefined;let onAbort:(()=>void)|undefined;
+  const signal=parent?AbortSignal.any([parent,controller.signal]):controller.signal;
   try{
    const start=instant(source.now()),mono=performance.now();
-   if(start===null||!policy.territories.length)return null;
-   const deadline=new Promise<null>(resolve=>{timer=setTimeout(()=>{controller.abort();resolve(null);},timeoutMs);});
-   const b=await Promise.race([Promise.resolve().then(()=>source.read(handle,controller.signal)),deadline]);
+   if(signal.aborted||start===null||!policy.territories.length)return null;
+   const deadline=new Promise<null>(resolve=>{onAbort=()=>resolve(null);signal.addEventListener('abort',onAbort,{once:true});timer=setTimeout(()=>controller.abort(),timeoutMs);if(signal.aborted)onAbort();});
+   const b=await Promise.race([Promise.resolve().then(()=>source.read(handle,signal)),deadline]);
    const now=instant(source.now()),elapsed=performance.now()-mono;
-   if(!b||controller.signal.aborted||now===null||now<start||now-start>=timeoutMs||!Number.isFinite(elapsed)||elapsed>=timeoutMs||b.session?.active!==true)return null;
+   if(!b||signal.aborted||now===null||now<start||now-start>=timeoutMs||!Number.isFinite(elapsed)||elapsed>=timeoutMs||b.session?.active!==true)return null;
    const id=b.session.sessionId,code=b.location?.countryCode;
    if(typeof code!=="string"||!/^[A-Z]{2}$/.test(code)||b.location.networkRisk!=="clear")return null;
    const rules=policy.territories.filter(r=>r.countryCode===code),rule=rules[0];
@@ -58,7 +59,7 @@ export function createAudienceEvidenceReader<H>(source:EvidenceSource<H>,policy:
    const audience={countryCode:code,verifiedAgeThreshold:age,validUntil:new Date(end).toISOString()};
    const measurementEnd=measure?consent(b.measurement,"commercial_measurement",policy.measurementVersion,id,policy,now):null;
    return {audience,measurement:measurementEnd===null?null:{allowed:true,validUntil:new Date(Math.min(end,measurementEnd)).toISOString()}};
-  }catch{return null;}finally{if(timer!==undefined)clearTimeout(timer);controller.abort();}
+  }catch{return null;}finally{if(timer!==undefined)clearTimeout(timer);if(onAbort)signal.removeEventListener('abort',onAbort);controller.abort();}
  }
- return {readAudience:async(h:H)=>(await evaluate(h,false))?.audience??null,readMeasurement:async(h:H)=>(await evaluate(h,true))?.measurement??null};
+ return {readAudience:async(h:H,signal?:AbortSignal)=>(await evaluate(h,false,signal))?.audience??null,readMeasurement:async(h:H,signal?:AbortSignal)=>(await evaluate(h,true,signal))?.measurement??null};
 }
