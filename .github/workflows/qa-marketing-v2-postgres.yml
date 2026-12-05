@@ -206,6 +206,24 @@ jobs:
           echo 'END_CANDIDATE_CARGO_LOCK'
           cargo +1.99.1 build --locked --release --target wasm32-unknown-unknown
           sha256sum "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/marketing_v2_decoder.wasm"
+      - name: Reproduce locked candidate independently
+        shell: bash
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/marketing-decoder-repro-target
+          CARGO_HOME: ${{ runner.temp }}/marketing-decoder-repro-cargo
+          RUSTFLAGS: '-C link-arg=--max-memory=67108864'
+        run: |
+          set -euo pipefail
+          cd scripts/marketing-v2-edge-decoder
+          cargo +1.99.1 build --locked --release --target wasm32-unknown-unknown
+          a="$RUNNER_TEMP/marketing-decoder-target/wasm32-unknown-unknown/release/marketing_v2_decoder.wasm"
+          b="$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/marketing_v2_decoder.wasm"
+          sha256sum "$a" "$b"
+          cmp "$a" "$b"
+          echo 'PASS: independent clean Cargo home and target reproduce identical WASM'
+      - name: Check exact registry versions against OSV
+        shell: bash
+        run: python scripts/marketing-v2-edge-decoder/check_osv.py
       - name: Test all formats and malformed input in local Pages runtime
         shell: bash
         run: |
