@@ -10,8 +10,9 @@ export type Audience={countryCode:string;verifiedAgeThreshold:number;validUntil:
 export type Sponsorship={kind:"none"}|{kind:"exclusive";partnerId:string;partnerSlug:string};
 export type ContentContext={path:string;family:Family;contentId:string;category?:string;sponsorship:Sponsorship;validUntil:string;articleLength?:"short"|"long";editoriallyRelevant?:boolean};
 export type QueryScope={countryCode:string;verifiedAgeThreshold:number;device:Device;placements:readonly PlacementKey[];contentId?:string;category?:string;exclusivePartnerId?:string;exclusivePartnerSlug?:string};
-export type Snapshot=Pick<Input,"partners"|"campaigns"|"permissions"|"creatives"|"assignments"|"enabledPlacements">;
-export type PublicPiece={placement:PlacementKey;campaignId:string;partnerId:string;creativeId:string;title:string;disclosure:string;sourceUrl:string;destinationUrl:string;image:{src:string;width:number;height:number;alt:string}};
+export type Snapshot=Pick<Input,"permissions"|"assignments"|"enabledPlacements">&{partners:readonly (Input["partners"][number]&{slug?:string})[];campaigns:readonly (Input["campaigns"][number]&{revision?:number})[];creatives:readonly (Input["creatives"][number]&{revision?:number})[]};
+export type PieceTelemetry={partner:string;campaignRevision:number;creativeRevision:number};
+export type PublicPiece={placement:PlacementKey;campaignId:string;partnerId:string;creativeId:string;title:string;disclosure:string;sourceUrl:string;destinationUrl:string;image:{src:string;width:number;height:number;alt:string};telemetry?:PieceTelemetry};
 export type PageProjection={pieces:readonly PublicPiece[];validUntil:string|null;cacheControl:"private, no-store, max-age=0";legacyFallback:false};
 export type Providers<Handle>={readAudience:(handle:Handle)=>Promise<Audience|null>;readContent:(path:string)=>Promise<ContentContext|null>;readSnapshot:(scope:QueryScope)=>Promise<Snapshot|null>;now:()=>string};
 export type IsolatedConfig={mode:"isolated";enabled?:boolean;emergencyOff:boolean;approvedAssetHosts:readonly string[]};
@@ -65,7 +66,9 @@ export function createIsolatedPageProjection<Handle>(config:IsolatedConfig,provi
     // for this campaign/placement, not an inferred winning assignment.
     for(const a of snapshot.assignments)if(a.campaignId===s.campaignId&&a.placement===s.placement&&a.enabled&&a.endsAt!==undefined){const end=instant(a.endsAt);if(end!==null&&end>t)bounds.push(a.endsAt);}
     for(const value of bounds){const end=instant(value);if(end===null||end<=t)return empty();deadline=Math.min(deadline,end);}
-    pieces.push({placement:s.placement,campaignId:s.campaignId,partnerId:s.partnerId,creativeId:s.creativeId,title:campaign.title,disclosure:campaign.disclosure,sourceUrl:campaign.sourceUrl,destinationUrl:campaign.destinationUrl,image:{src:creative.src,width:creative.width,height:creative.height,alt:creative.alt}});
+    const partner=one(snapshot.partners,p=>p.id===s.partnerId);
+    const telemetry=partner&&typeof partner.slug==="string"&&/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(partner.slug)&&partner.slug.length<=80&&typeof campaign.revision==="number"&&Number.isSafeInteger(campaign.revision)&&campaign.revision>=1&&typeof creative.revision==="number"&&Number.isSafeInteger(creative.revision)&&creative.revision>=1?{partner:partner.slug,campaignRevision:campaign.revision,creativeRevision:creative.revision}:undefined;
+    pieces.push({...(telemetry?{telemetry}:{}),placement:s.placement,campaignId:s.campaignId,partnerId:s.partnerId,creativeId:s.creativeId,title:campaign.title,disclosure:campaign.disclosure,sourceUrl:campaign.sourceUrl,destinationUrl:campaign.destinationUrl,image:{src:creative.src,width:creative.width,height:creative.height,alt:creative.alt}});
    }
    const final=instant(providers.now());
    if(!pieces.length||final===null||final<t||final>=deadline||config.enabled!==true||config.emergencyOff!==false)return empty();

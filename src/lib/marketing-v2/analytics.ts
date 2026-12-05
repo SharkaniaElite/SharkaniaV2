@@ -1,5 +1,6 @@
 import {PLACEMENTS} from "./core";
 import type {Device,Family,PlacementKey} from "./core";
+import type {PublicPiece} from "./page-projection";
 
 export type Environment={enabled:boolean;consent:boolean;host:string;protocol:string;preview:boolean;development:boolean;bot:boolean|null;eligible:boolean};
 export type SelectionMeta={campaignId:string;creativeId:string;campaignRevision:number;creativeRevision:number;partner:string;placement:PlacementKey;family:Family;device:Device;validUntil:number;destinationUrl:string;termsUrl:string;approvedHosts:readonly string[]};
@@ -18,14 +19,14 @@ function valid(m:SelectionMeta,now:number){
  const rule=Object.prototype.hasOwnProperty.call(PLACEMENTS,m.placement)?PLACEMENTS[m.placement]:undefined;
  return !!rule&&rule.family===m.family&&!!routes[m.family]&&["desktop","mobile"].includes(m.device)&&!(rule.desktopOnly&&m.device==="mobile")&&UUID.test(m.campaignId)&&UUID.test(m.creativeId)&&/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(m.partner)&&m.partner.length<=80&&Number.isSafeInteger(m.campaignRevision)&&m.campaignRevision>=1&&Number.isSafeInteger(m.creativeRevision)&&m.creativeRevision>=1&&Number.isFinite(now)&&Number.isFinite(m.validUntil)&&now<m.validUntil&&!!host(m.destinationUrl,m.approvedHosts)&&!!host(m.termsUrl);
 }
-type State={since:number|null;last:number;variant:string;impression:string|null;clicked:boolean;terms:boolean};
+type State={since:number|null;last:number;variant:string;recorded:boolean;impression:string|null;clicked:boolean;terms:boolean};
 type Dependencies={environment:()=>Environment;wallNow:()=>number;monotonicNow:()=>number;newId:()=>string;emit:(event:MarketingEvent)=>void};
 /** In-memory contract only. No SDK, network, account ID, cookies or storage. Shared per page navigation. */
 export function createPageTelemetry(d:Dependencies){
  const states=new Map<string,State>();let disposed=false;
  function state(m:SelectionMeta):State|null{
   const key=m.placement+"|"+m.campaignId;let s=states.get(key);
-  if(!s){if(states.size>=32)return null;s={since:null,last:-Infinity,variant:"",impression:null,clicked:false,terms:false};states.set(key,s);}return s;
+  if(!s){if(states.size>=32)return null;s={since:null,last:-Infinity,variant:"",recorded:false,impression:null,clicked:false,terms:false};states.set(key,s);}return s;
  }
  const permitted=(m:SelectionMeta)=>!disposed&&allowedEnvironment(d.environment())&&valid(m,d.wallNow());
  function emit(m:SelectionMeta,name:EventName,id:string,impression:string|null){
@@ -36,18 +37,21 @@ export function createPageTelemetry(d:Dependencies){
   try{d.emit(e);}catch{/* No retry, no UI interruption. */}
  }
  function resetVisibility(){for(const s of states.values()){s.since=null;s.last=-Infinity;}}
+ function withdrawConsent(){resetVisibility();for(const s of states.values())s.impression=null;}
  return {
   sample(m:SelectionMeta,v:Visibility){
+   if(!allowedEnvironment(d.environment())){withdrawConsent();return;}
    if(!permitted(m)){resetVisibility();return;}
-   const s=state(m);if(!s||s.impression)return;
+   const s=state(m);if(!s||s.recorded)return;
    const now=d.monotonicNow(),variant=m.creativeId+"|"+m.creativeRevision+"|"+m.campaignRevision+"|"+m.device;
    const visible=Number.isFinite(v.ratio)&&v.ratio>=0.5&&v.ratio<=1&&v.documentVisible===true&&v.rendered===true&&v.imageReady===true;
    if(!Number.isFinite(now)||now<s.last||!visible){s.since=null;s.last=Number.isFinite(now)?now:-Infinity;return;}
    if(s.since===null||now-s.last>250||s.variant!==variant)s.since=now;
    s.last=now;s.variant=variant;
-   if(now-s.since>=1000){const id=d.newId();if(!UUID.test(id))return;s.impression=id;emit(m,"partner_promotion_impression",id,id);}
+   if(now-s.since>=1000){const id=d.newId();if(!UUID.test(id))return;s.recorded=true;s.impression=id;emit(m,"partner_promotion_impression",id,id);}
   },
   click(m:SelectionMeta,type:DestinationType,interaction:{trusted:boolean;visible:boolean}){
+   if(!allowedEnvironment(d.environment())){withdrawConsent();return;}
    if(!permitted(m)||interaction.trusted!==true||interaction.visible!==true||(type!=="affiliate"&&type!=="official_terms"))return;
    const s=state(m);if(!s||(type==="affiliate"?s.clicked:s.terms))return;
    const id=d.newId();if(!UUID.test(id))return;
@@ -55,6 +59,16 @@ export function createPageTelemetry(d:Dependencies){
    emit(m,type==="affiliate"?"partner_promotion_click":"partner_promotion_terms_click",id,s.impression);
   },
   resetVisibility,
+  withdrawConsent,
   dispose(){disposed=true;states.clear();}
  };
+}
+
+/** Isolated selected-piece adapter. The trusted server is responsible for the projection;
+ * this is not a proof of authorization for a production ingestion endpoint. */
+export function selectionMetaFromProjection(piece:PublicPiece,family:Family,device:Device,validUntil:string,now:number):SelectionMeta|null{
+ const t=piece.telemetry,destination=host(piece.destinationUrl);
+ if(!t||!destination)return null;
+ const m:SelectionMeta={campaignId:piece.campaignId,creativeId:piece.creativeId,campaignRevision:t.campaignRevision,creativeRevision:t.creativeRevision,partner:t.partner,placement:piece.placement,family,device,validUntil:Date.parse(validUntil),destinationUrl:piece.destinationUrl,termsUrl:piece.sourceUrl,approvedHosts:[destination]};
+ return valid(m,now)?m:null;
 }

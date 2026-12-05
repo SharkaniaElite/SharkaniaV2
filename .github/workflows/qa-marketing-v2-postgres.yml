@@ -122,7 +122,7 @@ jobs:
         run: |
           set -euo pipefail
           VITE_MARKETING_V2_DRAFTS=true VITE_MARKETING_V2_ADVANCED=true VITE_SUPABASE_URL=http://127.0.0.1:54321 VITE_SUPABASE_ANON_KEY="$QA_SUPABASE_ANON_KEY" npx vite build --outDir "$RUNNER_TEMP/marketing-v2-prod-build" >"$RUNNER_TEMP/marketing-v2-prod-build.log" 2>&1
-          if grep -R -l -F -e "Centro de promociones V2 · Editor persistente" -e "/__marketing-v2" -e "marketing_register_creative" -e "marketing_read_page_snapshot" -e "marketing_read_asset_proof" -e "/__marketing-v2-page" -e "Vista previa sin enlaces activos." "$RUNNER_TEMP/marketing-v2-prod-build/assets" --include='*.js'; then
+          if grep -R -l -F -e "Centro de promociones V2 · Editor persistente" -e "/__marketing-v2" -e "marketing_register_creative" -e "marketing_read_page_snapshot" -e "marketing_read_asset_proof" -e "/__marketing-v2-page" -e "Vista previa sin enlaces activos." -e "partner_promotion_impression" -e "partner_promotion_terms_click" "$RUNNER_TEMP/marketing-v2-prod-build/assets" --include='*.js'; then
             echo "DEV marketing code leaked to production JS"; exit 1
           fi
           echo "PASS: production JS excludes DEV marketing editor and gateway"

@@ -31,7 +31,7 @@ begin
  -- Single statement snapshot. Time comes from database, never the browser.
  with eligible as materialized (
    select c.id,c.partner_id,c.title,c.disclosure,c.source_url,c.destination_url,c.starts_at,c.ends_at,
-     c.documented_indefinite,c.verified_at,c.review_due_at,c.min_age,p.approved_destination_hosts,
+     c.documented_indefinite,c.verified_at,c.review_due_at,c.min_age,c.revision,p.slug as partner_slug,p.approved_destination_hosts,
      m.country_code,m.evidence_url,m.legal_reviewed_at,m.legal_review_due_at
    from public.marketing_campaigns c
    join public.marketing_partners p on p.id=c.partner_id
@@ -43,7 +43,7 @@ begin
      and m.advertising='allowed' and m.operator_eligible and m.legal_reviewed_at<=statement_timestamp() and m.legal_review_due_at>statement_timestamp()
      and nullif(btrim(c.disclosure),'') is not null and c.source_url is not null and c.destination_url is not null and m.evidence_url is not null
  ), valid_creatives as materialized (
-   select k.id,k.campaign_id,k.device,k.format,k.width,k.height,k.alt
+   select k.id,k.campaign_id,k.device,k.format,k.width,k.height,k.alt,k.revision
    from public.marketing_creatives k join eligible e on e.id=k.campaign_id
    where k.approved and k.device=p_device and k.verified_at<=statement_timestamp()
    and exists(select 1 from storage.objects o where o.bucket_id='marketing-v2-drafts' and o.name=k.storage_path
@@ -67,13 +67,13 @@ begin
  )
  select case when (select count(*) from assignments)>200 or (select count(*) from pieces)>200 or (select count(*) from selected)>200 then null
  else jsonb_build_object(
- 'partners',coalesce((select jsonb_agg(jsonb_build_object('id',p.partner_id,'active',true,'approvedDestinationHosts',p.approved_destination_hosts)) from (select distinct partner_id,approved_destination_hosts from selected) p),'[]'::jsonb),
+ 'partners',coalesce((select jsonb_agg(jsonb_build_object('id',p.partner_id,'active',true,'slug',p.partner_slug,'approvedDestinationHosts',p.approved_destination_hosts)) from (select distinct partner_id,partner_slug,approved_destination_hosts from selected) p),'[]'::jsonb),
  'campaigns',coalesce((select jsonb_agg(jsonb_build_object('id',id,'partnerId',partner_id,'status','approved','title',title,'disclosure',disclosure,'sourceUrl',source_url,'destinationUrl',destination_url,
    'startsAt',to_char(starts_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'endsAt',to_char(ends_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
-   'documentedIndefinite',documented_indefinite,'verifiedAt',to_char(verified_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'reviewDueAt',to_char(review_due_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'minAge',min_age)) from selected),'[]'::jsonb),
+   'documentedIndefinite',documented_indefinite,'verifiedAt',to_char(verified_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'reviewDueAt',to_char(review_due_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'minAge',min_age,'revision',revision)) from selected),'[]'::jsonb),
  'permissions',coalesce((select jsonb_agg(jsonb_build_object('campaignId',id,'countryCode',country_code,'advertising','allowed','operatorEligible',true,'evidenceUrl',evidence_url,
    'legalReviewedAt',to_char(legal_reviewed_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'legalReviewDueAt',to_char(legal_review_due_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))) from selected),'[]'::jsonb),
- 'creatives',coalesce((select jsonb_agg(jsonb_build_object('id',id,'campaignId',campaign_id,'device',device,'format',format,'width',width,'height',height,'alt',alt,'approved',true)) from pieces),'[]'::jsonb),
+ 'creatives',coalesce((select jsonb_agg(jsonb_build_object('id',id,'campaignId',campaign_id,'device',device,'format',format,'width',width,'height',height,'alt',alt,'approved',true,'revision',revision)) from pieces),'[]'::jsonb),
  'assignments',coalesce((select jsonb_agg(jsonb_strip_nulls(jsonb_build_object('id',id,'campaignId',campaign_id,'placement',placement_key,'enabled',true,'priority',priority,'contentId',content_id,'category',category,
    'startsAt',to_char(starts_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'endsAt',to_char(ends_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'creativeId',creative_id))) from assignments),'[]'::jsonb),
  'enabledPlacements',coalesce((select jsonb_agg(key) from public.marketing_placements where enabled and key=any(p_placements) and (not desktop_only or p_device='desktop')),'[]'::jsonb)

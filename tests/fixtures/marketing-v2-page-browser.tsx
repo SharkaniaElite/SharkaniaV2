@@ -9,7 +9,7 @@ import type {PageProjection} from "../../src/lib/marketing-v2/page-projection";
 import "../../src/index.css";
 const token=(window as Window&{__QA_PAGE_TOKEN?:string}).__QA_PAGE_TOKEN??"";
 const request=(route:string,path:string,device:Device,signal:AbortSignal)=>fetch("/__marketing-v2-page/"+route+"?"+new URLSearchParams({path,device}),{headers:{Authorization:"Bearer "+token},cache:"no-store",redirect:"error",credentials:"omit",signal});
-async function loadPage(path:string,device:Device,signal:AbortSignal):Promise<PageProjection>{const r=await request("page",path,device,signal);if(!r.ok)throw Error("QA page unavailable");return await r.json();}
+async function loadPage(path:string,device:Device,signal:AbortSignal):Promise<PageProjection>{const r=await request("page",path,device,signal);if(!r.ok)throw Error("QA page unavailable");const data:PageProjection=await r.json();(window as Window&{__QA_PAGE_PROJECTION?:PageProjection}).__QA_PAGE_PROJECTION=data;return data;}
 async function loadAsset(path:string,device:Device,id:string,signal:AbortSignal){
  const r=await request("asset/"+id,path,device,signal);if(!r.ok)return null;const blob=await r.blob();
  const qa=window as Window&{__QA_DELAY_DESKTOP_ASSET?:boolean;__QA_DELAYING?:boolean};

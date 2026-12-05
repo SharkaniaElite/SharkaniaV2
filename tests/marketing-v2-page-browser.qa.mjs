@@ -59,6 +59,29 @@ export async function runProjectionBrowserQA({resolve,gate,owner}){
   await click("Móvil");await imageWidth(640);await wait(1700);
   assert.equal(await evaluate('document.querySelector("[data-marketing-v2-slot] img")?.naturalWidth===640'),true,"late old response must not erase current page");
   assert.equal(pages,8);
+
+  // Real DOM sensor on selected synthetic mobile creative; no telemetry network or SDK.
+  // Actual localhost gate denies; counterfactual production context is injected only in this harness.
+  await evaluate('document.querySelector("[data-marketing-v2-slot]").scrollIntoView({block:"center"})');
+  assert.equal(await evaluate('(async()=>{const {createPageTelemetry,selectionMetaFromProjection}=await import("/src/lib/marketing-v2/analytics.ts");const {observePromotionVisibility}=await import("/src/lib/marketing-v2/analytics-visibility.ts");const projection=window.__QA_PAGE_PROJECTION;const meta=selectionMetaFromProjection(projection.pieces[0],"article","mobile",projection.validUntil,Date.now());if(!meta)return false;const el=document.querySelector("[data-marketing-v2-slot]"),img=el.querySelector("img");const env={enabled:true,consent:true,host:location.hostname,protocol:location.protocol,preview:true,development:true,bot:false,eligible:true};const events=[];const tracker=createPageTelemetry({environment:()=>env,wallNow:()=>Date.now(),monotonicNow:()=>performance.now(),newId:()=>crypto.randomUUID(),emit:e=>events.push(e)});let last=false;const stop=observePromotionVisibility(el,img,v=>{last=v.rendered&&v.documentVisible&&v.imageReady&&v.ratio>=0.5;tracker.sample(meta,v);});const onClick=e=>tracker.click(meta,"affiliate",{trusted:e.isTrusted,visible:last});el.addEventListener("click",onClick);window.__QA_ANALYTICS={env,events,el,tracker,stop:()=>{stop();el.removeEventListener("click",onClick);tracker.dispose();}};return true})()'),true);
+  const count=()=>evaluate("window.__QA_ANALYTICS.events.length");
+  await wait(1200);assert.equal(await count(),0,"localhost and preview excluded");
+  await evaluate('Object.assign(window.__QA_ANALYTICS.env,{host:"sharkania.com",protocol:"https:",preview:false,development:false});window.__QA_ANALYTICS.el.style.visibility="hidden"');
+  await wait(1200);assert.equal(await count(),0,"hidden image excluded");
+  await evaluate('window.__QA_ANALYTICS.el.style.visibility="visible"');await wait(400);
+  await evaluate('window.__QA_ANALYTICS.el.style.opacity="0"');await wait(400);
+  await evaluate('window.__QA_ANALYTICS.el.style.opacity="1"');await wait(500);assert.equal(await count(),0,"interrupted visibility is not continuous");
+  await eventually(async()=>await count()===1,"visible impression",4000);
+  const xy=await evaluate('(()=>{const r=window.__QA_ANALYTICS.el.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})()');
+  await evaluate("window.__QA_ANALYTICS.el.click()");assert.equal(await count(),1,"untrusted DOM click denied");
+  for(let i=0;i<2;i++){await cdp("Input.dispatchMouseEvent",{type:"mousePressed",...xy,button:"left",clickCount:1});await cdp("Input.dispatchMouseEvent",{type:"mouseReleased",...xy,button:"left",clickCount:1});}
+  await eventually(async()=>await count()===2,"trusted click");await wait(250);
+  assert.deepEqual(await evaluate("window.__QA_ANALYTICS.events.map(e=>e.event)"),["partner_promotion_impression","partner_promotion_click"]);
+  assert.equal(await evaluate("window.__QA_ANALYTICS.events[0].event_id===window.__QA_ANALYTICS.events[1].properties.impression_id"),true);
+  assert.equal(await evaluate('window.__QA_ANALYTICS.events[0].properties.partner==="qa-projection"&&window.__QA_ANALYTICS.events[0].properties.campaign_revision===1&&window.__QA_ANALYTICS.events[0].properties.creative_revision===1'),true);
+  await evaluate("window.__QA_ANALYTICS.env.consent=false;window.__QA_ANALYTICS.tracker.withdrawConsent();window.__QA_ANALYTICS.stop()");
+  console.log("PASS: real Chromium DOM visibility, localhost exclusion, continuous threshold, hidden/opacity reset, trusted click and dedup, projected versions, synthetic sink only");
+
   console.log("PASS: isolated loopback page/asset HTTP, real Chromium shared page request, desktop/mobile native images, expiry, excluded route, OFF, no legacy fallback and stale navigation isolation");
  }finally{
   if(socket)socket.close();if(chrome){chrome.kill("SIGTERM");await wait(300);}if(vite)await vite.close();if(server)await new Promise(r=>server.close(()=>r()));rmSync(root,{recursive:true,force:true});

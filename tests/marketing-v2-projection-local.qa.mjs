@@ -55,7 +55,7 @@ try{
  const providers={now:()=>new Date().toISOString(),readAudience:async()=>({countryCode:"XY",verifiedAgeThreshold:21,validUntil}),readContent:async()=>({path,family:"article",contentId:"qa-post",category:"Noticias",sponsorship:{kind:"none"},articleLength:"long",validUntil}),readSnapshot};
  const resolve=createIsolatedPageProjection(config,providers);
  const projected=await resolve(path,"desktop",{});assert.equal(projected.pieces.length,1);assert.equal(reads,1);
- assert.equal(projected.pieces[0].creativeId,piece);assert.ok(!JSON.stringify(projected).includes("private-proof"));assert.equal(projected.legacyFallback,false);
+ assert.equal(projected.pieces[0].creativeId,piece);assert.deepEqual(projected.pieces[0].telemetry,{partner:"qa-projection",campaignRevision:1,creativeRevision:1});assert.ok(!JSON.stringify(projected).includes("private-proof"));assert.equal(projected.legacyFallback,false);
  owner(["-c","update marketing_v2_private.publication_control set emergency_off=true"]);assert.equal((await resolve(path,"desktop",{})).pieces.length,0);
  owner(["-c","update marketing_v2_private.publication_control set emergency_off=false; update public.marketing_campaigns set status='paused' where id='"+campaign+"'"]);await empty({});
  owner(["-c","update public.marketing_campaigns set status='approved' where id='"+campaign+"'; update public.marketing_market_permissions set advertising='denied' where campaign_id='"+campaign+"'"]);await empty({});

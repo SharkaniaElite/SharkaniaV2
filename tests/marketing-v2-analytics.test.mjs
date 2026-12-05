@@ -59,3 +59,20 @@ test("CTR only comparable impressions, deduped; legacy excluded; zero denominato
  assert.equal(aggregateMarketingEvents(early.events,"2026-12-05T00:00:00Z","2026-12-06T00:00:00Z")[0].ctr,null);
  assert.deepEqual(aggregateMarketingEvents(f.events,"2026-12-06T00:00:00Z","2026-12-07T00:00:00Z"),[]);
 });
+
+test("consent withdrawal breaks impression linkage without repeating impression",()=>{
+ const f=fixture();f.expose();f.env.consent=false;f.tracker.withdrawConsent();
+ f.env.consent=true;f.expose(1200);f.click();assert.equal(f.events.length,2);assert.equal(f.events[1].properties.impression_id,null);
+});
+test("creative or revision change during exposure restarts timer",()=>{
+ const f=fixture();for(let t=0;t<=500;t+=100)f.sample(t);
+ const m={...f.m,creativeRevision:3};
+ for(let t=600;t<1600;t+=100)f.sample(t,good,m);assert.equal(f.events.length,0);
+ f.sample(1600,good,m);assert.equal(f.events.length,1);assert.equal(f.events[0].properties.creative_revision,3);
+});
+test("cohort boundary assigns matched click to original impression rather than next day",()=>{
+ const f=fixture();f.expose();f.time=1500;f.click();
+ const a=aggregateMarketingEvents(f.events,"2026-12-05T12:00:00Z","2026-12-05T12:00:01.200Z");
+ const b=aggregateMarketingEvents(f.events,"2026-12-05T12:00:01.200Z","2026-12-05T12:01:00Z");
+ assert.equal(a[0].qualified_clicks,1);assert.deepEqual(b,[]);
+});
