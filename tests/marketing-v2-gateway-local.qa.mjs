@@ -107,3 +107,25 @@ try{
 }finally{
  await new Promise((resolve,reject)=>server.close(err=>err?reject(err):resolve()));
 }
+
+const save=(client,id,rev,payload)=>client.rpc("marketing_save_advanced_draft",{p_id:id,p_expected_revision:rev,p_payload:payload});
+const stop=(client,id,rev,state,reason)=>client.rpc("marketing_stop_draft",{p_id:id,p_expected_revision:rev,p_state:state,p_reason:reason});
+assert.ok((await save(player.c,draft.id,5,meta)).error);
+assert.ok((await save(admin.c,draft.id,4,meta)).error);
+assert.ok((await save(admin.c,draft.id,5,{...meta,partner:"coinpoker"})).error);
+assert.ok((await save(admin.c,draft.id,5,{...meta,status:"approved"})).error);
+const update=ok(await save(admin.c,draft.id,5,{...meta,title:"Edited after upload",placements:["article_mid"]}));
+assert.equal(update.revision,6);
+const pieces=ok(await admin.c.from("marketing_creatives").select("id,approved").eq("campaign_id",draft.id));
+assert.equal(pieces.length,4);assert.ok(pieces.every(p=>!p.approved));
+assert.ok((await stop(player.c,draft.id,6,"archived","QA")).error);
+assert.ok((await stop(admin.c,draft.id,5,"paused","QA")).error);
+assert.ok((await stop(admin.c,draft.id,6,"approved","QA")).error);
+assert.equal(ok(await stop(admin.c,draft.id,6,"paused","QA pause")).revision,7);
+assert.equal((await call("GET",previewPath,admin)).status,404);
+assert.ok((await save(admin.c,draft.id,7,meta)).error);
+assert.equal(ok(await stop(admin.c,draft.id,7,"archived","QA archive")).revision,8);
+const archived=ok(await admin.c.from("marketing_campaigns").select("status,revision").eq("id",draft.id).single());
+assert.deepEqual(archived,{status:"archived",revision:8});
+assert.equal(ok(await admin.c.from("marketing_creatives").select("id").eq("campaign_id",draft.id)).length,4);
+console.log("PASS: advanced editor preserves creatives, rejects conflicts/approval, pauses and archives without deletion");
