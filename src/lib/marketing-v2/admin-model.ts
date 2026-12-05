@@ -65,7 +65,7 @@ export function inspectLegacy(config: BannersConfig, today: string): LegacyRow[]
   });
 }
 export interface LocalDraft {
-  id: string; title: string; partner: string; summary: string; sourceUrl: string; destinationUrl: string;
+  id: string; persistedId?: string; revision?: number; title: string; partner: string; summary: string; sourceUrl: string; destinationUrl: string;
   startsAt: string; endsAt: string; reviewDueAt: string; placements: PlacementKey[];
   status: "draft"; marketPermission: "pending";
 }

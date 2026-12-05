@@ -1,0 +1,35 @@
+name: QA Marketing V2 isolated PostgreSQL
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'docs/marketing-v2-*.sql'
+      - 'tests/marketing-v2-*.sql'
+      - 'src/lib/marketing-v2/**'
+      - '.github/workflows/qa-marketing-v2-postgres.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  database:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: isolated-ci-only
+          POSTGRES_DB: marketing_v2_test
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Execute candidates and role tests in disposable PostgreSQL
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          cat tests/marketing-v2-postgres-fixture.sql docs/marketing-v2-schema-candidate.sql docs/marketing-v2-draft-writer-candidate.sql tests/marketing-v2-postgres-smoke.sql |
+            docker exec -i "$PG_CONTAINER" psql -U postgres -d marketing_v2_test -v ON_ERROR_STOP=1

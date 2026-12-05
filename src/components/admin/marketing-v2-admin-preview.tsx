@@ -4,6 +4,7 @@ import { PLACEMENTS } from "../../lib/marketing-v2/core";
 import type { Device, Format, PlacementKey } from "../../lib/marketing-v2/core";
 import { CREATIVE_SIZES, draftIssues, inspectLegacy, newDraft } from "../../lib/marketing-v2/admin-model";
 import type { LocalDraft } from "../../lib/marketing-v2/admin-model";
+import { CAN_PERSIST_LOCAL_DRAFTS, persistDraft, readLocalDrafts } from "../../lib/marketing-v2/draft-persistence";
 
 type LocalCreative = { id: string; draftId: string; device: Device; format: Format; src: string; name: string; width: number; height: number };
 const field = "w-full rounded-lg border border-sk-border-2 bg-sk-bg-1 p-2 text-sk-text-1";
@@ -31,12 +32,30 @@ export function MarketingV2AdminPreview({ legacy }: { legacy: BannersConfig }) {
   const rows = inspectLegacy(legacy,new Intl.DateTimeFormat("en-CA",{timeZone:"America/Santiago",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date()));
   const [width,height] = CREATIVE_SIZES[format][device];
   const preview = creatives.find(c=>c.draftId===draft.id && c.device===device && c.format===format);
-  const update = (patch: Partial<LocalDraft>) => setDrafts(all=>all.map(d=>d.id===draft.id?{...d,...patch,status:"draft",marketPermission:"pending"}:d));
+  const update = (patch: Partial<LocalDraft>) => !busy && setDrafts(all=>all.map(d=>d.id===draft.id?{...d,...patch,status:"draft",marketPermission:"pending"}:d));
   function create(copy: boolean) {
     if (!draft) return;
     const id = "draft-"+ ++serial.current;
-    const next = copy ? {...draft,id,title:draft.title+" (copia)",startsAt:"",endsAt:"",reviewDueAt:"",placements:[],status:"draft" as const,marketPermission:"pending" as const} : newDraft(id);
+    const next = copy ? {...draft,id,persistedId:undefined,revision:undefined,title:draft.title+" (copia)",startsAt:"",endsAt:"",reviewDueAt:"",placements:[],status:"draft" as const,marketPermission:"pending" as const} : newDraft(id);
     setDrafts(all=>[...all,next]);setSelected(id);setMessage("");
+  }
+  async function saveLocal() {
+    if (!draft || busy || !CAN_PERSIST_LOCAL_DRAFTS) return;
+    setBusy(true);setMessage("");
+    try {
+      const saved=await persistDraft(draft);
+      setDrafts(all=>all.map(d=>d.id===draft.id?{...d,...saved}:d));
+      setMessage("Metadatos guardados en Supabase local. No se publicaron ni subieron imágenes.");
+    } catch(e) {setMessage(e instanceof Error?e.message:"Error de guardado local.");} finally {setBusy(false);}
+  }
+  async function loadLocal() {
+    if (busy || !CAN_PERSIST_LOCAL_DRAFTS) return;
+    setBusy(true);setMessage("");
+    try {
+      const saved=await readLocalDrafts();
+      setDrafts(all=>[...all,...saved.filter(d=>!all.some(x=>x.persistedId===d.persistedId))]);
+      setMessage("Borradores guardados consultados. No se reemplazaron los cambios abiertos.");
+    } catch(e) {setMessage(e instanceof Error?e.message:"Error de lectura local.");} finally {setBusy(false);}
   }
   async function addFile(file: File | undefined) {
     if (!draft || !file || busy) return;
@@ -64,11 +83,15 @@ export function MarketingV2AdminPreview({ legacy }: { legacy: BannersConfig }) {
   return <section className="space-y-5 rounded-xl border border-sk-border-2 bg-sk-bg-2 p-4 sm:p-6">
     <header>
       <h2 className="text-xl font-bold text-sk-text-1">Centro de promociones V2</h2>
-      <p className="text-sm text-sk-text-3">Vista de desarrollo · publicación desactivada · borradores temporales. Al recargar se pierden los cambios.</p>
+      <p className="text-sm text-sk-text-3">Vista de desarrollo · publicación desactivada. Los cambios no guardados y las imágenes locales se pierden al recargar.</p>
     </header>
     <div className="flex flex-wrap gap-2">
       <button type="button" className={action} onClick={()=>create(false)} disabled={busy}>Nuevo borrador</button>
       <button type="button" className={action} onClick={()=>create(true)} disabled={busy}>Duplicar sin aprobación</button>
+      {CAN_PERSIST_LOCAL_DRAFTS && <>
+        <button type="button" className={action} onClick={()=>void saveLocal()} disabled={busy}>Guardar metadatos localmente</button>
+        <button type="button" className={action} onClick={()=>void loadLocal()} disabled={busy}>Consultar borradores guardados</button>
+      </>}
       <button type="button" className={action} onClick={()=>setShowLegacy(v=>!v)}>{showLegacy?"Ocultar":"Ver"} diagnóstico legacy</button>
     </div>
     {showLegacy && <div className="overflow-x-auto">
@@ -82,7 +105,7 @@ export function MarketingV2AdminPreview({ legacy }: { legacy: BannersConfig }) {
     </div>}
     <label className="block text-sm text-sk-text-1">Borradores
       <select className={field} value={draft.id} onChange={e=>setSelected(e.target.value)} disabled={busy}>
-        {drafts.map(d=><option key={d.id} value={d.id}>{d.title||"Sin título"} · {d.id}</option>)}
+        {drafts.map(d=><option key={d.id} value={d.id}>{d.title||"Sin título"} · {d.persistedId?"Guardado v"+d.revision:d.id}</option>)}
       </select>
     </label>
     <div className="grid gap-3 sm:grid-cols-2">
