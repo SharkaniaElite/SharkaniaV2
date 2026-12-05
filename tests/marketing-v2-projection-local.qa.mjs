@@ -50,13 +50,31 @@ try{
  let reads=0;
  const readSnapshot=createIsolatedSnapshotReader(async(name,args)=>{reads++;return await svc.rpc(name,args);});
  const path="/noticias/qa",validUntil=new Date(Date.now()+60000).toISOString();
- const resolve=createIsolatedPageProjection({mode:"isolated",enabled:true,emergencyOff:false,approvedAssetHosts:["assets.example"]},{now:()=>new Date().toISOString(),readAudience:async()=>({countryCode:"XY",verifiedAgeThreshold:21,validUntil}),readContent:async()=>({path,family:"article",contentId:"qa-post",category:"Noticias",sponsorship:{kind:"none"},articleLength:"long",validUntil}),readSnapshot});
+ const config={mode:"isolated",enabled:true,emergencyOff:false,approvedAssetHosts:["assets.example"]};
+ const providers={now:()=>new Date().toISOString(),readAudience:async()=>({countryCode:"XY",verifiedAgeThreshold:21,validUntil}),readContent:async()=>({path,family:"article",contentId:"qa-post",category:"Noticias",sponsorship:{kind:"none"},articleLength:"long",validUntil}),readSnapshot};
+ const resolve=createIsolatedPageProjection(config,providers);
  const projected=await resolve(path,"desktop",{});assert.equal(projected.pieces.length,1);assert.equal(reads,1);
  assert.equal(projected.pieces[0].creativeId,piece);assert.ok(!JSON.stringify(projected).includes("private-proof"));assert.equal(projected.legacyFallback,false);
  owner(["-c","update marketing_v2_private.publication_control set emergency_off=true"]);assert.equal((await resolve(path,"desktop",{})).pieces.length,0);
  owner(["-c","update marketing_v2_private.publication_control set emergency_off=false; update public.marketing_campaigns set status='paused' where id='"+campaign+"'"]);await empty({});
  owner(["-c","update public.marketing_campaigns set status='approved' where id='"+campaign+"'; update public.marketing_market_permissions set advertising='denied' where campaign_id='"+campaign+"'"]);await empty({});
  owner(["-c","update public.marketing_market_permissions set advertising='allowed' where campaign_id='"+campaign+"'"]);assert.equal(ok(await call(svc)).campaigns.length,1);
+ // Real private byte gate: proof denied to browser roles; selection and current authorization are required.
+ const {createIsolatedAssetGate,createIsolatedAssetProofReader}=await import(load("page-asset-gate",{"page-projection":load("page-projection",{core,"page-routes":routes})}));
+ for(const c of [anon,player,admin])assert.ok((await c.rpc("marketing_read_asset_proof",{...params,p_creative:piece})).error);
+ assert.equal(ok(await svc.rpc("marketing_read_asset_proof",{...params,p_country:"US",p_creative:piece})),null);
+ const readProof=createIsolatedAssetProofReader(async(name,args)=>await svc.rpc(name,args));
+ let downloads=0;
+ const downloadPrivate=async proof=>{downloads++;const b=ok(await svc.storage.from("marketing-v2-drafts").download(proof.path));assert.ok(b.size<=2097152);return new Uint8Array(await b.arrayBuffer());};
+ const gate=createIsolatedAssetGate(config,{...providers,readProof,downloadPrivate});
+ const delivered=await gate(path,"desktop",{},piece);assert.ok(delivered);assert.equal(delivered.mime,"image/png");assert.equal(delivered.nosniff,"nosniff");assert.equal(delivered.cacheControl,"private, no-store, max-age=0");assert.deepEqual(Buffer.from(delivered.bytes),bytes);
+ const count=downloads;assert.equal(await gate(path,"mobile",{},piece),null);assert.equal(await gate("/admin","desktop",{},piece),null);assert.equal(await gate(path,"desktop",{},campaign),null);assert.equal(downloads,count);
+ const corrupt=createIsolatedAssetGate(config,{...providers,readProof,downloadPrivate:async proof=>{const b=await downloadPrivate(proof);b[0]^=1;return b;}});
+ assert.equal(await corrupt(path,"desktop",{},piece),null);
+ const pausedDuringDownload=createIsolatedAssetGate(config,{...providers,readProof,downloadPrivate:async proof=>{const b=await downloadPrivate(proof);owner(["-c","update marketing_v2_private.publication_control set emergency_off=true"]);return b;}});
+ assert.equal(await pausedDuringDownload(path,"desktop",{},piece),null);assert.equal(await gate(path,"desktop",{},piece),null);
+ owner(["-c","update marketing_v2_private.publication_control set emergency_off=false"]);
+ console.log("PASS: real private asset bytes, service-only proof, selected ID, hash, device/path, no-store and revoke during download");
  // Removing only the synthetic fixture asset proves the SQL does not return absent creatives.
  ok(await svc.storage.from("marketing-v2-drafts").remove([asset]));await empty({});
  console.log("PASS: service-only SQL page projection, database OFF/emergency, audience/scope/sponsor, missing asset, private data and real PostgREST integration");
