@@ -2,19 +2,19 @@
  * A trusted adapter must authenticate and return a current, consistent snapshot.
  * No browser claim, network call, storage, SDK, or real issuer is implemented here.
  */
-export type AudienceEvidence={countryCode:string;verifiedAgeThreshold:number;validUntil:string};
-export type MeasurementEvidence={allowed:true;validUntil:string};
+export type AudienceEvidence={countryCode:string;verifiedAgeThreshold:number;validUntil:string;consentGeneration?:string};
+export type MeasurementEvidence={allowed:true;validUntil:string;displayGeneration?:string;measurementGeneration?:string};
 type Bound={sessionId:string;issuer:string;issuedAt:string;expiresAt:string;revokedAt:null|string};
 export type EvidenceBundle={
  session:Bound&{active:boolean};
  age:Bound&{threshold:number};
  location:Bound&{countryCode:string;networkRisk:"clear"|"unknown"|"suspected"};
  residence?:Bound&{countryCode:string};
- display:Bound&{purpose:"commercial_display";version:string;granted:boolean};
- measurement?:Bound&{purpose:"commercial_measurement";version:string;granted:boolean};
+ display:Bound&{purpose:"commercial_display";version:string;granted:boolean;generation?:string};
+ measurement?:Bound&{purpose:"commercial_measurement";version:string;granted:boolean;generation?:string};
 };
 export type TerritoryRule={countryCode:string;scope:"location_only"|"location_and_residence";minAge:number};
-export type EvidencePolicy={territories:readonly TerritoryRule[];sessionIssuers:readonly string[];ageIssuers:readonly string[];locationIssuers:readonly string[];residenceIssuers:readonly string[];consentIssuers:readonly string[];displayVersion:string;measurementVersion:string};
+export type EvidencePolicy={territories:readonly TerritoryRule[];sessionIssuers:readonly string[];ageIssuers:readonly string[];locationIssuers:readonly string[];residenceIssuers:readonly string[];consentIssuers:readonly string[];displayVersion:string;measurementVersion:string;requireConsentGeneration?:boolean};
 export type EvidenceSource<H>={read:(handle:H,signal:AbortSignal)=>Promise<EvidenceBundle|null>;now:()=>string};
 const MAX_MS=15000;
 const token=(v:unknown):v is string=>typeof v==="string"&&v.length>0&&v.length<=256&&v===v.trim();
@@ -27,8 +27,10 @@ function expiry(b:Bound|undefined,sessionId:string,issuers:readonly string[],now
  const start=instant(b.issuedAt),end=instant(b.expiresAt);
  return start!==null&&end!==null&&start<=now&&end>now&&end>start?end:null;
 }
+const generation=(v:unknown):v is string=>typeof v==="string"&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(v);
 function consent(b:EvidenceBundle["display"]|EvidenceBundle["measurement"],purpose:string,version:string,id:string,p:EvidencePolicy,now:number){
- return b?.purpose===purpose&&b.granted===true&&token(version)&&b.version===version?expiry(b,id,p.consentIssuers,now):null;
+ if(!b||(p.requireConsentGeneration===true||b.generation!==undefined)&&!generation(b.generation))return null;
+ return b.purpose===purpose&&b.granted===true&&token(version)&&b.version===version?expiry(b,id,p.consentIssuers,now):null;
 }
 export function createAudienceEvidenceReader<H>(source:EvidenceSource<H>,policy:EvidencePolicy,timeoutMs=MAX_MS){
  async function evaluate(handle:H,measure:boolean,parent?:AbortSignal):Promise<{audience:AudienceEvidence;measurement:MeasurementEvidence|null}|null>{
@@ -56,9 +58,9 @@ export function createAudienceEvidenceReader<H>(source:EvidenceSource<H>,policy:
    if(bounds.some(x=>x===null))return null;
    const end=Math.min(...bounds.map(x=>x??0));
    if(end<=now)return null;
-   const audience={countryCode:code,verifiedAgeThreshold:age,validUntil:new Date(end).toISOString()};
+   const audience={countryCode:code,verifiedAgeThreshold:age,validUntil:new Date(end).toISOString(),...(b.display.generation?{consentGeneration:b.display.generation}:{})};
    const measurementEnd=measure?consent(b.measurement,"commercial_measurement",policy.measurementVersion,id,policy,now):null;
-   return {audience,measurement:measurementEnd===null?null:{allowed:true,validUntil:new Date(Math.min(end,measurementEnd)).toISOString()}};
+   return {audience,measurement:measurementEnd===null?null:{allowed:true,validUntil:new Date(Math.min(end,measurementEnd)).toISOString(),...(b.display.generation?{displayGeneration:b.display.generation}:{}),...(b.measurement?.generation?{measurementGeneration:b.measurement.generation}:{})}};
   }catch{return null;}finally{if(timer!==undefined)clearTimeout(timer);if(onAbort)signal.removeEventListener('abort',onAbort);controller.abort();}
  }
  return {readAudience:async(h:H,signal?:AbortSignal)=>(await evaluate(h,false,signal))?.audience??null,readMeasurement:async(h:H,signal?:AbortSignal)=>(await evaluate(h,true,signal))?.measurement??null};

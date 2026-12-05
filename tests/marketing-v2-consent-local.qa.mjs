@@ -1,0 +1,149 @@
+// Disposable Supabase only; no real users, notices, markets, events or production access.
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {randomUUID} from "node:crypto";
+import {spawnSync} from "node:child_process";
+import {createClient} from "@supabase/supabase-js";
+import ts from "typescript";
+import {boundedRead} from "../scripts/marketing-v2-local/bounded-read.mjs";
+assert.equal(process.env.GITHUB_ACTIONS,"true");
+assert.equal(process.env.QA_SUPABASE_URL,"http://127.0.0.1:54321");
+assert.equal(process.env.PGHOST,"127.0.0.1");assert.equal(process.env.PGPORT,"55432");assert.equal(process.env.PGDATABASE,"postgres");
+const origin=process.env.QA_SUPABASE_URL,anonKey=process.env.QA_SUPABASE_ANON_KEY,serviceKey=process.env.QA_SUPABASE_SERVICE_ROLE_KEY;
+const opts={auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}};
+const svc=createClient(origin,serviceKey,opts),anon=createClient(origin,anonKey,opts);
+const ok=r=>{assert.ok(!r.error,r.error?.message);return r.data;};
+async function identity(){
+ const email=randomUUID()+"@example.test",password=randomUUID()+"Aa9!";
+ const user=ok(await svc.auth.admin.createUser({email,password,email_confirm:true})).user;
+ const client=createClient(origin,anonKey,opts);
+ const session=ok(await client.auth.signInWithPassword({email,password})).session;
+ assert.ok(session?.access_token);
+ assert.equal(ok(await client.auth.getUser()).user.id,user.id);
+ // Fixture token was validated by actual Auth. Session row is checked again inside private SQL.
+ const sid=JSON.parse(Buffer.from(session.access_token.split(".")[1],"base64url").toString("utf8")).session_id;
+ assert.match(sid,/^[a-f0-9-]{36}$/);
+ return {client,userId:user.id,sessionId:sid,headers:{apikey:anonKey,Authorization:"Bearer "+session.access_token}};
+}
+function owner(sql){
+ const r=spawnSync("psql",["-X","-qAt","-v","ON_ERROR_STOP=1","-c",sql],{encoding:"utf8"});
+ assert.equal(r.status,0,r.stderr?.slice(0,1200));return r.stdout.trim();
+}
+const load=(name,imports={})=>{
+ let js=ts.transpileModule(readFileSync(new URL("../src/lib/marketing-v2/"+name+".ts",import.meta.url),"utf8"),{compilerOptions:{target:ts.ScriptTarget.ES2023,module:ts.ModuleKind.ESNext}}).outputText;
+ for(const [from,to] of Object.entries(imports))js=js.replaceAll('"./'+from+'"','"'+to+'"');
+ return "data:text/javascript;base64,"+Buffer.from(js).toString("base64");
+};
+const display="commercial_display",measurement="commercial_measurement",notice="a".repeat(64),version="d1";
+const player=await identity(),other=await identity(),subject={userId:player.userId,sessionId:player.sessionId};
+const serviceHeaders={apikey:serviceKey,Authorization:"Bearer "+serviceKey};
+const args=(p=display,s=subject)=>({p_subject:s.userId,p_session:s.sessionId,p_purpose:p});
+const raw=(p=display,s=subject)=>svc.rpc("marketing_read_consent",args(p,s));
+const prep=(p=display,c=player.client)=>c.rpc("marketing_prepare_consent",{p_purpose:p});
+const grantArgs=(prepared,p=display,patch={})=>({p_purpose:p,p_version:prepared.version,p_notice_sha256:prepared.noticeSha256,p_expected:prepared.prepareNonce,...patch});
+const grant=(prepared,p=display,c=player.client,patch={})=>c.rpc("marketing_grant_consent",grantArgs(prepared,p,patch));
+const withdraw=(p=display,c=player.client)=>c.rpc("marketing_withdraw_consent",{p_purpose:p});
+async function give(p=display){
+ const prepared=ok(await prep(p));assert.ok(prepared?.prepareNonce);
+ const gen=ok(await grant(prepared,p));assert.ok(gen);return gen;
+}
+const rpc=async(name,body,signal)=>{
+ assert.ok(["marketing_read_consent","marketing_read_page_snapshot","marketing_read_asset_proof"].includes(name));
+ return {data:await boundedRead(origin,"/rest/v1/rpc/"+name,{headers:serviceHeaders,signal:signal??new AbortController().signal,body,limit:1048576}),error:null};
+};
+const {createPersistedConsentReader}=await import(load("persisted-consent"));
+const readConsent=createPersistedConsentReader(rpc);
+const {createAudienceEvidenceReader}=await import(load("audience-evidence"));
+const core=load("core"),routes=load("page-routes"),projection=load("page-projection",{core,"page-routes":routes});
+const evidenceProjection=load("evidence-projection",{"page-projection":projection});
+const assetModule=load("page-asset-gate",{"page-projection":projection});
+const {createBoundedEvidenceProjection,createBoundedEvidenceAssetGate}=await import(load("evidence-bound-io",{"evidence-projection":evidenceProjection,"page-asset-gate":assetModule}));
+const {createIsolatedSnapshotReader}=await import(load("page-snapshot-reader"));
+const {createIsolatedAssetProofReader}=await import(assetModule);
+const readSnapshot=createIsolatedSnapshotReader(rpc),readProof=createIsolatedAssetProofReader(rpc);
+const downloadPrivate=(proof,signal)=>boundedRead(origin,"/storage/v1/object/authenticated/marketing-v2-drafts/"+proof.path,{headers:serviceHeaders,signal:signal??new AbortController().signal,limit:proof.bytes});
+const handle={opaque:true},config={mode:"isolated",enabled:true,emergencyOff:false,approvedAssetHosts:["assets.example"]};
+const issuers=["qa-only"],policy={territories:[{countryCode:"XY",scope:"location_and_residence",minAge:21}],sessionIssuers:issuers,ageIssuers:issuers,locationIssuers:issuers,residenceIssuers:issuers,consentIssuers:["sharkania-consent-v2"],displayVersion:"d1",measurementVersion:"m1",requireConsentGeneration:true};
+const source={now:()=>new Date().toISOString(),read:async(h,signal)=>{
+ if(h!==handle)return null;
+ const u=await boundedRead(origin,"/auth/v1/user",{headers:player.headers,signal,limit:65536});
+ if(u?.id!==subject.userId||u.is_anonymous===true)return null;
+ const d=await readConsent(subject,display,signal);if(!d)return null;
+ const m=await readConsent(subject,measurement,signal);
+ // Age, territory and residence remain deliberately synthetic.
+ const bound={sessionId:subject.sessionId,issuer:"qa-only",issuedAt:new Date(Date.now()-1000).toISOString(),expiresAt:new Date(Date.now()+60000).toISOString(),revokedAt:null};
+ return {session:{...bound,active:true},age:{...bound,threshold:21},location:{...bound,countryCode:"XY",networkRisk:"clear"},residence:{...bound,countryCode:"XY"},display:d,...(m?{measurement:m}:{})};
+}};
+const evidence=createAudienceEvidenceReader(source,policy);
+const providers={now:source.now,readAudience:evidence.readAudience,readContent:async()=>{throw Error("unexpected content");},readSnapshot};
+const path="/promociones",id="00000000-0000-4000-8000-000000004012";
+const page=createBoundedEvidenceProjection(config,providers),asset=createBoundedEvidenceAssetGate(config,{...providers,readProof,downloadPrivate});
+try{
+ assert.equal(owner("select count(*) from marketing_v2_private.consent_policy where enabled"),"0");
+ assert.equal(owner("select count(*) from marketing_v2_private.consent_state"),"0");
+ assert.equal(owner("select (has_table_privilege('authenticated','marketing_v2_private.consent_state','SELECT') or has_table_privilege('service_role','marketing_v2_private.consent_state','UPDATE') or has_table_privilege('anon','marketing_v2_private.consent_policy','SELECT'))::text"),"false");
+ assert.equal(ok(await prep()),null);assert.equal(ok(await raw()),null);
+ assert.ok((await prep(display,anon)).error);assert.ok((await player.client.rpc("marketing_read_consent",args())).error);
+ assert.ok((await svc.rpc("marketing_prepare_consent",{p_purpose:display})).error);
+ owner("update marketing_v2_private.consent_policy set enabled=true,version=case purpose when 'commercial_display' then 'd1' else 'm1' end,notice_sha256='"+notice+"',ttl_seconds=600,retain_seconds=1200");
+ const prepared=ok(await prep());assert.equal(prepared.version,version);assert.equal(prepared.noticeSha256,notice);
+ assert.ok(prepared.prepareNonce);assert.equal(ok(await raw()),null,"preparation is not consent");
+ assert.equal(ok(await grant(prepared,display,other.client)),null,"cross-account grant");
+ assert.equal(ok(await grant(prepared,measurement)),null,"cross-purpose grant");
+ assert.equal(ok(await grant(prepared,display,player.client,{p_notice_sha256:"b".repeat(64)})),null,"wrong notice");
+ assert.equal(ok(await grant(prepared,display,player.client,{p_version:"wrong"})),null,"wrong version");
+ const simultaneous=await Promise.all([grant(prepared),grant(prepared)]);const gens=simultaneous.map(ok);
+ assert.equal(gens.filter(Boolean).length,1,"nonce must be consumed once");
+ const first=gens.find(Boolean);assert.notEqual(first,prepared.prepareNonce);
+ assert.equal(ok(await grant(prepared)),null,"replay rejected");
+ const record=await readConsent(subject,display);assert.equal(record?.generation,first);
+ assert.equal(await readConsent({userId:other.userId,sessionId:player.sessionId},display),null);
+ assert.equal(await readConsent({userId:player.userId,sessionId:other.sessionId},display),null);
+ assert.equal((await evidence.readAudience(handle))?.consentGeneration,first);
+ assert.equal(await evidence.readMeasurement(handle),null);
+ const mg=await give(measurement);const measured=await evidence.readMeasurement(handle);
+ assert.equal(measured?.displayGeneration,first);assert.equal(measured?.measurementGeneration,mg);
+ assert.equal(ok(await withdraw(measurement)),true);assert.equal(await evidence.readMeasurement(handle),null);
+ assert.equal((await evidence.readAudience(handle))?.consentGeneration,first,"measurement withdrawal not display");
+ // Policy edits and disable/re-enable invalidate both active grants and pending nonces.
+ const pending=ok(await prep());owner("update marketing_v2_private.consent_policy set enabled=false where purpose='commercial_display'");
+ assert.equal(await readConsent(subject,display),null);assert.equal(ok(await prep()),null);
+ owner("update marketing_v2_private.consent_policy set enabled=true where purpose='commercial_display'");
+ assert.equal(await readConsent(subject,display),null);assert.equal(ok(await grant(pending)),null);
+ let current=await give();assert.notEqual(current,first);
+ owner("update marketing_v2_private.publication_control set enabled=true,emergency_off=false");
+ const initial=await page(path,"desktop",handle);assert.equal(initial.pieces.length,2);
+ assert.equal(JSON.stringify(initial).includes(current),false,"generation must not leak in projection");
+ assert.ok(await asset(path,"desktop",handle,id));
+ const revokeAndRegrant=async()=>{assert.equal(ok(await withdraw()),true);const next=await give();assert.notEqual(next,current);current=next;};
+ const changed=createBoundedEvidenceProjection(config,{...providers,readSnapshot:async(s,signal)=>{const value=await readSnapshot(s,signal);await revokeAndRegrant();return value;}});
+ assert.equal((await changed(path,"desktop",handle)).pieces.length,0,"same age/country regrant cannot resume old projection");
+ assert.equal((await page(path,"desktop",handle)).pieces.length,2);
+ const changedAsset=createBoundedEvidenceAssetGate(config,{...providers,readProof,downloadPrivate:async(p,signal)=>{const bytes=await downloadPrivate(p,signal);await revokeAndRegrant();return bytes;}});
+ assert.equal(await changedAsset(path,"desktop",handle,id),null,"old generation cannot return private bytes");
+ assert.ok(await asset(path,"desktop",handle,id));
+ // Expiry and retention are separate. Only the isolated synthetic row is aged and purged.
+ owner("update marketing_v2_private.consent_state set issued_at=clock_timestamp()-interval '2 minutes',expires_at=clock_timestamp()-interval '1 minute' where subject='"+subject.userId+"' and purpose='commercial_display'");
+ assert.equal(await readConsent(subject,display),null);
+ const stale=ok(await prep());assert.equal(ok(await withdraw()),true);
+ owner("update marketing_v2_private.consent_state set retain_until=clock_timestamp()-interval '1 second' where subject='"+subject.userId+"' and purpose='commercial_display'");
+ assert.equal(owner("select marketing_v2_private.purge_expired_consent(1)"),"1");
+ assert.equal(ok(await grant(stale)),null);assert.equal(await readConsent(subject,display),null);
+ current=await give();assert.notEqual(current,first);
+ // Operational rollback: OFF only. Preserve all consent rows, campaigns and object metadata.
+ const digest="select md5(coalesce(jsonb_agg(to_jsonb(c) order by subject,purpose)::text,'')) from marketing_v2_private.consent_state c";
+ const campaignDigest="select md5(coalesce(jsonb_agg(to_jsonb(c) order by id)::text,'')) from public.marketing_campaigns c";
+ const objectDigest="select md5(coalesce(jsonb_agg(to_jsonb(o) order by id)::text,'')) from storage.objects o where bucket_id='marketing-v2-drafts'";
+ const before=[owner(digest),owner(campaignDigest),owner(objectDigest)];
+ owner("update marketing_v2_private.publication_control set enabled=false,emergency_off=true; update marketing_v2_private.consent_policy set enabled=false");
+ assert.deepEqual([owner(digest),owner(campaignDigest),owner(objectDigest)],before);
+ assert.equal(await readConsent(subject,display),null);assert.equal((await page(path,"desktop",handle)).pieces.length,0);assert.equal(await asset(path,"desktop",handle,id),null);
+ assert.equal(ok(await withdraw()),true,"withdrawal remains possible while OFF");
+ owner("update marketing_v2_private.consent_policy set enabled=true where purpose='commercial_display'");
+ current=await give();assert.ok(await readConsent(subject,display));
+ ok(await player.client.auth.signOut());
+ assert.equal(await readConsent(subject,display),null,"current session removed");
+ console.log("PASS: persistent per-purpose consent, live Auth session, single-use nonce, epoch/replay, withdrawal, generation rechecks on page/private PNG, expiry/retention and non-destructive OFF");
+}finally{
+ owner("update marketing_v2_private.publication_control set enabled=false,emergency_off=true; update marketing_v2_private.consent_policy set enabled=false");
+}

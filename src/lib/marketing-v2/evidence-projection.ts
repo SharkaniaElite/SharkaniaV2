@@ -24,7 +24,7 @@ export function createEvidenceBoundProjection<H>(config:IsolatedConfig,providers
    let contentExpiry=Infinity;
    if(c){const fresh=await providers.readContent(path);if(!fresh||key(fresh)!==key(c))return empty();contentExpiry=Date.parse(fresh.validUntil);}
    const fresh=await providers.readAudience(handle),now=Date.parse(providers.now());
-   if(!fresh||fresh.countryCode!==a.countryCode||fresh.verifiedAgeThreshold!==a.verifiedAgeThreshold||config.enabled!==true||config.emergencyOff!==false)return empty();
+   if(!fresh||fresh.countryCode!==a.countryCode||fresh.verifiedAgeThreshold!==a.verifiedAgeThreshold||fresh.consentGeneration!==a.consentGeneration||config.enabled!==true||config.emergencyOff!==false)return empty();
    const end=Math.min(started+15000,Date.parse(projection.validUntil),Date.parse(a.validUntil),Date.parse(fresh.validUntil),contentExpiry);
    if(!Number.isFinite(now)||!Number.isFinite(started)||now<started||!Number.isFinite(end)||end<=now)return empty();
    return {...projection,validUntil:new Date(end).toISOString()};

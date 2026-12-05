@@ -6,7 +6,7 @@ import {classifyMarketingPath} from "./page-routes";
  * This candidate is exclusively for isolated fixtures. No browser credentials or claims,
  * no real eligibility verifier, no production runtime, no cache and no legacy fallback.
  */
-export type Audience={countryCode:string;verifiedAgeThreshold:number;validUntil:string};
+export type Audience={countryCode:string;verifiedAgeThreshold:number;validUntil:string;consentGeneration?:string};
 export type Sponsorship={kind:"none"}|{kind:"exclusive";partnerId:string;partnerSlug:string};
 export type ContentContext={path:string;family:Family;contentId:string;category?:string;sponsorship:Sponsorship;validUntil:string;articleLength?:"short"|"long";editoriallyRelevant?:boolean};
 export type QueryScope={countryCode:string;verifiedAgeThreshold:number;device:Device;placements:readonly PlacementKey[];contentId?:string;category?:string;exclusivePartnerId?:string;exclusivePartnerSlug?:string};
