@@ -1,12 +1,13 @@
 //! Isolated decoder candidate. No filesystem, sockets, credentials or production bindings.
 //! The host supplies a fresh wasm instance for every operation.
 use image::{
-    codecs::{jpeg::JpegDecoder, png::{PngDecoder, PngEncoder, CompressionType, FilterType},
+    codecs::{png::{PngDecoder, PngEncoder, CompressionType, FilterType},
              webp::WebPDecoder},
     DynamicImage, ExtendedColorType, ImageDecoder, ImageEncoder, ImageFormat, Limits,
     metadata::Orientation,
 };
 use std::{cell::RefCell, io::Cursor};
+use zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
 
 const MAX: usize = 2 * 1024 * 1024;
 const MAX_PIXELS: u64 = 720 * 405;
@@ -126,6 +127,9 @@ fn decode<D:ImageDecoder>(mut d:D,w:u32,h:u32)->Result<Vec<u8>>{
     d.set_limits(limits(w,h)).map_err(|_|())?;
     if d.orientation().map_err(|_|())?!=Orientation::NoTransforms{return Err(())}
     let pixels=DynamicImage::from_decoder(d).map_err(|_|())?.into_rgba8();
+    encode_rgba(pixels,w,h)
+}
+fn encode_rgba(pixels:image::RgbaImage,w:u32,h:u32)->Result<Vec<u8>>{
     if pixels.dimensions()!=(w,h) || pixels.as_raw().len()!=w as usize*h as usize*4{return Err(())}
     let mut out=Vec::new();
     PngEncoder::new_with_quality(&mut out,CompressionType::Fast,FilterType::Sub)
@@ -133,6 +137,23 @@ fn decode<D:ImageDecoder>(mut d:D,w:u32,h:u32)->Result<Vec<u8>>{
     if out.is_empty() || out.len()>MAX{return Err(())}
     png_envelope(&out,w,h,true)?;
     Ok(out)
+}
+// image's JPEG wrapper uses non-strict recovery, which can accept truncated
+// entropy data with a forged EOI. Do not use that wrapper for ingestion.
+fn strict_jpeg(b:&[u8],w:u32,h:u32)->Result<Vec<u8>>{
+    jpeg_envelope(b,w,h)?;
+    let options=DecoderOptions::default().set_strict_mode(true)
+        .set_max_width(w as usize).set_max_height(h as usize)
+        .jpeg_set_out_colorspace(ColorSpace::RGB);
+    let mut d=zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(b),options);
+    d.decode_headers().map_err(|_|())?;
+    if d.dimensions()!=Some((w as usize,h as usize)){return Err(())}
+    if let Some(exif)=d.exif(){
+        if Orientation::from_exif_chunk(exif)!=Some(Orientation::NoTransforms){return Err(())}
+    }
+    let rgb=d.decode().map_err(|_|())?;
+    let pixels=image::RgbImage::from_raw(w,h,rgb).ok_or(())?;
+    encode_rgba(DynamicImage::ImageRgb8(pixels).into_rgba8(),w,h)
 }
 fn sanitize_bytes(b:&[u8],w:u32,h:u32,format:u32)->Result<Vec<u8>>{
     if b.is_empty()||b.len()>MAX||!allowed(w,h){return Err(())}
@@ -146,8 +167,7 @@ fn sanitize_bytes(b:&[u8],w:u32,h:u32,format:u32)->Result<Vec<u8>>{
             decode(d,w,h)
         }
         ImageFormat::Jpeg=>{
-            jpeg_envelope(b,w,h)?;
-            decode(JpegDecoder::new(Cursor::new(b)).map_err(|_|())?,w,h)
+            strict_jpeg(b,w,h)
         }
         ImageFormat::WebP=>{
             webp_envelope(b,w,h)?;

@@ -200,7 +200,7 @@ jobs:
           set -euo pipefail
           cd scripts/marketing-v2-edge-decoder
           rustup toolchain install 1.99.1 --profile minimal --target wasm32-unknown-unknown
-          if [[ ! -f Cargo.lock ]]; then cargo +1.99.1 generate-lockfile; fi
+          test -f Cargo.lock
           echo 'BEGIN_CANDIDATE_CARGO_LOCK'
           cat Cargo.lock
           echo 'END_CANDIDATE_CARGO_LOCK'

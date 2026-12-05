@@ -1,5 +1,5 @@
 """Generate and verify only synthetic raster fixtures; no production input."""
-import sys, json, struct
+import sys, json, struct, random
 from pathlib import Path
 from PIL import Image, PngImagePlugin
 
@@ -16,6 +16,11 @@ if len(sys.argv)>2 and sys.argv[2]=="verify":
                 im.load()
                 assert im.format=="PNG" and im.mode=="RGBA" and im.size==(case["w"],case["h"])
                 assert im.getexif()=={} and not im.info
+                if case["name"].startswith("noise-"):
+                    with Image.open(root/case["name"]) as original:
+                        expected=original.convert("RGBA").getpixel((10,10))
+                    assert all(abs(a-b)<=12 for a,b in zip(im.getpixel((10,10)),expected)), (p.name,im.getpixel((10,10)),expected)
+                    continue
                 expected=(47,102,163,128) if case["name"].startswith("alpha-") else (47,102,163,255)
                 assert all(abs(a-b)<=12 for a,b in zip(im.getpixel((10,10)),expected)), (p.name,im.getpixel((10,10)))
                 if case["name"].startswith("alpha-"): assert im.getpixel((50,50))==(12,34,56,210)
@@ -67,4 +72,13 @@ exif=Image.Exif();exif[274]=6
 case("rotated-jpeg",saved(im,"JPEG",exif=exif),w,h,"image/jpeg",False)
 case("rotated-webp",saved(im,"WEBP",lossless=True,exif=exif),w,h,"image/webp",False)
 case("png-exif",saved(im,"PNG",exif=exif),w,h,"image/png",False)
+# High entropy images exercise actual compressed scans, not just solid-color fixtures.
+nw,nh=720,405
+noise=Image.frombytes("RGB",(nw,nh),random.Random(619).randbytes(nw*nh*3))
+for fmt,mime,ext,opts in [("PNG","image/png","png",{}),("JPEG","image/jpeg","jpg",{"quality":95}),("WEBP","image/webp","webp",{"lossless":True})]:
+    data=saved(noise,fmt,**opts)
+    case("noise-"+ext,data,nw,nh,mime,True)
+    if fmt=="JPEG":
+        for fraction in (0.25,0.5,0.75):
+            case("truncated-entropy-eoi-"+str(fraction),data[:int(len(data)*fraction)]+b"\xff\xd9",nw,nh,mime,False)
 (root/"manifest.json").write_text(json.dumps(manifest))
