@@ -6,6 +6,7 @@ import {spawnSync} from "node:child_process";
 import {randomUUID,createHash} from "node:crypto";
 import {createClient} from "@supabase/supabase-js";
 import ts from "typescript";
+import {runProjectionBrowserQA} from "./marketing-v2-page-browser.qa.mjs";
 assert.equal(process.env.GITHUB_ACTIONS,"true");
 assert.equal(process.env.QA_SUPABASE_URL,"http://127.0.0.1:54321");
 assert.equal(process.env.PGHOST,"127.0.0.1");assert.equal(process.env.PGPORT,"54322");assert.equal(process.env.PGDATABASE,"postgres");
@@ -75,6 +76,15 @@ try{
  assert.equal(await pausedDuringDownload(path,"desktop",{},piece),null);assert.equal(await gate(path,"desktop",{},piece),null);
  owner(["-c","update marketing_v2_private.publication_control set emergency_off=false"]);
  console.log("PASS: real private asset bytes, service-only proof, selected ID, hash, device/path, no-store and revoke during download");
+ // Synthetic mobile image and actual shared page/asset HTTP + browser harness.
+ const mobile=join(root,"mobile.png");
+ assert.equal(spawnSync(process.env.QA_MARKETING_PYTHON,["-c","from PIL import Image;import sys;Image.new('RGB',(640,200),(36,110,130)).save(sys.argv[1])",mobile]).status,0);
+ const mb=readFileSync(mobile),mh=createHash("sha256").update(mb).digest("hex");
+ ok(await svc.storage.from("marketing-v2-drafts").upload(campaign+"/00000000-0000-4000-8000-000000004005.png",mb,{contentType:"image/png",upsert:false}));
+ owner(["-v","sha="+mh,"-v","bytes="+mb.length,"-f","tests/marketing-v2-page-browser-fixture.sql"]);
+ // Keep fixture audience expiry short and fresh for this new isolated browser session.
+ const liveProviders={...providers,readAudience:async()=>({countryCode:"XY",verifiedAgeThreshold:21,validUntil:new Date(Date.now()+60000).toISOString()}),readContent:async()=>({path,family:"article",contentId:"qa-post",category:"Noticias",sponsorship:{kind:"none"},articleLength:"long",validUntil:new Date(Date.now()+60000).toISOString()})};
+ await runProjectionBrowserQA({resolve:createIsolatedPageProjection(config,liveProviders),gate:createIsolatedAssetGate(config,{...liveProviders,readProof,downloadPrivate}),owner});
  // Removing only the synthetic fixture asset proves the SQL does not return absent creatives.
  ok(await svc.storage.from("marketing-v2-drafts").remove([asset]));await empty({});
  console.log("PASS: service-only SQL page projection, database OFF/emergency, audience/scope/sponsor, missing asset, private data and real PostgREST integration");
