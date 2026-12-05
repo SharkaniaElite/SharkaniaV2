@@ -21,7 +21,7 @@ function instant(s:unknown):number|null{
  const t=Date.parse(s);return Number.isFinite(t)&&new Date(t).toISOString()===(s.length===20?s.replace("Z",".000Z"):s)?t:null;
 }
 const nonempty=(v:unknown):v is string=>typeof v==="string"&&!!v.trim();
-function one<T>(rows:readonly T[],predicate:(r:T)=>boolean):T|null{const matches=rows.filter(predicate);return matches.length===1?matches[0]:null;}
+function one<T>(rows:readonly T[],predicate:(r:T)=>boolean):T|null{const matches=rows.filter(predicate);return matches.length===1?(matches[0]??null):null;}
 export function createIsolatedPageProjection<Handle>(config:IsolatedConfig,providers:Providers<Handle>){
  return async(path:string,device:Device,handle:Handle):Promise<PageProjection>=>{
   if(typeof window!=="undefined"||config.mode!=="isolated"||config.enabled!==true||config.emergencyOff!==false)return empty();

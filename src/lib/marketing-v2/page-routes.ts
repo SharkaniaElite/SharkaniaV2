@@ -27,7 +27,7 @@ const ignition=new Set(["/noticias/liga-sharkania-noviembre-2026-fechas-puntos-p
 /** Strict path only: no query, encoded slash, dot segment, case-folding or wildcard category. */
 export function classifyMarketingPath(path:unknown):RoutePlan{
  if(typeof path!=="string"||path.length>512||!/^\/(?:[a-z0-9-]+(?:\/[a-z0-9-]+)*)?$/.test(path))return none;
- if(Object.prototype.hasOwnProperty.call(simple,path))return simple[path];
+ if(Object.prototype.hasOwnProperty.call(simple,path))return simple[path]??none;
  if(match(path,"tournament"))return plan("tournament",["tournament_info"],true);
  if(match(path,"clubs"))return plan("club",["club_info"],true,true);
  if(match(path,"leagues"))return plan("league",["league_info"],true,true);
