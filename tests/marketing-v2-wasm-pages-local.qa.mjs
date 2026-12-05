@@ -35,7 +35,7 @@ try{
  copyFileSync(join(root,"scripts/marketing-v2-edge-decoder/adapter.mjs"),join(project,"lib/marketing-v2-edge-decoder/adapter.mjs"));
  copyFileSync(process.env.QA_MARKETING_WASM,join(project,"lib/decoder.wasm"));
  writeFileSync(join(project,"public/index.html"),"isolated WASM gateway QA");
- writeFileSync(join(project,"wrangler.toml"),'name = "marketing-v2-gateway-qa"\ncompatibility_date = "2024-01-01"\npages_build_output_dir = "public"\n');
+ writeFileSync(join(project,"wrangler.toml"),'name = "marketing-v2-gateway-qa"\ncompatibility_date = "2024-01-01"\ncompatibility_flags = ["cache_option_enabled", "fetch_redirect_error", "enable_request_signal"]\npages_build_output_dir = "public"\n');
  // Only synthetic local secrets; never log or upload this file.
  writeFileSync(join(project,".dev.vars"),["QA_ANON="+anonKey,"QA_SERVICE="+serviceKey,"QA_OP="+secret].join("\n")+"\n",{mode:0o600});
  writeFileSync(join(project,"functions/[[path]].js"),[
