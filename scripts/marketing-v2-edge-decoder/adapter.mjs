@@ -1,7 +1,8 @@
 // Candidate for the Pages runtime; deliberately not imported by production.
 const MAX=2*1024*1024;
 const sizes=new Set(["970x250","640x200","728x90","320x100","300x250","720x405"]);
-const formats=new Map([["image/png",1],["image/jpeg",2],["image/webp",3]]);
+// JPEG is intentionally denied until a strict decoder is independently verified.
+const formats=new Map([["image/png",1],["image/webp",3]]);
 export async function sanitizeRaster(module,bytes,width,height,mime){
   if(!(module instanceof WebAssembly.Module)||WebAssembly.Module.imports(module).length!==0||
     !(bytes instanceof Uint8Array)||!bytes.length||bytes.length>MAX||

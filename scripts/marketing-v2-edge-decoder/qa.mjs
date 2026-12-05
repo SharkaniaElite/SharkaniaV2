@@ -18,6 +18,22 @@ for(const c of cases){
   writeFileSync(join(fixtures,"node-"+c.name+".png"),out.bytes);
  }else await assert.rejects(()=>sanitizeRaster(module,data,c.w,c.h,c.mime),/invalid_creative/,c.name);
 }
+// Check denial at the raw WASM ABI independently of the JS MIME allowlist.
+for(const c of cases.filter(c=>c.mime==="image/jpeg"||c.name.startsWith("jpeg-disguised-"))){
+ const data=readFileSync(join(fixtures,c.name));
+ if(data.length>2*1024*1024)continue;
+ for(const format of [1,2,3]){
+  const {memory,input_ptr,sanitize,output_ptr}=(await WebAssembly.instantiate(module)).exports;
+  const ptr=input_ptr(data.length);assert.ok(ptr>0,c.name);
+  new Uint8Array(memory.buffer,ptr,data.length).set(data);
+  // With code 2 every input is denied; disguised JPEG is also denied under PNG/WebP codes.
+  // A valid PNG intentionally mislabeled as JPEG is allowed only under its true PNG code.
+  if(c.name==="mime-mismatch"&&format===1)continue;
+  assert.equal(sanitize(data.length,c.w,c.h,format),0,c.name+" raw ABI "+format);
+  assert.equal(output_ptr(),0,c.name);
+ }
+}
+console.log("PASS: JPEG disabled in raw WASM ABI and adapter, including forged EOI and MIME disguises");
 console.log("PASS: wasm pixel decoding and sanitization in Node, "+cases.length+" synthetic cases");
 const project=join(tmp,"pages-decoder-qa");mkdirSync(join(project,"functions"),{recursive:true});mkdirSync(join(project,"public"));mkdirSync(join(project,"lib"));
 copyFileSync(wasmPath,join(project,"lib/decoder.wasm"));

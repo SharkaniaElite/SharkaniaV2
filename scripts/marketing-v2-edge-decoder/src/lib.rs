@@ -7,7 +7,6 @@ use image::{
     metadata::Orientation,
 };
 use std::{cell::RefCell, io::Cursor};
-use zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
 
 const MAX: usize = 2 * 1024 * 1024;
 const MAX_PIXELS: u64 = 720 * 405;
@@ -25,7 +24,6 @@ fn limits(w:u32,h:u32) -> Limits {
 }
 fn be32(b:&[u8])->Result<u32>{Ok(u32::from_be_bytes(b.try_into().map_err(|_|())?))}
 fn le32(b:&[u8])->Result<u32>{Ok(u32::from_le_bytes(b.try_into().map_err(|_|())?))}
-fn be16(b:&[u8])->Result<u32>{Ok(u16::from_be_bytes(b.try_into().map_err(|_|())?) as u32)}
 
 // Envelope validation is defense in depth, not the pixel decoder. Reject tails,
 // inconsistent lengths, multiple frames, and PNG EXIF (including late chunks).
@@ -87,41 +85,6 @@ fn webp_envelope(b:&[u8],w:u32,h:u32)->Result<()> {
     }
     if image_count==1{Ok(())}else{Err(())}
 }
-fn jpeg_envelope(b:&[u8],w:u32,h:u32)->Result<()> {
-    if !b.starts_with(b"\xff\xd8"){return Err(())}
-    let mut p=2usize;
-    let mut scan=false;
-    let mut frame=false;
-    let mut saw_scan=false;
-    while p<b.len(){
-        if scan {
-            while p<b.len() && b[p]!=0xff{p+=1}
-        }
-        if b.get(p)!=Some(&0xff){return Err(())}
-        while b.get(p)==Some(&0xff){p+=1}
-        let marker=*b.get(p).ok_or(())?;p+=1;
-        if scan&&(marker==0||matches!(marker,0xd0..=0xd7)){continue}
-        scan=false;
-        if marker==0xd9{return if frame&&saw_scan&&p==b.len(){Ok(())}else{Err(())}}
-        if matches!(marker,0|0x01|0xd0..=0xd8|0xdc){return Err(())}
-        let n=be16(b.get(p..p+2).ok_or(())?)? as usize;
-        if n<2{return Err(())}
-        let end=p.checked_add(n).ok_or(())?;
-        let seg=b.get(p+2..end).ok_or(())?;
-        if matches!(marker,0xc0|0xc1|0xc2|0xc3|0xc5|0xc6|0xc7|0xc9|0xca|0xcb|0xcd|0xce|0xcf){
-            if frame||!matches!(marker,0xc0|0xc1|0xc2)||seg.len()<6||seg[0]!=8||
-                be16(&seg[1..3])?!=h||be16(&seg[3..5])?!=w{return Err(())}
-            frame=true;
-        }
-        if marker==0xe2&&seg.starts_with(b"MPF\0"){return Err(())}
-        if marker==0xda{
-            if !frame{return Err(())}
-            saw_scan=true;scan=true;
-        }
-        p=end;
-    }
-    Err(())
-}
 fn decode<D:ImageDecoder>(mut d:D,w:u32,h:u32)->Result<Vec<u8>>{
     if d.dimensions()!=(w,h) || d.total_bytes()>MAX_PIXELS*8{return Err(())}
     d.set_limits(limits(w,h)).map_err(|_|())?;
@@ -138,26 +101,10 @@ fn encode_rgba(pixels:image::RgbaImage,w:u32,h:u32)->Result<Vec<u8>>{
     png_envelope(&out,w,h,true)?;
     Ok(out)
 }
-// image's JPEG wrapper uses non-strict recovery, which can accept truncated
-// entropy data with a forged EOI. Do not use that wrapper for ingestion.
-fn strict_jpeg(b:&[u8],w:u32,h:u32)->Result<Vec<u8>>{
-    jpeg_envelope(b,w,h)?;
-    let options=DecoderOptions::default().set_strict_mode(true)
-        .set_max_width(w as usize).set_max_height(h as usize)
-        .jpeg_set_out_colorspace(ColorSpace::RGB);
-    let mut d=zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(b),options);
-    d.decode_headers().map_err(|_|())?;
-    if d.dimensions()!=Some((w as usize,h as usize)){return Err(())}
-    if let Some(exif)=d.exif(){
-        if Orientation::from_exif_chunk(exif)!=Some(Orientation::NoTransforms){return Err(())}
-    }
-    let rgb=d.decode().map_err(|_|())?;
-    let pixels=image::RgbImage::from_raw(w,h,rgb).ok_or(())?;
-    encode_rgba(DynamicImage::ImageRgb8(pixels).into_rgba8(),w,h)
-}
 fn sanitize_bytes(b:&[u8],w:u32,h:u32,format:u32)->Result<Vec<u8>>{
     if b.is_empty()||b.len()>MAX||!allowed(w,h){return Err(())}
-    let expected=match format{1=>ImageFormat::Png,2=>ImageFormat::Jpeg,3=>ImageFormat::WebP,_=>return Err(())};
+    // JPEG deliberately unsupported: even strict decoding accepted incomplete entropy.
+    let expected=match format{1=>ImageFormat::Png,3=>ImageFormat::WebP,_=>return Err(())};
     if image::guess_format(b).map_err(|_|())?!=expected{return Err(())}
     match expected{
         ImageFormat::Png=>{
@@ -165,9 +112,6 @@ fn sanitize_bytes(b:&[u8],w:u32,h:u32,format:u32)->Result<Vec<u8>>{
             let d=PngDecoder::with_limits(Cursor::new(b),limits(w,h)).map_err(|_|())?;
             if d.is_apng().map_err(|_|())?{return Err(())}
             decode(d,w,h)
-        }
-        ImageFormat::Jpeg=>{
-            strict_jpeg(b,w,h)
         }
         ImageFormat::WebP=>{
             webp_envelope(b,w,h)?;

@@ -42,13 +42,13 @@ for w,h in sizes:
             info=PngImagePlugin.PngInfo();info.add_text("QA","synthetic metadata");opts["pnginfo"]=info
         if fmt=="JPEG": opts["quality"]=95
         if fmt=="WEBP": opts["lossless"]=True
-        case(f"{w}x{h}.{ext}",saved(im,fmt,**opts),w,h,mime,True)
+        case(f"{w}x{h}.{ext}",saved(im,fmt,**opts),w,h,mime,fmt!="JPEG")
 w,h=970,250
 alpha=Image.new("RGBA",(w,h),(47,102,163,128))
 alpha.paste((12,34,56,210),(40,40,70,70))
 case("alpha-png",saved(alpha,"PNG"),w,h,"image/png",True)
 case("alpha-webp",saved(alpha,"WEBP",lossless=True),w,h,"image/webp",True)
-case("progressive-jpeg",saved(Image.new("RGB",(w,h),(47,102,163)),"JPEG",quality=95,progressive=True),w,h,"image/jpeg",True)
+case("progressive-jpeg",saved(Image.new("RGB",(w,h),(47,102,163)),"JPEG",quality=95,progressive=True),w,h,"image/jpeg",False)
 p=(root/"970x250.png").read_bytes();j=(root/"970x250.jpg").read_bytes();web=(root/"970x250.webp").read_bytes()
 for name,data,mime in [("png",p,"image/png"),("jpeg",j,"image/jpeg"),("webp",web,"image/webp")]:
     case("tail-"+name,data+b"tail",w,h,mime,False)
@@ -77,8 +77,10 @@ nw,nh=720,405
 noise=Image.frombytes("RGB",(nw,nh),random.Random(619).randbytes(nw*nh*3))
 for fmt,mime,ext,opts in [("PNG","image/png","png",{}),("JPEG","image/jpeg","jpg",{"quality":95}),("WEBP","image/webp","webp",{"lossless":True})]:
     data=saved(noise,fmt,**opts)
-    case("noise-"+ext,data,nw,nh,mime,True)
+    case("noise-"+ext,data,nw,nh,mime,fmt!="JPEG")
     if fmt=="JPEG":
         for fraction in (0.25,0.5,0.75):
             case("truncated-entropy-eoi-"+str(fraction),data[:int(len(data)*fraction)]+b"\xff\xd9",nw,nh,mime,False)
+case("jpeg-disguised-as-png",j,w,h,"image/png",False)
+case("jpeg-disguised-as-webp",j,w,h,"image/webp",False)
 (root/"manifest.json").write_text(json.dumps(manifest))
