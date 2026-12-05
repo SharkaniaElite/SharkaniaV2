@@ -1,6 +1,5 @@
-// Isolated WASM/real local Storage integration candidate. Not a Pages endpoint.
+// Isolated WASM gateway using Web APIs; loopback only, not a production endpoint.
 import {createClient} from "@supabase/supabase-js";
-import {createHash,createHmac,timingSafeEqual} from "node:crypto";
 import {sanitizeRaster} from "../marketing-v2-edge-decoder/adapter.mjs";
 const LIMIT=2097152, BODY_LIMIT=2800000, BUCKET="marketing-v2-drafts";
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -10,7 +9,18 @@ const opts={auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl
 class Failure extends Error{constructor(status,code){super(code);this.status=status;this.code=code;}}
 const fail=(status,code)=>{throw new Failure(status,code);};
 const json=(status,data)=>new Response(JSON.stringify(data),{status,headers:{"Content-Type":"application/json","Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
-const hash=b=>createHash("sha256").update(b).digest("hex");
+const hex=b=>Array.from(b,v=>v.toString(16).padStart(2,"0")).join("");
+const hash=async b=>hex(new Uint8Array(await crypto.subtle.digest("SHA-256",b)));
+const joinBytes=(parts,total)=>{const out=new Uint8Array(total);let pos=0;for(const part of parts){out.set(part,pos);pos+=part.length;}return out;};
+const sameBytes=(a,b)=>{if(a.length!==b.length)return false;let diff=0;for(let i=0;i<a.length;i++)diff|=a[i]^b[i];return diff===0;};
+function decodeBase64(value){
+ if(value.length%4!==0)fail(400,"invalid_bytes");
+ // Enforce canonical zero padding bits, not merely successful atob.
+ const alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+ if(value.endsWith("==")&&(alphabet.indexOf(value[value.length-3])&15)!==0)fail(400,"invalid_bytes");
+ if(value.endsWith("=")&&!value.endsWith("==")&&(alphabet.indexOf(value[value.length-2])&3)!==0)fail(400,"invalid_bytes");
+ try{const raw=atob(value);return Uint8Array.from(raw,c=>c.charCodeAt(0));}catch{fail(400,"invalid_bytes");}
+}
 const checked=(r)=>{if(r.error)fail(503,"service_unavailable");return r.data;};
 async function readBounded(request){
  if(request.headers.get("content-type")!=="application/json")fail(415,"json_required");
@@ -18,9 +28,9 @@ async function readBounded(request){
  if(length&&(!/^\d+$/.test(length)||Number(length)>BODY_LIMIT))fail(413,"body_too_large");
  if(!request.body)fail(400,"body_required");
  const reader=request.body.getReader(),parts=[];let total=0;
- try{while(true){const {done,value}=await reader.read();if(done)break;total+=value.length;if(total>BODY_LIMIT){await reader.cancel();fail(413,"body_too_large");}parts.push(Buffer.from(value));}}
+ try{while(true){const {done,value}=await reader.read();if(done)break;total+=value.length;if(total>BODY_LIMIT){await reader.cancel();fail(413,"body_too_large");}parts.push(value);}}
  finally{reader.releaseLock();}
- try{return JSON.parse(Buffer.concat(parts).toString("utf8"));}catch{fail(400,"invalid_json");}
+ try{return JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(joinBytes(parts,total)));}catch{fail(400,"invalid_json");}
 }
 function parseUpload(b){
  const keys=["campaignId","expectedRevision","requestId","device","format","alt","mime","base64"];
@@ -31,18 +41,19 @@ function parseUpload(b){
  typeof b.alt!=="string"||b.alt.trim().length<1||b.alt.trim().length>300||/[\x00-\x1f\x7f]/.test(b.alt)||
  !MIMES.includes(b.mime)||typeof b.base64!=="string"||b.base64.length>Math.ceil(LIMIT/3)*4||
  !/^[A-Za-z0-9+/]*={0,2}$/.test(b.base64))fail(400,"invalid_fields");
- const bytes=Buffer.from(b.base64,"base64");
- if(!bytes.length||bytes.length>LIMIT||bytes.toString("base64")!==b.base64)fail(400,"invalid_bytes");
+ const bytes=decodeBase64(b.base64);
+ if(!bytes.length||bytes.length>LIMIT)fail(400,"invalid_bytes");
  return {...b,alt:b.alt.trim(),bytes,size:SIZES[b.format][b.device]};
 }
-function operationId(secret,actor,campaign,requestId){
- const a=createHmac("sha256",secret).update(actor+"/"+campaign+"/"+requestId).digest().subarray(0,16);
- a[6]=(a[6]&15)|128;a[8]=(a[8]&63)|128;const h=a.toString("hex");
+async function operationId(secret,actor,campaign,requestId){
+ const key=await crypto.subtle.importKey("raw",secret,{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+ const a=new Uint8Array(await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(actor+"/"+campaign+"/"+requestId))).subarray(0,16);
+ a[6]=(a[6]&15)|128;a[8]=(a[8]&63)|128;const h=hex(a);
  return h.slice(0,8)+"-"+h.slice(8,12)+"-"+h.slice(12,16)+"-"+h.slice(16,20)+"-"+h.slice(20);
 }
 export function createWasmCreativeGateway({url,anonKey,serviceKey,operationSecret,wasmModule,serviceFetch=fetch}){
  if(url!=="http://127.0.0.1:54321"||!anonKey||!serviceKey||anonKey===serviceKey||
- !Buffer.isBuffer(operationSecret)||operationSecret.length<32||!(wasmModule instanceof WebAssembly.Module)||WebAssembly.Module.imports(wasmModule).length!==0||typeof serviceFetch!=="function")throw new Error("Local isolated configuration required");
+ !(operationSecret instanceof Uint8Array)||operationSecret.length<32||!(wasmModule instanceof WebAssembly.Module)||WebAssembly.Module.imports(wasmModule).length!==0||typeof serviceFetch!=="function")throw new Error("Local isolated configuration required");
  const svc=createClient(url,serviceKey,{...opts,global:{fetch:(input,init={})=>serviceFetch(input,{...init,signal:AbortSignal.any([AbortSignal.timeout(10000),...(init.signal?[init.signal]:[])])})}});
  async function authenticate(request){
   const authorization=request.headers.get("authorization")??"";
@@ -65,7 +76,7 @@ export function createWasmCreativeGateway({url,anonKey,serviceKey,operationSecre
   const r=await svc.storage.from(BUCKET).download(path);
   if(r.error||!r.data)fail(503,"object_unavailable");
   if(r.data.size>LIMIT||!r.data.size)fail(503,"object_integrity");
-  return Buffer.from(await r.data.arrayBuffer());
+  return new Uint8Array(await r.data.arrayBuffer());
  }
  return async request=>{
   try{
@@ -77,7 +88,7 @@ export function createWasmCreativeGateway({url,anonKey,serviceKey,operationSecre
     const {actor,userClient}=await authenticate(request);
     const b=parseUpload(await readBounded(request));
     const draft=await getDraft(userClient,b.campaignId);
-    const id=operationId(operationSecret,actor,b.campaignId,b.requestId);
+    const id=await operationId(operationSecret,actor,b.campaignId,b.requestId);
     const path=b.campaignId+"/"+id+".png";
     const prior=checked(await userClient.from("marketing_creatives").select("id").eq("id",id).maybeSingle());
     if(!prior&&draft.revision!==b.expectedRevision)fail(409,"revision_conflict");
@@ -86,9 +97,9 @@ export function createWasmCreativeGateway({url,anonKey,serviceKey,operationSecre
     if(admission.error?.code==="42501")fail(403,"upload_disabled_or_role");
     if(admission.error||admission.data!==true)fail(503,"admission_unavailable");
     let clean;
-    try{clean=Buffer.from((await sanitizeRaster(wasmModule,b.bytes,b.size[0],b.size[1],b.mime)).bytes);}
+    try{clean=(await sanitizeRaster(wasmModule,b.bytes,b.size[0],b.size[1],b.mime)).bytes;}
     catch{fail(422,"invalid_image");}
-    const digest=hash(clean);
+    const digest=await hash(clean);
     await authenticate(request);
     // Immutable path, no overwrite. An ambiguous write is reconciled by exact bytes.
     if(!prior){
@@ -96,7 +107,7 @@ export function createWasmCreativeGateway({url,anonKey,serviceKey,operationSecre
      if(upload.error){/* May be a lost response or an already uploaded operation. Read back below. */}
     }
     const stored=await download(path);
-    if(stored.length!==clean.length||!timingSafeEqual(stored,clean))fail(409,"operation_conflict");
+    if(!sameBytes(stored,clean))fail(409,"operation_conflict");
     await authenticate(request);
     const registration=await svc.rpc("marketing_register_creative",{p_actor:actor,p_campaign:b.campaignId,p_creative:id,
      p_expected_revision:b.expectedRevision,p_device:b.device,p_format:b.format,p_width:b.size[0],p_height:b.size[1],
@@ -132,7 +143,7 @@ export function createWasmCreativeGateway({url,anonKey,serviceKey,operationSecre
     if(!row||row.approved||row.verified_mime!=="image/png"||row.storage_path!==row.campaign_id+"/"+row.id+".png")fail(404,"creative_unavailable");
     await getDraft(userClient,row.campaign_id);
     const stored=await download(row.storage_path);
-    if(stored.length!==row.verified_bytes||hash(stored)!==row.checksum)fail(503,"object_integrity");
+    if(stored.length!==row.verified_bytes||await hash(stored)!==row.checksum)fail(503,"object_integrity");
     // Recheck role after the privileged download, before returning bytes.
     await authenticate(request);
     return new Response(stored,{headers:{"Content-Type":"image/png","Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'","Cross-Origin-Resource-Policy":"same-origin","Content-Disposition":"inline; filename=creative.png"}});

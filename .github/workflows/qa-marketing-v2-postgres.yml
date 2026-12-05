@@ -142,6 +142,8 @@ jobs:
           node --check scripts/marketing-v2-local/wasm-gateway.mjs
           node --check tests/marketing-v2-wasm-gateway-local.qa.mjs
           QA_MARKETING_WASM="${binaries[0]}" node tests/marketing-v2-wasm-gateway-local.qa.mjs
+          node --check tests/marketing-v2-wasm-pages-local.qa.mjs
+          QA_MARKETING_WASM="${binaries[0]}" node tests/marketing-v2-wasm-pages-local.qa.mjs
         env:
           PGPASSWORD: postgres
       - name: Verify production build omits DEV marketing editor and gateway
