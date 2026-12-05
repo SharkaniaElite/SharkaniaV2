@@ -98,7 +98,9 @@ const hasText=s=>evaluate("document.body.innerText.includes("+JSON.stringify(s)+
 async function route(path,marker){
  // Trigger actual BrowserRouter navigation without clicking any commercial link.
  await evaluate("history.pushState({},'',"+JSON.stringify(path)+"); dispatchEvent(new PopStateEvent('popstate')); true");
- await eventually(()=>hasText(marker),"route "+path);
+ if(path.startsWith("/noticias/")||path.startsWith("/promociones/")){
+  await eventually(()=>evaluate("document.querySelector(\"h1.shark-article-title\")?.textContent?.trim()==="+JSON.stringify(marker)),"article heading "+path);
+ }else await eventually(()=>hasText(marker),"route "+path);
 }
 async function shot(name){
  const png=await cdp("Page.captureScreenshot",{format:"png"});
@@ -158,13 +160,13 @@ try{
    await eventually(()=>present(selector.end),"legacy ordinary final");
   }else assert.equal(await count(anyAd),0);
   await route("/noticias/qa-override","QA ARTICULO OVERRIDE");
-  assert.equal(await count(selector.overrides),legacy?2:0);
+  assert.equal(await count(selector.overrides),legacy?2:0,mode+" custom overrides after article heading");
   assert.equal(await count(selector.mid+","+selector.end),0,"custom overrides must retain priority");
   await route("/noticias/"+exclusive.slug,"QA ARTICULO EXCLUSIVO");
-  assert.equal(await count(selector.exclusive),legacy?2:0);
+  assert.equal(await count(selector.exclusive),legacy?2:0,mode+" exclusive article");
   assert.equal(await count([selector.top,selector.strip,selector.floating,selector.mid,selector.end].join(",")),0,"exclusive article must not inherit competitors");
   await route("/promociones/qa-promotion","QA PROMOCION VIGENTE");
-  assert.equal(await hasText("Colaboración comercial"),legacy);
+  assert.equal(await evaluate("document.body.textContent.includes(\"Colaboración comercial\")"),legacy);
   assert.equal(await hasText("Texto editorial sintético 3"),true);
   await cdp("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true});
   await route("/noticias/qa-ordinary","QA ARTICULO ORDINARIO");
