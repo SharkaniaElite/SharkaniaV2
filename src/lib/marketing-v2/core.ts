@@ -162,7 +162,7 @@ export function resolveMarketingPage(input: Input): Decision[] {
   const all = (reason: BlockReason): Decision[] => requested.map(placement => ({ placement, selection: null, reasons: [reason] }));
   if ((input.enabled ?? MARKETING_V2_DEFAULT_ENABLED) !== true || input.emergencyOff !== false) return all("disabled");
   const now = instant(ctx.now);
-  const limit = Object.hasOwn(LIMITS, ctx.family) ? LIMITS[ctx.family] ?? 0 : 0;
+  const limit = Object.prototype.hasOwnProperty.call(LIMITS, ctx.family) ? LIMITS[ctx.family] ?? 0 : 0;
   if (!limit) return all("route_excluded");
   if (now === null || !ctx.countryCode || !/^[A-Z]{2}$/.test(ctx.countryCode) ||
       !Number.isInteger(ctx.verifiedAgeThreshold) || (ctx.verifiedAgeThreshold ?? 0) < 18 ||
@@ -177,7 +177,7 @@ export function resolveMarketingPage(input: Input): Decision[] {
   for (const placement of requested) {
     const reasons = new Set<BlockReason>();
     const reject = (reason: BlockReason) => decisions.push({ placement, selection: null, reasons: [reason] });
-    const rule = Object.hasOwn(PLACEMENTS, placement) ? PLACEMENTS[placement] : undefined;
+    const rule = Object.prototype.hasOwnProperty.call(PLACEMENTS, placement) ? PLACEMENTS[placement] : undefined;
     if (!rule || rule.family !== ctx.family || (rule.desktopOnly && ctx.device !== "desktop") ||
         (ctx.family === "article" && ctx.articleLength === "short" && placement !== "article_end")) {
       reject("placement_incompatible"); continue;
