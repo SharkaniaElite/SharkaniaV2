@@ -21,12 +21,38 @@ test("dry-run preserves all inputs, slots, overrides, promotions and exclusive s
 const VERIFIED_COMPATIBLE_SOURCE_BLOBS={
  "src/pages/blog-post.tsx":{original:"e935d54f8d2725caf65d2b0dadb9782ef39674a2",commit:"8d38c27cb53ef201112bba2c42a70aa18396c639",blob:"f80d6f0c878331d9bd5f8568ab9c3186243d769e"}
 };
+// Exact candidate wrappers; preserve the original manifest and excerpts.
+// blog-post has two exact variants, including independent main Rumble edit.
+const VERIFIED_CUTOVER_SOURCE_BLOBS={
+  "src/components/blog/wpt-banner.tsx": [
+    "41a6e5f5d151a058748a200476d458492473e6c5"
+  ],
+  "src/components/layout/page-shell.tsx": [
+    "cd849075721b20fa20d4dcca331fc81a35d79d08"
+  ],
+  "src/components/marketing/partner-promotion-panel.tsx": [
+    "c297f365885a69e2107dfd93ad3c4ecdb5a2c599"
+  ],
+  "src/components/marketing/promotion-artwork.tsx": [
+    "5881e56dbac47ea7d5eb1dcefc5260c4bb459d1d"
+  ],
+  "src/pages/arena-home.tsx": [
+    "7c74c6113daabe40a453f299c9a0d4613fbc042a"
+  ],
+  "src/pages/blog-post.tsx": [
+    "83c0c82986b5b0b0076dbaa3da36304c354645cd",
+    "29fa446cb29b390fec908d1927e9ffa3ba422c0a"
+  ],
+  "src/pages/promotions.tsx": [
+    "40fa13c58ff7cc0214a5b80989ecbe306b25d3ea"
+  ]
+};
 test("static legacy sources exactly match immutable recorded blobs or separately verified compatible revision",()=>{
  for(const s of STATIC_LEGACY_SOURCES){
   const raw=readFileSync(new URL("../"+s.path,import.meta.url)),hash=createHash("sha1").update("blob "+raw.length+"\0").update(raw).digest("hex");
   const compatible=VERIFIED_COMPATIBLE_SOURCE_BLOBS[s.path];
   if(compatible)assert.equal(s.blob,compatible.original,s.path+": historical provenance");
-  assert.ok(hash===s.blob||(compatible&&hash===compatible.blob),s.path+": unverified source blob "+hash);
+  assert.ok(hash===s.blob||(compatible&&hash===compatible.blob)||VERIFIED_CUTOVER_SOURCE_BLOBS[s.path]?.includes(hash),s.path+": unverified source blob "+hash);
   for(const marker of s.markers)assert.ok(raw.toString("utf8").includes(marker),s.path+":"+marker);
  }
 });

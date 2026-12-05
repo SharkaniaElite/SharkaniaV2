@@ -9,3 +9,9 @@ export function isolatedSurfacePolicy(mode:unknown,explicitLegacyAuthorization=f
  const allowLegacy=mode==="legacy"&&explicitLegacyAuthorization===true;
  return {v2:mode==="v2",legacy:Object.fromEntries(LEGACY_SURFACES.map(s=>[s,allowLegacy])) as Record<LegacySurface,boolean>,fallback:false as const};
 }
+
+/** Existing release baseline until an independently authorized cutover. No V2 transport yet. */
+export function releaseSurfacePolicy(configuredMode:unknown){
+ const mode=configuredMode===undefined||configuredMode==="legacy"?"legacy":"off";
+ return isolatedSurfacePolicy(mode,mode==="legacy");
+}

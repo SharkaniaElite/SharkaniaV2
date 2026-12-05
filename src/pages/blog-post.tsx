@@ -1,3 +1,4 @@
+import { LegacySurfaceGate } from "../components/marketing/marketing-v2-release-boundary";
 // src/pages/blog-post.tsx
 import { useArticleSchema, useBreadcrumbSchema } from "../components/seo/structured-data";
 import { Fragment, useEffect, useState, useRef } from "react";
@@ -109,13 +110,15 @@ function BlockRenderer({ block, inlineImage, h2Index, postTitle, glossaryTerms, 
             />
           </div>
         )}
+        <LegacySurfaceGate surface="article_mid">
         {h2Index === 3 && (
-          isIgnitionBasesArticle(post) ? <IgnitionBasesBanner slot="mid" />
-          : isIgnitionLeagueArticle(post) ? <IgnitionArticleBanner slot="mid" />
-          : post.custom_banner_mid_src ? <ArticleImageBanner src={post.custom_banner_mid_src} href={post.custom_banner_mid_href} label="Publicidad editorial intermedia" />
+          isIgnitionBasesArticle(post) ? <LegacySurfaceGate surface="ignition_exclusive"><IgnitionBasesBanner slot="mid" /></LegacySurfaceGate>
+          : isIgnitionLeagueArticle(post) ? <LegacySurfaceGate surface="ignition_exclusive"><IgnitionArticleBanner slot="mid" /></LegacySurfaceGate>
+          : post.custom_banner_mid_src ? <LegacySurfaceGate surface="article_override"><ArticleImageBanner src={post.custom_banner_mid_src} href={post.custom_banner_mid_href} label="Publicidad editorial intermedia" /></LegacySurfaceGate>
           : post.category === "Promociones" ? <PartnerPromotionPanel post={post} />
           : <WptBanner slot="mid" />
         )}
+        </LegacySurfaceGate>
       </>
     );
   }
@@ -525,16 +528,18 @@ export default function BlogPostPage() {
                       && !isIgnitionSponsoredArticle(post) && !!post.custom_banner_mid_src;
                     return <Fragment key={i}>
                       <BlockRenderer block={block} inlineImage={post.image_inline} h2Index={h2Index} postTitle={post.title} glossaryTerms={glossaryTerms ?? []} alreadyLinked={alreadyLinked.current} post={post} />
-                      {shortArticleMid && post.custom_banner_mid_src && <ArticleImageBanner src={post.custom_banner_mid_src} href={post.custom_banner_mid_href} label="Publicidad editorial intermedia" />}
+                      <LegacySurfaceGate surface="article_mid">{shortArticleMid && post.custom_banner_mid_src && <LegacySurfaceGate surface="article_override"><ArticleImageBanner src={post.custom_banner_mid_src} href={post.custom_banner_mid_href} label="Publicidad editorial intermedia" /></LegacySurfaceGate>}</LegacySurfaceGate>
                     </Fragment>;
                   })}
                 </div>
 
-                {isIgnitionBasesArticle(post) ? <IgnitionBasesBanner slot="final" />
-                 : isIgnitionLeagueArticle(post) ? <IgnitionArticleBanner slot="final" />
-                 : post.custom_banner_final_src ? <ArticleImageBanner src={post.custom_banner_final_src} href={post.custom_banner_final_href} label="Publicidad editorial final" />
+                <LegacySurfaceGate surface="article_end">
+                {isIgnitionBasesArticle(post) ? <LegacySurfaceGate surface="ignition_exclusive"><IgnitionBasesBanner slot="final" /></LegacySurfaceGate>
+                 : isIgnitionLeagueArticle(post) ? <LegacySurfaceGate surface="ignition_exclusive"><IgnitionArticleBanner slot="final" /></LegacySurfaceGate>
+                 : post.custom_banner_final_src ? <LegacySurfaceGate surface="article_override"><ArticleImageBanner src={post.custom_banner_final_src} href={post.custom_banner_final_href} label="Publicidad editorial final" /></LegacySurfaceGate>
                  : post.category === "Promociones" ? null
                  : <WptBanner slot="final" className="mt-10" />}
+                </LegacySurfaceGate>
 
                 {/* 🎯 MÓDULO DE MINERÍA SHARK COINS */}
                 <div ref={rewardBoxRef} className="mt-12 p-8 bg-sk-bg-2 border border-sk-border-2 rounded-2xl flex flex-col items-center justify-center text-center shadow-sk-lg relative overflow-hidden">
