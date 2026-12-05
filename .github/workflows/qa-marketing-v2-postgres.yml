@@ -120,6 +120,8 @@ jobs:
           QA_MARKETING_SCREENSHOTS="$RUNNER_TEMP/marketing-v2-screenshots" node tests/marketing-v2-projection-local.qa.mjs
           psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-editor-control-candidate.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/marketing-v2-editor-control-smoke.sql
+          psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-upload-control-candidate.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/marketing-v2-upload-control-smoke.sql
       - name: Verify production build omits DEV marketing editor and gateway
         shell: bash
         run: |
