@@ -25,3 +25,11 @@ Based on validated PR #118 head 03a8015f; earlier draft writer is preserved.
   only then advanced editor and import/visual QA. No real files or player data.
 - References: https://supabase.com/docs/guides/storage/security/access-control
   and https://supabase.com/docs/guides/storage/buckets/fundamentals.
+
+## Real local integration test candidate
+Adds a real GoTrue/PostgREST/Storage test in the existing isolated runner, using the
+already locked CLI and synthetic profile roles. No linked project, no production secrets,
+no new remote resources. Verifies actual user JWTs (including spoofed user_metadata),
+admin/non-admin/anon API denials, service-only upload/download, MIME/size enforcement,
+private public-URL denial, and legacy test bucket access. Still not the image decoder,
+trusted registration gateway, or editor; a synthetic one-pixel file tests only Storage.

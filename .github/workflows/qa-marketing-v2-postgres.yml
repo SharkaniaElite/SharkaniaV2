@@ -33,3 +33,69 @@ jobs:
           set -euo pipefail
           cat tests/marketing-v2-postgres-fixture.sql docs/marketing-v2-schema-candidate.sql docs/marketing-v2-draft-writer-candidate.sql tests/marketing-v2-postgres-smoke.sql tests/marketing-v2-storage-fixture.sql docs/marketing-v2-storage-candidate.sql tests/marketing-v2-storage-smoke.sql |
             docker exec -i "$PG_CONTAINER" psql -U postgres -d marketing_v2_test -v ON_ERROR_STOP=1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Prepare existing local CLI and PostgreSQL client
+        run: |
+          set -euo pipefail
+          npm ci
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y postgresql-client
+          fi
+      - name: Start unlinked disposable Auth, REST and Storage
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_ACTIONS" == true ]] || exit 1
+          unset SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD
+          mkdir -p "$RUNNER_TEMP/marketing-v2-local"
+          cd "$RUNNER_TEMP/marketing-v2-local"
+          cli="$GITHUB_WORKSPACE/node_modules/.bin/supabase"
+          "$cli" init
+          "$cli" start --help | grep -q -- --exclude
+          if ! "$cli" start --exclude realtime,imgproxy,mailpit,studio,edge-runtime,logflare,vector,supavisor,postgres-meta >"$RUNNER_TEMP/marketing-v2-start.log" 2>&1; then
+            grep -Ei 'error|fatal|failed|timeout|docker' "$RUNNER_TEMP/marketing-v2-start.log" | grep -Eiv 'secret|token|key|password|credential' | tail -25 || true
+            exit 1
+          fi
+          umask 077
+          "$cli" status -o env > "$RUNNER_TEMP/marketing-v2-local.env"
+          api=$(sed -n 's/^API_URL=//p' "$RUNNER_TEMP/marketing-v2-local.env" | tr -d '"')
+          db=$(sed -n 's/^DB_URL=//p' "$RUNNER_TEMP/marketing-v2-local.env" | tr -d '"')
+          [[ "$api" == "http://127.0.0.1:54321" && "$db" == "postgresql://postgres:postgres@127.0.0.1:54322/postgres" ]] || { echo "STOP: unexpected local endpoints"; exit 1; }
+          echo "QA_SUPABASE_URL=$api" >> "$GITHUB_ENV"
+          for k in ANON_KEY SERVICE_ROLE_KEY; do
+            v=$(sed -n "s/^$k=//p" "$RUNNER_TEMP/marketing-v2-local.env" | tr -d '"')
+            [[ -n "$v" ]] || exit 1
+            echo "::add-mask::$v"
+            echo "QA_SUPABASE_$k=$v" >> "$GITHUB_ENV"
+          done
+      - name: Apply only marketing candidates to disposable real local services
+        shell: bash
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '54322'
+          PGUSER: postgres
+          PGPASSWORD: postgres
+          PGDATABASE: postgres
+        run: |
+          set -euo pipefail
+          [[ "$QA_SUPABASE_URL" == "http://127.0.0.1:54321" && "$PGHOST" == "127.0.0.1" && "$PGPORT" == "54322" ]] || exit 1
+          for f in tests/marketing-v2-storage-real-auth-fixture.sql docs/marketing-v2-schema-candidate.sql docs/marketing-v2-draft-writer-candidate.sql docs/marketing-v2-storage-candidate.sql; do
+            psql -X -v ON_ERROR_STOP=1 -f "$f"
+          done
+          psql -X -v ON_ERROR_STOP=1 -c "NOTIFY pgrst, 'reload schema';"
+          sleep 2
+          node tests/marketing-v2-storage-local.qa.mjs
+      - name: Stop disposable local services and remove local credentials
+        if: always()
+        shell: bash
+        run: |
+          if [[ -d "$RUNNER_TEMP/marketing-v2-local" ]]; then
+            cd "$RUNNER_TEMP/marketing-v2-local"
+            "$GITHUB_WORKSPACE/node_modules/.bin/supabase" stop --no-backup >/dev/null 2>&1 || true
+          fi
+          rm -f "$RUNNER_TEMP/marketing-v2-local.env" "$RUNNER_TEMP/marketing-v2-start.log"
