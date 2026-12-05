@@ -181,10 +181,19 @@ try{
  }
  assert.equal(intercepted.filter(x=>x==="V2").length,0,"V2 request must not run before transport");
  assert.deepEqual(errors,[]);
- console.log("PASS: actual App BrowserRouter legacy/OFF/unsupported V2, home/directory/archive/article overrides/exclusivity/partner panel, desktop/mobile, no external traffic or V2 request");
-}finally{
+ }finally{
  try{socket?.close();}catch{}
- chrome?.kill("SIGTERM");
- if(vite)await vite.close();
- rmSync(root,{recursive:true,force:true});
+ try{
+  if(chrome && chrome.exitCode===null && chrome.signalCode===null){
+   await new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>{chrome.kill("SIGKILL");reject(Error("Chromium did not exit within cleanup deadline"));},10000);
+    chrome.once("close",()=>{clearTimeout(timer);resolve();});
+    chrome.kill("SIGTERM");
+   });
+  }
+ }finally{
+  try{if(vite)await vite.close();}
+  finally{rmSync(root,{recursive:true,force:true,maxRetries:10,retryDelay:100});}
+ }
 }
+console.log("PASS: actual App BrowserRouter legacy/OFF/unsupported V2, home/directory/archive/article overrides/exclusivity/partner panel, desktop/mobile, no external traffic or V2 request; cleanup completed");
