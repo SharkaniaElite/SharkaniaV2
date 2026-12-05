@@ -80,12 +80,21 @@ try{
  const stalled=createWasmCreativeGateway({...config,userFetch:async(input,init)=>{
   await new Promise((_,reject)=>{if(init.signal.aborted)reject(init.signal.reason);else init.signal.addEventListener("abort",()=>reject(init.signal.reason),{once:true});});
  }});
- const networkStart=Date.now();assert.equal((await stalled(makeRequest())).status,503);
+ // AbortSignal.timeout uses an unref'ed timer in Node. A synthetic fetch has no
+ // socket to keep the event loop alive. A referenced watchdog fails loudly if
+ // the actual deadline never fires; it does not abort the request itself.
+ async function withWatchdog(operation,ms){
+  let watchdog;
+  try{return await Promise.race([operation(),new Promise((_,reject)=>{
+   watchdog=setTimeout(()=>reject(Error("QA watchdog: deadline did not settle")),ms);
+  })]);}finally{clearTimeout(watchdog);}
+ }
+ const networkStart=Date.now();assert.equal((await withWatchdog(()=>stalled(makeRequest()),9000)).status,503);
  assert.ok(Date.now()-networkStart<8000,"auth deadline");
  let cancelled=false;
  const slow=new ReadableStream({start(controller){controller.enqueue(new TextEncoder().encode("{"));},cancel(){cancelled=true;}});
  const bodyStart=Date.now();
- assert.equal((await gateway(makeRequest({body:slow,duplex:"half"}))).status,408);
+ assert.equal((await withWatchdog(()=>gateway(makeRequest({body:slow,duplex:"half"})),7000)).status,408);
  assert.ok(cancelled&&Date.now()-bodyStart<6000,"body deadline and cancellation");
  assert.equal((await gateway(makeRequest({body:new Uint8Array([0xc0,0xaf])}))).status,400);
  assert.equal((await gateway(makeRequest({headers:{Authorization:"Bearer "+admin.token,"Content-Type":"application/json","Content-Length":"2"}}))).status,400);
