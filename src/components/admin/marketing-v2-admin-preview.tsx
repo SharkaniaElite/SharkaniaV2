@@ -27,17 +27,19 @@ export function MarketingV2AdminPreview({ legacy }: { legacy: BannersConfig }) {
   const [showLegacy,setShowLegacy] = useState(false);
   const [busy,setBusy] = useState(false);
   const draft = drafts.find(d=>d.id===selected) ?? drafts[0];
+  if (!draft) return <p role="alert" className="text-sm text-sk-text-3">No hay un borrador disponible. Recarga la vista de desarrollo.</p>;
   const rows = inspectLegacy(legacy,new Intl.DateTimeFormat("en-CA",{timeZone:"America/Santiago",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date()));
   const [width,height] = CREATIVE_SIZES[format][device];
   const preview = creatives.find(c=>c.draftId===draft.id && c.device===device && c.format===format);
   const update = (patch: Partial<LocalDraft>) => setDrafts(all=>all.map(d=>d.id===draft.id?{...d,...patch,status:"draft",marketPermission:"pending"}:d));
   function create(copy: boolean) {
+    if (!draft) return;
     const id = "draft-"+ ++serial.current;
     const next = copy ? {...draft,id,title:draft.title+" (copia)",startsAt:"",endsAt:"",reviewDueAt:"",placements:[],status:"draft" as const,marketPermission:"pending" as const} : newDraft(id);
     setDrafts(all=>[...all,next]);setSelected(id);setMessage("");
   }
   async function addFile(file: File | undefined) {
-    if (!file || busy) return;
+    if (!draft || !file || busy) return;
     setMessage("");
     if (!["image/png","image/jpeg","image/webp"].includes(file.type) || file.size > 2*1024*1024) {
       setMessage("Usa PNG, JPEG o WebP de hasta 2 MB.");return;
