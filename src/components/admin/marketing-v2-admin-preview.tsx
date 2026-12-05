@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { CAN_USE_ADVANCED_EDITOR } from "../../lib/marketing-v2/advanced-editor";
 import { MarketingV2AdvancedEditor } from "./marketing-v2-advanced-editor";
+import { MarketingLegacyDryRun } from "./marketing-v2-legacy-dry-run";
 import type { BannersConfig } from "../../lib/api/site-settings";
 import { PLACEMENTS } from "../../lib/marketing-v2/core";
 import type { Device, Format, PlacementKey } from "../../lib/marketing-v2/core";
@@ -20,7 +21,7 @@ const labels: Record<PlacementKey,string> = {
 const allowedFormats: Format[] = ["billboard","compact","rectangle","card"];
 /** Development-only local editor. No network writes, no persistent browser storage, no public rendering. */
 export function MarketingV2AdminPreview({legacy}:{legacy:BannersConfig}) {
-  return CAN_USE_ADVANCED_EDITOR?<MarketingV2AdvancedEditor/>:<MarketingV2AdminPrototype legacy={legacy}/>;
+  return CAN_USE_ADVANCED_EDITOR?<><MarketingV2AdvancedEditor/><MarketingLegacyDryRun/></>:<MarketingV2AdminPrototype legacy={legacy}/>;
 }
 function MarketingV2AdminPrototype({ legacy }: { legacy: BannersConfig }) {
   const serial = useRef(1);

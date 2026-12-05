@@ -35,12 +35,12 @@ export function MarketingV2AdvancedEditor(){
  function edit(patch:Partial<EditorDraft>){if(!busy&&!pending&&draft.status==="draft"){setDraft(d=>({...d,...patch}));setDirty(true);}}
  function reset(next:EditorDraft){setDraft(next);setDirty(false);setConflict(false);setPreview(null);setPieces([]);setFile(null);setPending(null);setAlt("");setReason("");}
  function duplicate(){const next={...fresh(),title:draft.title+" (copia)",partner:draft.partner,summary:draft.summary,sourceUrl:draft.sourceUrl,destinationUrl:draft.destinationUrl};reset(next);setDirty(true);setMessage("Copia local sin imágenes, vigencia, ubicaciones ni aprobaciones.");}
- async function refresh(){await run(async current=>{const [p,c]=await Promise.all([readPartners(),readEditorDrafts()]);if(current()){setPartners(p);setCatalog(c);setMessage("Catálogo consultado; cambios abiertos conservados.");}});}
+ async function refresh(){await run(async current=>{const [p,c]=await Promise.all([readPartners(),readEditorDrafts()]);if(current()){setPartners(p);setCatalog(old=>[...c,...old.filter(x=>!x.persistedId)]);setMessage("Catálogo consultado; cambios abiertos conservados.");}});}
  async function open(id:string,keepCopy=false){await run(async current=>{
   const c=await readEditorDrafts(),next=c.find(x=>x.persistedId===id);if(!next)throw new Error("Campaña no encontrada en el catálogo local.");
   const list=await readPieces(id);if(!current())return;
   if(keepCopy){const copy={...fresh(),title:draft.title+" (copia de conflicto)",partner:draft.partner,summary:draft.summary,sourceUrl:draft.sourceUrl,destinationUrl:draft.destinationUrl,startsAt:draft.startsAt,endsAt:draft.endsAt,reviewDueAt:draft.reviewDueAt,placements:[...draft.placements]};
-   setCatalog([...c,copy]);}else setCatalog(c);
+   setCatalog(old=>[...c,...old.filter(x=>!x.persistedId),copy]);}else setCatalog(old=>[...c,...old.filter(x=>!x.persistedId)]);
   reset(next);setPieces(list);setMessage(keepCopy?"Versión guardada abierta; tu edición quedó como copia local en el selector.":"Versión guardada consultada.");
  });}
  async function save(){await run(async current=>{const r=await saveAdvanced(draft);if(!current())return;const next={...draft,...r,id:r.persistedId};setDraft(next);setDirty(false);setConflict(false);setCatalog(c=>[next,...c.filter(x=>x.id!==next.id&&x.id!==draft.id)]);setMessage("Borrador guardado. No se publicó.");});}
