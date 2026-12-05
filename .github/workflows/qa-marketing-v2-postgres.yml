@@ -9,6 +9,7 @@ on:
       - 'src/components/admin/marketing-v2-*.tsx'
       - 'vite.config.ts'
       - 'tests/marketing-v2-*.test.mjs'
+      - 'tests/fixtures/marketing-v2-browser.*'
       - 'scripts/marketing-v2-local/**'
       - 'tests/marketing-v2-*.qa.mjs'
       - '.github/workflows/qa-marketing-v2-postgres.yml'
@@ -106,6 +107,17 @@ jobs:
           sleep 2
           node tests/marketing-v2-storage-local.qa.mjs
           node tests/marketing-v2-gateway-local.qa.mjs
+          psql -X -v ON_ERROR_STOP=1 -f tests/marketing-v2-browser-fixture.sql
+          sleep 2
+          QA_MARKETING_SCREENSHOTS="$RUNNER_TEMP/marketing-v2-screenshots" node tests/marketing-v2-browser-local.qa.mjs
+      - name: Retain synthetic desktop and mobile screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: marketing-v2-isolated-screenshots
+          path: ${{ runner.temp }}/marketing-v2-screenshots/*.png
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Stop disposable local services and remove local credentials
         if: always()
         shell: bash
