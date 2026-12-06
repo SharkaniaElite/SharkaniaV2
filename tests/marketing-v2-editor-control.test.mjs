@@ -16,7 +16,7 @@ test("metadata writer gate preserves existing three private writer bodies exactl
 test("metadata-only opt-in does not enable images; hosted and local transport stay separate",()=>{
  const client=read("src/lib/marketing-v2/advanced-editor.ts"),ui=read("src/components/admin/marketing-v2-advanced-editor.tsx"),admin=read("src/pages/super-admin.tsx");
  assert.ok(client.includes('!import.meta.env.DEV && import.meta.env.VITE_MARKETING_V2_ADMIN_METADATA === "true"'));
- assert.ok(client.includes('function guard(){if(!CAN_USE_ADVANCED_EDITOR)'));
+ assert.ok(client.includes('function guard(){if(!CAN_USE_ADVANCED_EDITOR&&!CAN_USE_RELEASE_IMAGES)'));
  assert.ok(client.includes('async function request(path:string,body?:Upload){\n guard();'));
  assert.ok(client.includes('export async function makeUpload(d:EditorDraft,file:File,device:Device,format:Format,alt:string):Promise<Upload>{\n guard();'));
  assert.ok(client.includes('CAN_USE_RELEASE_IMAGES=CAN_USE_RELEASE_METADATA && import.meta.env.VITE_MARKETING_V2_ADMIN_IMAGES==="true"'));
