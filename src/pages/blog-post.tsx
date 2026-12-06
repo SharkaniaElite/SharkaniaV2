@@ -21,6 +21,7 @@ import { useAuthStore } from "../stores/auth-store";
 import { claimBlogReward } from "../lib/api/players";
 import { supabase } from "../lib/supabase";
 import { getEditorialPath, getEditorialSection, getEditorialSectionLabel } from "../lib/editorial-routing";
+import { getRumbleEmbedUrl } from "../lib/rumble-embed";
 
 // Importaciones para interceptar las landings dinámicas
 import { PromoFreerollPage } from "./promo-freeroll";
@@ -171,19 +172,32 @@ function BlockRenderer({ block, inlineImage, h2Index, postTitle, glossaryTerms, 
   }
 
   if (block.type === "video") {
+    const rumbleSrc = getRumbleEmbedUrl(block.value);
     return (
       <figure className="my-10">
         <div className="overflow-hidden rounded-xl border border-sk-border-2 bg-[#0a0a0a] shadow-lg">
-          <video 
-            controls 
-            controlsList="nodownload"
-            preload="metadata"
-            poster={block.content || undefined}
-            className="w-full h-auto object-contain max-h-[600px]"
-          >
-            <source src={block.value} />
-            Tu navegador no soporta la reproducción de video.
-          </video>
+          {rumbleSrc ? (
+            <iframe
+              src={rumbleSrc}
+              title="Video de Rumble en Sharkania"
+              loading="lazy"
+              className="block w-full aspect-video"
+              allow="fullscreen; picture-in-picture"
+              allowFullScreen
+              referrerPolicy="strict-origin-when-cross-origin"
+            />
+          ) : (
+            <video
+              controls
+              controlsList="nodownload"
+              preload="metadata"
+              poster={block.content || undefined}
+              className="w-full h-auto object-contain max-h-[600px]"
+            >
+              <source src={block.value} />
+              Tu navegador no soporta la reproducción de video.
+            </video>
+          )}
         </div>
       </figure>
     );
