@@ -89,7 +89,7 @@ export async function readCreativeSelections(campaignId:string):Promise<Creative
  const {data,error}=await supabase.from("marketing_assignments").select("placement_key,desktop_creative_id,mobile_creative_id").eq("campaign_id",campaignId).is("content_id",null).is("category",null).limit(15);dbError(error);
  if(!Array.isArray(data)||data.length>14)throw new EditorError("Ubicaciones inválidas.");
  return (data as unknown[]).map(r=>{
-  if(!rec(r)||typeof r.placement_key!=="string"||!Object.hasOwn(PLACEMENTS,r.placement_key)||
+  if(!rec(r)||typeof r.placement_key!=="string"||!Object.prototype.hasOwnProperty.call(PLACEMENTS,r.placement_key)||
    !(r.desktop_creative_id===null||uuid(r.desktop_creative_id))||!(r.mobile_creative_id===null||uuid(r.mobile_creative_id)))throw new EditorError("Selección inválida.");
   return {placement:r.placement_key as PlacementKey,desktop:r.desktop_creative_id,mobile:r.mobile_creative_id};
  });
