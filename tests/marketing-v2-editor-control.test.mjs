@@ -20,5 +20,11 @@ test("metadata-only UI opt-in never enables local creative transport",()=>{
  assert.ok(client.includes('async function request(path:string,body?:Upload){\n guard();'));
  assert.ok(client.includes('export async function makeUpload(d:EditorDraft,file:File,device:Device,format:Format,alt:string):Promise<Upload>{\n guard();'));
  assert.ok(ui.includes('{!metadataOnly && <div'));
- assert.ok(admin.includes('VITE_MARKETING_V2_ADMIN_METADATA === "true" && <MarketingV2AdvancedEditor metadataOnly />'));
+ assert.ok(admin.includes('import { CAN_USE_RELEASE_METADATA } from "../lib/marketing-v2/advanced-editor";'));
+ assert.ok(client.includes('window.location.origin==="https://sharkania.com"'));
+ assert.ok(client.includes('==="https://nhpjzywfzljtlqaigzed.supabase.co"'));
+ const mount='{CAN_USE_RELEASE_METADATA && <MarketingV2AdvancedEditor metadataOnly />}';
+ assert.equal(admin.split(mount).length,2);
+ assert.ok(admin.indexOf(mount)<admin.indexOf('{!bannersLoading && bannersConfig && ('));
+ assert.ok(admin.indexOf(mount)<admin.indexOf('{bannersLoading && (',admin.indexOf(mount)));
 });

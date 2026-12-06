@@ -1,4 +1,5 @@
 import { MarketingV2AdvancedEditor } from "../components/admin/marketing-v2-advanced-editor";
+import { CAN_USE_RELEASE_METADATA } from "../lib/marketing-v2/advanced-editor";
 import { MarketingV2ReleaseStatus } from "../components/admin/marketing-v2-release-status";
 import { MarketingV2AdminPreview } from "../components/admin/marketing-v2-admin-preview";
 // src/pages/super-admin.tsx
@@ -1948,6 +1949,9 @@ export function SuperAdminPage() {
                 </div>
               </div>
 
+              {/* V2 metadata does not depend on a successful legacy banner settings fetch. */}
+              {CAN_USE_RELEASE_METADATA && <MarketingV2AdvancedEditor metadataOnly />}
+
               {bannersLoading && (
                 <div className="flex items-center justify-center py-20 gap-3">
                   <div className="w-5 h-5 border-2 border-sk-accent/30 border-t-sk-accent rounded-full animate-spin" />
@@ -1959,7 +1963,6 @@ export function SuperAdminPage() {
                 <>
                   {import.meta.env.DEV && <MarketingV2AdminPreview legacy={bannersConfig} />}
                   {import.meta.env.VITE_MARKETING_V2_ADMIN_READ === "true" && <MarketingV2ReleaseStatus />}
-                  {import.meta.env.VITE_MARKETING_V2_ADMIN_METADATA === "true" && <MarketingV2AdvancedEditor metadataOnly />}
                   <div className="bg-sk-bg-2 border border-sk-border-2 rounded-xl p-5">
                     <div className="flex items-center gap-3 mb-3">
                       <span className="text-lg">🎁</span>
