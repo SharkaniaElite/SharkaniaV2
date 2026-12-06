@@ -5,7 +5,7 @@ import {test} from "node:test";
 test("incremental release preserves exact reviewed candidate blobs and is not authorized for apply",()=>{
  const root=new URL("../",import.meta.url),base=new URL("supabase/marketing-v2-release/",root);
  const manifest=JSON.parse(readFileSync(new URL("manifest.json",base),"utf8"));
- assert.equal(manifest.production_apply_authorized,false);assert.equal(manifest.files.length,11);
+ assert.equal(manifest.production_apply_authorized,false);assert.equal(manifest.files.length,12);
  const digest=(alg,b)=>createHash(alg).update(b).digest("hex");
  for(const [i,f] of manifest.files.entries()){
   assert.equal(f.order,i+1);assert.equal(f.remote_version,null);assert.ok(f.release_id.startsWith("marketing_v2_20261206_"));

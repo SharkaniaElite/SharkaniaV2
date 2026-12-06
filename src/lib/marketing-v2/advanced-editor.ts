@@ -14,6 +14,8 @@ export const CAN_USE_RELEASE_METADATA = !import.meta.env.DEV && import.meta.env.
  import.meta.env.VITE_SUPABASE_URL?.replace(/\/$/,"")==="https://nhpjzywfzljtlqaigzed.supabase.co";
 // Independent opt-in; never enables the DEV gateway on the hosted site.
 export const CAN_USE_RELEASE_IMAGES=CAN_USE_RELEASE_METADATA && import.meta.env.VITE_MARKETING_V2_ADMIN_IMAGES==="true";
+export const CAN_SELECT_DRAFT_IMAGES=CAN_USE_RELEASE_IMAGES || (CAN_USE_ADVANCED_EDITOR && import.meta.env.VITE_MARKETING_V2_SELECTION==="true");
+export type CreativeSelection={placement:PlacementKey;desktop:string|null;mobile:string|null};
 export type EditorialState="draft"|"paused"|"archived";
 export type EditorDraft=Omit<LocalDraft,"status">&{status:EditorialState};
 export type Piece={id:string;device:Device;format:Format;width:number;height:number;alt:string;checksum:string;version:number};
@@ -81,6 +83,22 @@ export async function readPieces(campaignId:string):Promise<Piece[]>{
   if(r.width!==width||r.height!==height)return [];
   return [{id:r.id,device,format,width,height,alt:text(r.alt),checksum:text(r.checksum),version:r.registration_expected_revision+1}];
  });
+}
+export async function readCreativeSelections(campaignId:string):Promise<CreativeSelection[]>{
+ guard();if(!CAN_SELECT_DRAFT_IMAGES||!uuid(campaignId))throw new EditorError("Selección privada deshabilitada.");
+ const {data,error}=await supabase.from("marketing_assignments").select("placement_key,desktop_creative_id,mobile_creative_id").eq("campaign_id",campaignId).is("content_id",null).is("category",null).limit(15);dbError(error);
+ if(!Array.isArray(data)||data.length>14)throw new EditorError("Ubicaciones inválidas.");
+ return (data as unknown[]).map(r=>{
+  if(!rec(r)||typeof r.placement_key!=="string"||!Object.hasOwn(PLACEMENTS,r.placement_key)||
+   !(r.desktop_creative_id===null||uuid(r.desktop_creative_id))||!(r.mobile_creative_id===null||uuid(r.mobile_creative_id)))throw new EditorError("Selección inválida.");
+  return {placement:r.placement_key as PlacementKey,desktop:r.desktop_creative_id,mobile:r.mobile_creative_id};
+ });
+}
+export async function selectDraftCreative(d:EditorDraft,placement:PlacementKey,device:Device,id:string|null):Promise<number>{
+ guard();if(!CAN_SELECT_DRAFT_IMAGES||!d.persistedId||!d.revision||d.status!=="draft"||!d.placements.includes(placement)||!(id===null||uuid(id)))throw new EditorError("Guarda primero el borrador y su ubicación.");
+ const {data,error}=await supabase.rpc("marketing_select_draft_creative",{p_campaign:d.persistedId,p_expected_revision:d.revision,p_placement:placement,p_device:device,p_creative:id});dbError(error);
+ if(!rec(data)||data.id!==d.persistedId||data.revision!==d.revision+1)throw new EditorError("Respuesta inválida; recarga el borrador.",true);
+ return data.revision as number;
 }
 async function request(path:string,body?:Upload){
  guard();const {data,error}=await supabase.auth.getSession();

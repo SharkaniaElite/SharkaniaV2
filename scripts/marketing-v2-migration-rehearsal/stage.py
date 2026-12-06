@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Disposable migration staging only: exact 0AB inventory + approved tenth blob.
+"""Disposable migration staging only: exact approved incremental package.
 Never link or apply to a remote project; the caller is the isolated CI workflow."""
 import hashlib, json, os, re, subprocess, time
 from pathlib import Path
@@ -23,7 +23,9 @@ entries=[
 ("asset-proof","2c69d84265ba5e5ad907ce7aecbf5526805ccd8d",2213),
 ("editor-control","29cd97591de43da906728bbeb71302e83a148d81",15484),
 ("upload-control","4f31289f25e1955be7b4bcaba28b9107e26dbd53",8413),
-("consent","8512f01ff227b20c03630fee34b531bb5dd0ffcb",12911)]
+("consent","8512f01ff227b20c03630fee34b531bb5dd0ffcb",12911),
+("partner-editor","012677c09b0c2265360aa6fedb0f52a1f254b9da",3040),
+("creative-admin","2c359cb249d3abae631d8db7ea96ea3b3326d43a",1231)]
 def git(*args):
     return subprocess.check_output(["git","-C",str(REPO),*args],env={**os.environ,"GIT_NO_LAZY_FETCH":"1","GIT_NO_REPLACE_OBJECTS":"1"})
 assert git("rev-parse",OLD+"^{tree}").decode().strip()==TREE
@@ -31,13 +33,18 @@ assert git("rev-parse",CONSENT+"^{tree}").decode().strip()=="7b465f1c840436a0895
 payloads=[]
 for i,(name,sha,size) in enumerate(entries,1):
     path=f"docs/marketing-v2-{name}-candidate.sql"
-    ref=OLD if i<=9 else CONSENT
+    ref=OLD if i<=9 else CONSENT if i==10 else "42ae7d8e5fde60fa2a1c51ecaa1372a851e418bb" if i==11 else "9a7e2d0d59b40425b2472bdb6fbbdecc1d5245d2"
     assert git("rev-parse",ref+":"+path).decode().strip()==sha
     assert git("rev-parse","HEAD:"+path).decode().strip()==sha
     data=git("cat-file","blob",sha)
     assert len(data)==size and hashlib.sha1(b"blob "+str(size).encode()+b"\0"+data).hexdigest()==sha
     assert (REPO/path).read_bytes()==data
     data.decode("utf-8",errors="strict")
+    release=json.loads((REPO/"supabase/marketing-v2-release/manifest.json").read_text())
+    assert release["production_apply_authorized"] is False and len(release["files"])==len(entries)
+    item=release["files"][i-1]
+    assert item["order"]==i and item["git_blob_sha1"]==sha and item["bytes"]==size and item["sha256"]==hashlib.sha256(data).hexdigest() and item["remote_version"] is None
+    assert (REPO/"supabase/marketing-v2-release"/item["file"]).read_bytes()==data
     payloads.append((name,sha,data,ref))
 folder=TMP/"supabase/migrations"
 folder.mkdir(exist_ok=True)
@@ -59,4 +66,4 @@ for i,(name,sha,data,ref) in enumerate(payloads,1):
     time.sleep(1.2)
 (TMP/"manifest.json").write_text(json.dumps({"kind":"disposable-only","production_apply_authorized":False,"files":manifest},indent=2)+"\n")
 (TMP/"expected-versions.txt").write_text("\n".join(x["version"] for x in manifest)+"\n")
-print("PASS: exact ten candidate blobs staged with disposable CLI-generated migration versions")
+print("PASS: exact twelve candidate blobs staged with disposable CLI-generated migration versions")

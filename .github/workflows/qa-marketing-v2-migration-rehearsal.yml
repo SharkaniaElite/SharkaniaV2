@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - 'scripts/marketing-v2-migration-rehearsal/**'
+      - 'supabase/marketing-v2-release/**'
       - '.github/workflows/qa-marketing-v2-migration-rehearsal.yml'
 permissions:
   contents: read
@@ -60,7 +61,7 @@ jobs:
           psql -X -At -v ON_ERROR_STOP=1 -c "select version from supabase_migrations.schema_migrations order by version" >actual-versions.txt
           cmp expected-versions.txt actual-versions.txt
           [[ "$(fingerprint)" == "$baseline" ]]
-          echo "PASS: ten exact local migration versions recorded; unrelated synthetic baseline preserved"
+          echo "PASS: twelve exact local migration versions recorded; unrelated synthetic baseline preserved"
           psql -X -v ON_ERROR_STOP=1 -f "$GITHUB_WORKSPACE/scripts/marketing-v2-migration-rehearsal/rollback.sql"
           [[ "$(fingerprint)" == "$baseline" ]]
           psql -X -At -v ON_ERROR_STOP=1 -c "select version from supabase_migrations.schema_migrations order by version" >actual-versions.txt

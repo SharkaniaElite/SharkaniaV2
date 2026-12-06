@@ -118,6 +118,19 @@
       "source_commit": "42ae7d8e5fde60fa2a1c51ecaa1372a851e418bb",
       "validation_run": 47663259879,
       "validation_job": 146125661935
+    },
+    {
+      "order": 12,
+      "release_id": "marketing_v2_20261206_12_creative_admin",
+      "source": "docs/marketing-v2-creative-admin-candidate.sql",
+      "file": "12-creative-admin.sql",
+      "git_blob_sha1": "2c359cb249d3abae631d8db7ea96ea3b3326d43a",
+      "bytes": 1231,
+      "sha256": "75f85614ae0a3d5e67932e84f5a48ae4d7c9b7b4243a7172bc08636da444b91b",
+      "remote_version": null,
+      "source_commit": "9a7e2d0d59b40425b2472bdb6fbbdecc1d5245d2",
+      "validation_run": 47670450154,
+      "validation_job": 146148458678
     }
   ]
 }

@@ -134,6 +134,7 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-consent-candidate.sql
           psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-partner-editor-candidate.sql
           psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-creative-admin-candidate.sql
+          psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-device-selection-candidate.sql
           psql -X -v ON_ERROR_STOP=1 -c "NOTIFY pgrst, 'reload schema';"
           sleep 2
           node --check tests/marketing-v2-consent-local.qa.mjs
@@ -166,6 +167,36 @@ jobs:
           QA_MARKETING_WASM="${binaries[0]}" node tests/marketing-v2-wasm-pages-local.qa.mjs
         env:
           PGPASSWORD: postgres
+      - name: Exercise actual disposable Supabase Edge Runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_ACTIONS" == true && "$QA_SUPABASE_URL" == http://127.0.0.1:54321 ]]
+          unset SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD
+          tmp="$RUNNER_TEMP/marketing-v2-local"
+          cd "$tmp"
+          [[ ! -f supabase/.temp/project-ref ]]
+          cli="$GITHUB_WORKSPACE/node_modules/.bin/supabase"
+          "$cli" functions serve --help | grep -q -- --env-file
+          stage="$RUNNER_TEMP/marketing-v2-edge-stage/supabase"
+          mkdir -p supabase/functions
+          [[ ! -e supabase/functions/marketing-v2-creative ]]
+          cp -a "$stage/functions/marketing-v2-creative" supabase/functions/
+          cp "$GITHUB_WORKSPACE/tests/fixtures/marketing-v2-edge-runtime.ts" supabase/functions/marketing-v2-creative/qa-runtime.ts
+          if grep -q '^\[functions.marketing-v2-creative\]' supabase/config.toml; then exit 1; fi
+          printf '\n' >> supabase/config.toml
+          sed -n '/^\[functions.marketing-v2-creative\]/,$p' "$stage/config.toml" >> supabase/config.toml
+          printf 'entrypoint = "./functions/marketing-v2-creative/qa-runtime.ts"\n' >> supabase/config.toml
+          python -c 'import tomllib; c=tomllib.load(open("supabase/config.toml","rb")); assert c["api"]["port"]==54321 and c["db"]["port"]==55432 and c["functions"]["marketing-v2-creative"]["verify_jwt"] is True'
+          umask 077
+          printf 'MARKETING_V2_QA_ONLY=isolated-disposable\nMARKETING_V2_CREATIVE_ENABLED=true\n' >edge-qa.env
+          timeout 240s "$cli" functions serve marketing-v2-creative --env-file "$tmp/edge-qa.env" >edge-qa.log 2>&1 &
+          serve_pid=$!
+          trap 'kill "$serve_pid" 2>/dev/null || true; wait "$serve_pid" 2>/dev/null || true; rm -f edge-qa.env' EXIT
+          if ! node "$GITHUB_WORKSPACE/tests/marketing-v2-edge-runtime.qa.mjs"; then
+            grep -Ei 'error|failed|panic|unsupported|denied|module|wasm' edge-qa.log | grep -Eiv 'secret|token|key|password|credential|authorization|bearer' | tail -30 || true
+            exit 1
+          fi
       - name: Verify production build omits DEV marketing editor and gateway
         shell: bash
         run: |

@@ -3,8 +3,8 @@ import { supabase } from "../../lib/supabase";
 import { CREATIVE_SIZES, draftIssues, newDraft } from "../../lib/marketing-v2/admin-model";
 import { PLACEMENTS } from "../../lib/marketing-v2/core";
 import type { Device, Format, PlacementKey } from "../../lib/marketing-v2/core";
-import { CAN_USE_RELEASE_IMAGES, EditorError, readPartners, readEditorDrafts, saveAdvanced, stopAdvanced, readPieces, makeUpload, uploadPiece, previewPiece, reconcileDraft, readPartnerCatalog, savePartner } from "../../lib/marketing-v2/advanced-editor";
-import type { EditorDraft, Partner, PartnerAdmin, Piece, Upload } from "../../lib/marketing-v2/advanced-editor";
+import { CAN_SELECT_DRAFT_IMAGES, CAN_USE_RELEASE_IMAGES, readCreativeSelections, selectDraftCreative, EditorError, readPartners, readEditorDrafts, saveAdvanced, stopAdvanced, readPieces, makeUpload, uploadPiece, previewPiece, reconcileDraft, readPartnerCatalog, savePartner } from "../../lib/marketing-v2/advanced-editor";
+import type { CreativeSelection, EditorDraft, Partner, PartnerAdmin, Piece, Upload } from "../../lib/marketing-v2/advanced-editor";
 
 const field="w-full min-w-0 rounded-lg border border-sk-border-2 bg-sk-bg-1 p-2 text-sk-text-1";
 const action="rounded-lg border border-sk-border-2 px-3 py-2 text-sm text-sk-accent disabled:opacity-40";
@@ -17,6 +17,7 @@ export function MarketingV2AdvancedEditor({metadataOnly=false}:{metadataOnly?:bo
  const imagesEnabled=!metadataOnly||CAN_USE_RELEASE_IMAGES;
  const [draft,setDraft]=useState<EditorDraft>(fresh),[catalog,setCatalog]=useState<EditorDraft[]>([]),[partners,setPartners]=useState<Partner[]>([]);
  const [partnerCatalog,setPartnerCatalog]=useState<PartnerAdmin[]>([]),[partnerForm,setPartnerForm]=useState<{id?:string;revision?:number;slug:string;name:string}>({slug:"",name:""});
+ const [selections,setSelections]=useState<CreativeSelection[]>([]);
  const [pieces,setPieces]=useState<Piece[]>([]),[dirty,setDirty]=useState(false),[busy,setBusy]=useState(false),[conflict,setConflict]=useState(false);
  const [message,setMessage]=useState(""),[reason,setReason]=useState(""),[alt,setAlt]=useState(""),[file,setFile]=useState<File|null>(null);
  const [device,setDevice]=useState<Device>("desktop"),[format,setFormat]=useState<Format>("billboard");
@@ -25,7 +26,7 @@ export function MarketingV2AdvancedEditor({metadataOnly=false}:{metadataOnly?:bo
  useEffect(()=>{
   mounted.current=true;
   const {data}=supabase.auth.onAuthStateChange((event)=>{
-   if(event==="SIGNED_OUT"){epoch.current++;setPreview(null);setPending(null);setFile(null);setDraft(fresh());setPieces([]);setCatalog([]);setPartners([]);setPartnerCatalog([]);setPartnerForm({slug:"",name:""});setDirty(false);setConflict(false);setMessage("Sesión cerrada.");}
+   if(event==="SIGNED_OUT"){epoch.current++;setPreview(null);setPending(null);setFile(null);setDraft(fresh());setPieces([]);setSelections([]);setCatalog([]);setPartners([]);setPartnerCatalog([]);setPartnerForm({slug:"",name:""});setDirty(false);setConflict(false);setMessage("Sesión cerrada.");}
   });
   return ()=>{mounted.current=false;epoch.current++;data.subscription.unsubscribe();};
  },[]);
@@ -37,7 +38,7 @@ export function MarketingV2AdvancedEditor({metadataOnly=false}:{metadataOnly?:bo
   finally{locked.current=false;if(mounted.current)setBusy(false);}
  }
  function edit(patch:Partial<EditorDraft>){if(!busy&&!pending&&draft.status==="draft"){setDraft(d=>({...d,...patch}));setDirty(true);}}
- function reset(next:EditorDraft){setDraft(next);setDirty(false);setConflict(false);setPreview(null);setPieces([]);setFile(null);if(fileInput.current)fileInput.current.value="";setPending(null);setAlt("");setReason("");}
+ function reset(next:EditorDraft){setDraft(next);setDirty(false);setConflict(false);setPreview(null);setPieces([]);setSelections([]);setFile(null);if(fileInput.current)fileInput.current.value="";setPending(null);setAlt("");setReason("");}
  function duplicate(){const next={...fresh(),title:draft.title+" (copia)",partner:draft.partner,summary:draft.summary,sourceUrl:draft.sourceUrl,destinationUrl:draft.destinationUrl};reset(next);setDirty(true);setMessage("Copia local sin imágenes, vigencia, ubicaciones ni aprobaciones.");}
  async function refresh(){await run(async current=>{const [p,c,pc]=await Promise.all([readPartners(),readEditorDrafts(),metadataOnly?readPartnerCatalog():Promise.resolve([])]);if(current()){setPartners(p);setPartnerCatalog(pc);setCatalog(old=>[...c,...old.filter(x=>!x.persistedId)]);setMessage("Catálogo consultado; cambios abiertos conservados.");}});}
  async function persistPartner(){await run(async current=>{
@@ -48,12 +49,19 @@ export function MarketingV2AdvancedEditor({metadataOnly=false}:{metadataOnly?:bo
  });}
  async function open(id:string,keepCopy=false){await run(async current=>{
   const c=await readEditorDrafts(),next=c.find(x=>x.persistedId===id);if(!next)throw new Error("Campaña no encontrada en el catálogo local.");
-  const list=await readPieces(id);if(!current())return;
+  const [list,selected]=await Promise.all([readPieces(id),CAN_SELECT_DRAFT_IMAGES?readCreativeSelections(id):Promise.resolve([])]);if(!current())return;
   if(keepCopy){const copy={...fresh(),title:draft.title+" (copia de conflicto)",partner:draft.partner,summary:draft.summary,sourceUrl:draft.sourceUrl,destinationUrl:draft.destinationUrl,startsAt:draft.startsAt,endsAt:draft.endsAt,reviewDueAt:draft.reviewDueAt,placements:[...draft.placements]};
    setCatalog(old=>[...c,...old.filter(x=>!x.persistedId),copy]);}else setCatalog(old=>[...c,...old.filter(x=>!x.persistedId)]);
-  reset(next);setPieces(list);setMessage(keepCopy?"Versión guardada abierta; tu edición quedó como copia local en el selector.":"Versión guardada consultada.");
+  reset(next);setPieces(list);setSelections(selected);setMessage(keepCopy?"Versión guardada abierta; tu edición quedó como copia local en el selector.":"Versión guardada consultada.");
  });}
- async function save(){await run(async current=>{const r=await saveAdvanced(draft);if(!current())return;const next={...draft,...r,id:r.persistedId};setDraft(next);setDirty(false);setConflict(false);setCatalog(c=>[next,...c.filter(x=>x.id!==next.id&&x.id!==draft.id)]);setMessage("Borrador guardado. No se publicó.");});}
+ async function save(){await run(async current=>{const r=await saveAdvanced(draft);if(!current())return;const next={...draft,...r,id:r.persistedId};setDraft(next);setDirty(false);setConflict(false);setCatalog(c=>[next,...c.filter(x=>x.id!==next.id&&x.id!==draft.id)]);if(CAN_SELECT_DRAFT_IMAGES){setSelections([]);const selected=await readCreativeSelections(r.persistedId);if(current())setSelections(selected);}
+ setMessage("Borrador guardado. No se publicó.");});}
+ async function choose(placement:PlacementKey,device:Device,id:string|null){await run(async current=>{
+  const revision=await selectDraftCreative(draft,placement,device,id);if(!current())return;
+  setDraft(d=>({...d,revision}));setCatalog(c=>c.map(d=>d.id===draft.id?{...d,revision}:d));
+  setSelections(old=>old.map(s=>s.placement===placement?{...s,[device]:id}:s));
+  setMessage("Imagen seleccionada para "+placement+" · "+deviceLabels[device]+". No se publicó.");
+ });}
  async function upload(){await run(async current=>{
   const input=pending??(file?await makeUpload(draft,file,device,format,alt):null);if(!input)throw new Error("Selecciona un archivo.");if(!current())return;
   setPending(input);const r=await uploadPiece(input);if(!current())return;
@@ -110,6 +118,9 @@ export function MarketingV2AdvancedEditor({metadataOnly=false}:{metadataOnly?:bo
     {pending&&<button className={action} disabled={busy} onClick={()=>{setPending(null);setFile(null);if(fileInput.current)fileInput.current.value="";setConflict(true);setMessage("Operación abandonada localmente; puede quedar un archivo privado sin registro. Consulta la versión y conciliación.");}}>Abandonar reintento</button>}
     <button className={action} disabled={busy||!draft.persistedId||draft.status!=="draft"} onClick={()=>void run(async current=>{const r=await reconcileDraft(draft.persistedId!);if(current())setMessage("Conciliación: "+r.registered+" registradas, "+r.unregistered+" sin registro, "+r.missing.length+" faltantes. No se eliminó nada.");})}>Conciliar archivos</button></div>
    <ul className="space-y-2">{pieces.map(p=><li key={p.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sk-border-2 p-2 text-sm text-sk-text-1"><span className="min-w-0 break-words">v{p.version} · {deviceLabels[p.device]} · {formatLabels[p.format]} · {p.width}×{p.height} · {p.alt}</span><button className={action} disabled={busy||draft.status!=="draft"} onClick={()=>void show(p)}>Previsualizar v{p.version}</button></li>)}</ul>
+   {CAN_SELECT_DRAFT_IMAGES && saved && <fieldset disabled={!editable||!saved} className="grid min-w-0 gap-3"><legend className="font-bold text-sk-text-1">Imágenes por ubicación · borrador</legend>
+   {selections.filter(s=>draft.placements.includes(s.placement)).map(s=><div key={s.placement} className="grid min-w-0 gap-2 rounded-lg border border-sk-border-2 p-3 sm:grid-cols-2"><p className="font-semibold text-sk-text-1 sm:col-span-2">{s.placement}</p>{(["desktop","mobile"] as const).filter(d=>d==="desktop"||!PLACEMENTS[s.placement].desktopOnly).map(d=><label key={d} className="min-w-0 text-sm text-sk-text-1">{s.placement} · {deviceLabels[d]}<select className={field} value={s[d]??""} onChange={e=>void choose(s.placement,d,e.target.value||null)}><option value="">Sin imagen</option>{pieces.filter(p=>p.device===d&&p.format===PLACEMENTS[s.placement].format).map(p=><option key={p.id} value={p.id}>v{p.version} · {p.alt}</option>)}</select></label>)}</div>)}
+   <p className="text-sm text-sk-text-2">Cada cambio se guarda en el borrador. No activa la ubicación ni concede permiso de publicación.</p></fieldset>}
    {preview&&<div className="mx-auto overflow-hidden rounded-lg border border-sk-border-2" style={{maxWidth:preview.piece.device==="mobile"?360:preview.piece.width}}><img className="block w-full h-auto" src={preview.url} width={preview.piece.width} height={preview.piece.height} alt={preview.piece.alt}/><p className="p-2 text-sm text-sk-text-1">SIMULACIÓN · sin enlace activo</p></div>}
   </div>}
   {!imagesEnabled && <p className="text-sm text-sk-text-2">Biblioteca: {pieces.length} versiones registradas. Subida, preview y conciliación deshabilitadas.</p>}
