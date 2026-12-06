@@ -18,6 +18,21 @@ for(const c of cases){
   writeFileSync(join(fixtures,"node-"+c.name+".png"),out.bytes);
  }else await assert.rejects(()=>sanitizeRaster(module,data,c.w,c.h,c.mime),/invalid_creative/,c.name);
 }
+// Reproduce the exact constructor replacement used by Supabase Edge Runtime.
+const NativeMemory=WebAssembly.Memory;
+try{
+ WebAssembly.Memory=function patchedMemory(opts){if(typeof opts==="object"&&opts.shared===true)throw TypeError("Creating a shared memory is not supported");return new NativeMemory(opts);};
+ const nativeExport=(await WebAssembly.instantiate(module)).exports.memory;
+ assert.equal(nativeExport instanceof WebAssembly.Memory,false);
+ for(const mime of ["image/png","image/webp"]){
+  const c=cases.find(x=>x.ok&&x.mime===mime);assert.ok(c);
+  const out=await sanitizeRaster(module,readFileSync(join(fixtures,c.name)),c.w,c.h,c.mime);
+  assert.deepEqual(Buffer.from(out.bytes),readFileSync(join(fixtures,"node-"+c.name+".png")));
+ }
+ const bad=cases.find(x=>!x.ok&&x.mime==="image/png");assert.ok(bad);
+ await assert.rejects(()=>sanitizeRaster(module,readFileSync(join(fixtures,bad.name)),bad.w,bad.h,bad.mime),/invalid_creative/);
+ console.log("PASS: native WASM memory brand and bounds with Edge Runtime patched constructor");
+}finally{WebAssembly.Memory=NativeMemory;}
 // Check denial at the raw WASM ABI independently of the JS MIME allowlist.
 for(const c of cases.filter(c=>c.mime==="image/jpeg"||c.name.startsWith("jpeg-disguised-"))){
  const data=readFileSync(join(fixtures,c.name));
