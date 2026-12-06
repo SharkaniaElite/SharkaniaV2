@@ -131,10 +131,13 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f tests/marketing-v2-upload-control-smoke.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/marketing-v2-shutdown-smoke.sql
           psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-consent-candidate.sql
+          psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-partner-editor-candidate.sql
           psql -X -v ON_ERROR_STOP=1 -c "NOTIFY pgrst, 'reload schema';"
           sleep 2
           node --check tests/marketing-v2-consent-local.qa.mjs
           node tests/marketing-v2-consent-local.qa.mjs
+          node --check tests/marketing-v2-partner-editor-local.qa.mjs
+          node tests/marketing-v2-partner-editor-local.qa.mjs
       - name: Retrieve same-run validated WASM artifact
         uses: actions/download-artifact@v4
         with:

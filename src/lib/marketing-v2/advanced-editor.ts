@@ -16,6 +16,7 @@ export type EditorialState="draft"|"paused"|"archived";
 export type EditorDraft=Omit<LocalDraft,"status">&{status:EditorialState};
 export type Piece={id:string;device:Device;format:Format;width:number;height:number;alt:string;checksum:string;version:number};
 export type Partner={slug:string;name:string};
+export type PartnerAdmin=Partner&{id:string;revision:number;active:boolean};
 export type Upload={campaignId:string;expectedRevision:number;requestId:string;device:Device;format:Format;alt:string;mime:string;base64:string};
 export type Receipt={id:string;campaignRevision:number;creativeRevision:number};
 export class EditorError extends Error { constructor(message:string,public readonly conflict=false){super(message);} }
@@ -30,6 +31,23 @@ function dbError(error:{code?:string}|null){if(error)throw new EditorError(error
 export async function readPartners():Promise<Partner[]>{
  guardMetadata();const {data,error}=await supabase.from("marketing_partners").select("slug,name").order("name");dbError(error);
  return (data??[]).filter(x=>typeof x.slug==="string"&&typeof x.name==="string");
+}
+function partnerAdmin(x:unknown):PartnerAdmin{
+ if(!rec(x)||!uuid(x.id)||!rev(x.revision)||typeof x.slug!=="string"||typeof x.name!=="string"||typeof x.active!=="boolean")throw new EditorError("Respuesta de partner inválida.");
+ return {id:x.id,slug:x.slug,name:x.name,revision:x.revision,active:x.active};
+}
+export async function readPartnerCatalog():Promise<PartnerAdmin[]>{
+ guardMetadata();
+ const {data,error}=await supabase.from("marketing_partners").select("id,slug,name,revision,active").order("name").limit(101);dbError(error);
+ if(!Array.isArray(data)||data.length>100)throw new EditorError("Catálogo de partners no disponible o supera 100 registros.");
+ return data.map(partnerAdmin);
+}
+export async function savePartner(p:{id?:string;revision?:number;slug:string;name:string}):Promise<PartnerAdmin>{
+ guardMetadata();
+ const {data,error}=await supabase.rpc("marketing_save_partner",{p_id:p.id??null,p_expected_revision:p.revision??null,p_slug:p.slug,p_name:p.name});
+ if(error)throw new EditorError(error.code==="40001"?"El partner cambió. Consulta nuevamente el catálogo.":error.code==="23505"?"El identificador ya existe.":"No se pudo guardar el partner. Comprueba permisos y datos.");
+ const r=partnerAdmin(data);if(r.active||r.slug!==p.slug||(p.id&&r.id!==p.id)||r.revision!==(p.revision??0)+1)throw new EditorError("Respuesta de partner inesperada.");
+ return r;
 }
 export async function readEditorDrafts():Promise<EditorDraft[]>{
  guardMetadata();const {data,error}=await supabase.from("marketing_campaigns").select("id,title,summary,source_url,destination_url,starts_at,ends_at,review_due_at,revision,status,marketing_partners(slug),marketing_assignments(placement_key)").in("status",["draft","paused","archived"]).order("updated_at",{ascending:false}).limit(100);dbError(error);

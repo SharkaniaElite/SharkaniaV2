@@ -3,8 +3,8 @@ import { supabase } from "../../lib/supabase";
 import { CREATIVE_SIZES, draftIssues, newDraft } from "../../lib/marketing-v2/admin-model";
 import { PLACEMENTS } from "../../lib/marketing-v2/core";
 import type { Device, Format, PlacementKey } from "../../lib/marketing-v2/core";
-import { EditorError, readPartners, readEditorDrafts, saveAdvanced, stopAdvanced, readPieces, makeUpload, uploadPiece, previewPiece, reconcileDraft } from "../../lib/marketing-v2/advanced-editor";
-import type { EditorDraft, Partner, Piece, Upload } from "../../lib/marketing-v2/advanced-editor";
+import { EditorError, readPartners, readEditorDrafts, saveAdvanced, stopAdvanced, readPieces, makeUpload, uploadPiece, previewPiece, reconcileDraft, readPartnerCatalog, savePartner } from "../../lib/marketing-v2/advanced-editor";
+import type { EditorDraft, Partner, PartnerAdmin, Piece, Upload } from "../../lib/marketing-v2/advanced-editor";
 
 const field="w-full min-w-0 rounded-lg border border-sk-border-2 bg-sk-bg-1 p-2 text-sk-text-1";
 const action="rounded-lg border border-sk-border-2 px-3 py-2 text-sm text-sk-accent disabled:opacity-40";
@@ -15,6 +15,7 @@ const formatLabels:Record<Format,string>={billboard:"Editorial horizontal",compa
 const deviceLabels:Record<Device,string>={desktop:"Escritorio",mobile:"Móvil"};
 export function MarketingV2AdvancedEditor({metadataOnly=false}:{metadataOnly?:boolean}={}){
  const [draft,setDraft]=useState<EditorDraft>(fresh),[catalog,setCatalog]=useState<EditorDraft[]>([]),[partners,setPartners]=useState<Partner[]>([]);
+ const [partnerCatalog,setPartnerCatalog]=useState<PartnerAdmin[]>([]),[partnerForm,setPartnerForm]=useState<{id?:string;revision?:number;slug:string;name:string}>({slug:"",name:""});
  const [pieces,setPieces]=useState<Piece[]>([]),[dirty,setDirty]=useState(false),[busy,setBusy]=useState(false),[conflict,setConflict]=useState(false);
  const [message,setMessage]=useState(""),[reason,setReason]=useState(""),[alt,setAlt]=useState(""),[file,setFile]=useState<File|null>(null);
  const [device,setDevice]=useState<Device>("desktop"),[format,setFormat]=useState<Format>("billboard");
@@ -23,7 +24,7 @@ export function MarketingV2AdvancedEditor({metadataOnly=false}:{metadataOnly?:bo
  useEffect(()=>{
   mounted.current=true;
   const {data}=supabase.auth.onAuthStateChange((event)=>{
-   if(event==="SIGNED_OUT"){epoch.current++;setPreview(null);setPending(null);setFile(null);setDraft(fresh());setPieces([]);setCatalog([]);setPartners([]);setDirty(false);setConflict(false);setMessage("Sesión cerrada.");}
+   if(event==="SIGNED_OUT"){epoch.current++;setPreview(null);setPending(null);setFile(null);setDraft(fresh());setPieces([]);setCatalog([]);setPartners([]);setPartnerCatalog([]);setPartnerForm({slug:"",name:""});setDirty(false);setConflict(false);setMessage("Sesión cerrada.");}
   });
   return ()=>{mounted.current=false;epoch.current++;data.subscription.unsubscribe();};
  },[]);
@@ -37,7 +38,13 @@ export function MarketingV2AdvancedEditor({metadataOnly=false}:{metadataOnly?:bo
  function edit(patch:Partial<EditorDraft>){if(!busy&&!pending&&draft.status==="draft"){setDraft(d=>({...d,...patch}));setDirty(true);}}
  function reset(next:EditorDraft){setDraft(next);setDirty(false);setConflict(false);setPreview(null);setPieces([]);setFile(null);if(fileInput.current)fileInput.current.value="";setPending(null);setAlt("");setReason("");}
  function duplicate(){const next={...fresh(),title:draft.title+" (copia)",partner:draft.partner,summary:draft.summary,sourceUrl:draft.sourceUrl,destinationUrl:draft.destinationUrl};reset(next);setDirty(true);setMessage("Copia local sin imágenes, vigencia, ubicaciones ni aprobaciones.");}
- async function refresh(){await run(async current=>{const [p,c]=await Promise.all([readPartners(),readEditorDrafts()]);if(current()){setPartners(p);setCatalog(old=>[...c,...old.filter(x=>!x.persistedId)]);setMessage("Catálogo consultado; cambios abiertos conservados.");}});}
+ async function refresh(){await run(async current=>{const [p,c,pc]=await Promise.all([readPartners(),readEditorDrafts(),metadataOnly?readPartnerCatalog():Promise.resolve([])]);if(current()){setPartners(p);setPartnerCatalog(pc);setCatalog(old=>[...c,...old.filter(x=>!x.persistedId)]);setMessage("Catálogo consultado; cambios abiertos conservados.");}});}
+ async function persistPartner(){await run(async current=>{
+  const result=await savePartner(partnerForm);if(!current())return;
+  setPartnerForm(result);setPartnerCatalog(old=>[result,...old.filter(p=>p.id!==result.id)]);
+  setPartners(old=>[result,...old.filter(p=>p.slug!==result.slug)]);
+  setMessage("Partner guardado sin activación ni autorización de destino.");
+ });}
  async function open(id:string,keepCopy=false){await run(async current=>{
   const c=await readEditorDrafts(),next=c.find(x=>x.persistedId===id);if(!next)throw new Error("Campaña no encontrada en el catálogo local.");
   const list=await readPieces(id);if(!current())return;
@@ -64,6 +71,19 @@ export function MarketingV2AdvancedEditor({metadataOnly=false}:{metadataOnly?:bo
    <button className={action} disabled={busy||!!pending||dirty} onClick={()=>reset(fresh())}>Nuevo borrador</button>
    <button className={action} disabled={busy||!!pending} onClick={duplicate}>Duplicar sin aprobación</button>
   </div>
+  {metadataOnly&&<fieldset disabled={busy||!!pending} className="grid min-w-0 gap-3 rounded-lg border border-sk-border-2 p-3 sm:grid-cols-2">
+   <legend className="font-bold text-sk-text-1">Partners · catálogo privado</legend>
+   <label className="block text-sm text-sk-text-1 sm:col-span-2">Partner existente
+    <select className={field} value={partnerForm.id??""} onChange={e=>{const p=partnerCatalog.find(x=>x.id===e.target.value&&!x.active);setPartnerForm(p??{slug:"",name:""});}}>
+     <option value="">Crear nuevo partner</option>{partnerCatalog.map(p=><option key={p.id} value={p.id} disabled={p.active}>{p.name}{p.active?" · activo, no editable aquí":""}</option>)}
+    </select>
+   </label>
+   <label className="block text-sm text-sk-text-1">Identificador<input className={field} maxLength={64} disabled={!!partnerForm.id} value={partnerForm.slug} onChange={e=>setPartnerForm(p=>({...p,slug:e.target.value.toLowerCase()}))}/></label>
+   <label className="block text-sm text-sk-text-1">Nombre<input className={field} maxLength={120} value={partnerForm.name} onChange={e=>setPartnerForm(p=>({...p,name:e.target.value}))}/></label>
+   <div className="flex flex-wrap gap-2 sm:col-span-2"><button className={action} disabled={!/^[a-z0-9][a-z0-9-]{0,63}$/.test(partnerForm.slug)||!partnerForm.name.trim()} onClick={()=>void persistPartner()}>{partnerForm.id?"Actualizar partner":"Crear partner"}</button>
+   <button className={action} onClick={()=>setPartnerForm({slug:"",name:""})}>Nuevo partner</button></div>
+   <p className="text-sm text-sk-text-2 sm:col-span-2">Solo identidad. No activa partners, dominios, permisos ni campañas.</p>
+  </fieldset>}
   <label className="block text-sm text-sk-text-1">Campañas guardadas y copias locales
    <select className={field} value={catalog.some(x=>x.id===draft.id)?draft.id:""} disabled={busy||!!pending||dirty} onChange={e=>{const d=catalog.find(x=>x.id===e.target.value);if(d){if(d.persistedId)void open(d.persistedId);else{reset(d);setDirty(true);}}}}>
     <option value="">Selecciona una campaña</option>{catalog.map(c=><option key={c.id} value={c.id}>{c.title||"Sin título"} · {stateLabels[c.status]} {c.revision?"v"+c.revision:"local"}</option>)}
