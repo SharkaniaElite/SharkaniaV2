@@ -15,8 +15,8 @@ test("Ignition November news has only its own two sponsored inline banners", () 
   assert.match(banners, /mobile\?\.partner_id === "ignition"/);
   assert.match(banners, /bannerIsReviewed\(desktop\) && bannerIsReviewed\(mobile\)/);
   assert.match(banners, /href="\/ignition"/);
-  assert.match(post, /isIgnitionLeagueArticle\(post\) \? <IgnitionArticleBanner slot="mid"/);
-  assert.match(post, /isIgnitionLeagueArticle\(post\) \? <IgnitionArticleBanner slot="final"/);
+  assert.match(post, /isIgnitionLeagueArticle\(post\) \? <LegacySurfaceGate surface="ignition_exclusive"><IgnitionArticleBanner slot="mid"/);
+  assert.match(post, /isIgnitionLeagueArticle\(post\) \? <LegacySurfaceGate surface="ignition_exclusive"><IgnitionArticleBanner slot="final"/);
   assert.match(post, /<PageShell showMarketing=\{!isIgnitionSponsoredArticle/);
   assert.match(post, /<WptBanner slot="mid"/); // Existing non-Ignition articles retain their ad route.
   assert.match(post, /<WptBanner slot="final"/);
@@ -72,8 +72,8 @@ test("Independent admin toggles retain media configurations and preserve editori
   assert.match(admin, /title: "Banner editorial intermedio",/);
   assert.match(admin, /Banner editorial final · ClubGG \/ Latin Allin Póker/);
   assert.match(article, /post\.category === "Promociones" \? <PartnerPromotionPanel/);
-  assert.match(article, /post\.custom_banner_mid_src \? <ArticleImageBanner/);
-  assert.match(article, /post\.custom_banner_final_src \? <ArticleImageBanner/);
+  assert.match(article, /post\.custom_banner_mid_src \? <LegacySurfaceGate surface="article_override"><ArticleImageBanner/);
+  assert.match(article, /post\.custom_banner_final_src \? <LegacySurfaceGate surface="article_override"><ArticleImageBanner/);
 });
 
 test("Editorial reading improvements remain isolated from forms, leagues, and ELO", () => {
@@ -92,8 +92,8 @@ test("Official November bases have two responsive Ignition banners without compe
   const css = read("src/components/blog/article-ads.css");
   const floating = read("src/components/marketing/FloatingCTA.tsx");
   assert.match(ads, /bases-oficiales-liga-sharkania-noviembre-2026/);
-  assert.match(article, /isIgnitionBasesArticle\(post\) \? <IgnitionBasesBanner slot="mid"/);
-  assert.match(article, /isIgnitionBasesArticle\(post\) \? <IgnitionBasesBanner slot="final"/);
+  assert.match(article, /isIgnitionBasesArticle\(post\) \? <LegacySurfaceGate surface="ignition_exclusive"><IgnitionBasesBanner slot="mid"/);
+  assert.match(article, /isIgnitionBasesArticle\(post\) \? <LegacySurfaceGate surface="ignition_exclusive"><IgnitionBasesBanner slot="final"/);
   assert.match(article, /showMarketing=\{!isIgnitionSponsoredArticle/);
   assert.match(ads, /<source media="\(max-width: 767px\)" srcSet=\{mobile\}/);
   assert.match(css, /shark-article-bases-banner\{max-width:320px;aspect-ratio:320\/100/);
@@ -110,9 +110,9 @@ test("Official November bases have two responsive Ignition banners without compe
 
 test("Custom editorial banners precede promotion defaults, including short posts", () => {
   const article = read("src/pages/blog-post.tsx");
-  const mid = article.indexOf("post.custom_banner_mid_src ? <ArticleImageBanner");
+  const mid = article.indexOf('post.custom_banner_mid_src ? <LegacySurfaceGate surface="article_override"><ArticleImageBanner');
   const midDefault = article.indexOf('post.category === "Promociones" ? <PartnerPromotionPanel');
-  const final = article.indexOf("post.custom_banner_final_src ? <ArticleImageBanner");
+  const final = article.indexOf('post.custom_banner_final_src ? <LegacySurfaceGate surface="article_override"><ArticleImageBanner');
   const finalDefault = article.indexOf('post.category === "Promociones" ? null');
   assert.ok(mid >= 0 && mid < midDefault);
   assert.ok(final >= 0 && final < finalDefault);

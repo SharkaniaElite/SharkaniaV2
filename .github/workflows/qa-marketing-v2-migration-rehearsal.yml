@@ -1,0 +1,87 @@
+name: QA Marketing V2 migration rehearsal
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/marketing-v2-migration-rehearsal/**'
+      - 'supabase/marketing-v2-release/**'
+      - '.github/workflows/qa-marketing-v2-migration-rehearsal.yml'
+permissions:
+  contents: read
+jobs:
+  migration_rehearsal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Apply exact candidates only to disposable local migration ledger
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_ACTIONS" == true ]]
+          unset SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD PGHOST PGPORT PGUSER PGPASSWORD PGDATABASE
+          npm ci
+          if ! command -v psql >/dev/null; then sudo apt-get update -qq; sudo apt-get install -y postgresql-client; fi
+          cli="$GITHUB_WORKSPACE/node_modules/.bin/supabase"
+          tmp="$RUNNER_TEMP/marketing-migration-rehearsal"
+          mkdir "$tmp"
+          cd "$tmp"
+          "$cli" init
+          [[ $(grep -cx 'port = 54322' supabase/config.toml) == 1 ]]
+          python -c 'import socket; s=socket.socket(); s.bind(("0.0.0.0",55432)); s.close()'
+          sed -i 's/^port = 54322$/port = 55432/' supabase/config.toml
+          python -c 'import tomllib; c=tomllib.load(open("supabase/config.toml","rb")); assert c["db"]["port"]==55432 and c["api"]["port"]==54321'
+          [[ ! -f supabase/.temp/project-ref ]]
+          umask 077
+          "$cli" start --exclude realtime,imgproxy,mailpit,studio,edge-runtime,logflare,vector,supavisor,postgres-meta >start.log 2>&1
+          "$cli" status -o env >local.env
+          db=$(sed -n 's/^DB_URL=//p' local.env | tr -d '"')
+          api=$(sed -n 's/^API_URL=//p' local.env | tr -d '"')
+          [[ "$api" == "http://127.0.0.1:54321" && "$db" == "postgresql://postgres:postgres@127.0.0.1:55432/postgres" ]]
+          export PGHOST=127.0.0.1 PGPORT=55432 PGUSER=postgres PGPASSWORD=postgres PGDATABASE=postgres
+          psql -X -v ON_ERROR_STOP=1 -f "$GITHUB_WORKSPACE/tests/marketing-v2-storage-real-auth-fixture.sql"
+          psql -X -v ON_ERROR_STOP=1 -c "create table public.qa_unrelated_sentinel(id int primary key, marker text not null); insert into public.qa_unrelated_sentinel values(1,'preserve'); insert into storage.buckets(id,name,public) values('marketing-v2-legacy-qa','marketing-v2-legacy-qa',true);"
+          fingerprint() {
+            psql -X -At -v ON_ERROR_STOP=1 -c "select md5(jsonb_build_object('sentinel',(select jsonb_agg(to_jsonb(t)) from public.qa_unrelated_sentinel t),'profiles',(select coalesce(jsonb_agg(to_jsonb(t)),'[]'::jsonb) from public.profiles t),'legacy_bucket',(select to_jsonb(t) from storage.buckets t where id='marketing-v2-legacy-qa'),'legacy_policies',(select jsonb_agg(to_jsonb(p) order by policyname) from pg_policies p where policyname in ('qa_legacy_storage_objects','qa_legacy_storage_buckets','qa_profile_self')))::text)"
+          }
+          baseline=$(fingerprint)
+          python "$GITHUB_WORKSPACE/scripts/marketing-v2-migration-rehearsal/stage.py"
+          [[ ! -f supabase/.temp/project-ref ]]
+          "$cli" migration up --local
+          psql -X -At -v ON_ERROR_STOP=1 -c "select version from supabase_migrations.schema_migrations order by version" >actual-versions.txt
+          cmp expected-versions.txt actual-versions.txt
+          [[ "$(fingerprint)" == "$baseline" ]]
+          echo "PASS: thirteen exact local migration versions recorded; unrelated synthetic baseline preserved"
+          psql -X -v ON_ERROR_STOP=1 -f "$GITHUB_WORKSPACE/scripts/marketing-v2-migration-rehearsal/rollback.sql"
+          [[ "$(fingerprint)" == "$baseline" ]]
+          psql -X -At -v ON_ERROR_STOP=1 -c "select version from supabase_migrations.schema_migrations order by version" >actual-versions.txt
+          cmp expected-versions.txt actual-versions.txt
+          echo "PASS: committed OFF rollback preserved unrelated baseline and migration ledger"
+      - name: Retain provisional version manifest only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: marketing-v2-provisional-migration-manifest
+          path: ${{ runner.temp }}/marketing-migration-rehearsal/manifest.json
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Dispose isolated services and local credentials
+        if: always()
+        shell: bash
+        run: |
+          tmp="$RUNNER_TEMP/marketing-migration-rehearsal"
+          if [[ -d "$tmp" ]]; then
+            cd "$tmp"
+            "$GITHUB_WORKSPACE/node_modules/.bin/supabase" stop --no-backup >/dev/null 2>&1 || true
+            rm -f local.env start.log
+          fi

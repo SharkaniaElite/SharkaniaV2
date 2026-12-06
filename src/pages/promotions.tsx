@@ -1,3 +1,4 @@
+import { LegacySurfaceGate } from "../components/marketing/marketing-v2-release-boundary";
 import { useEffect, useState } from "react";
 import { PageShell } from "../components/layout/page-shell";
 import { ArenaPageHero } from "../components/arena/arena-page-hero";
@@ -110,6 +111,8 @@ export function PromotionsPage() {
           <p className="arena-bridge-disclosure">
             Algunas publicaciones corresponden a campañas anteriores; su fecha de publicación no acredita que la oferta siga vigente. Los enlaces comerciales pueden generar una comisión para Sharkania.
           </p>
+          <LegacySurfaceGate surface="promotion_directory">
+          <LegacySurfaceGate surface="arena_featured">
           <div className="arena-bridge-section-intro"><div><span className="arena-bridge-kicker">PROMOCIONES / CONDICIONES</span><h2>Promociones destacadas de SHARKANIA</h2><p>Ignition Poker y Latin Allin Póker encabezan nuestras alianzas; CoinPoker y WPT Global siguen con revisión editorial.</p></div></div>
 
           <div className="arena-bridge-grid grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-4">
@@ -143,6 +146,7 @@ export function PromotionsPage() {
             {loading && <div role="status" className="p-6 text-sm text-slate-300">Cargando ofertas verificadas…</div>}
           </div>
           {!loading && verifiedPartnerPosts.length < 2 && <p className="mt-5 text-sm text-slate-300">Las ofertas de CoinPoker y WPT Global sin revisión vigente no se presentan como promociones activas.</p>}
+          </LegacySurfaceGate>
           {!loading && remainingCurrent.length > 0 && <section className="mt-12" aria-label="Otros eventos revisados">
             <div className="arena-bridge-section-intro"><div><span className="arena-bridge-kicker">OTROS EVENTOS</span><h2>Más eventos revisados</h2><p>Consulta sus fechas y condiciones específicas.</p></div></div>
             <div className="arena-bridge-grid grid gap-4 md:grid-cols-2 lg:grid-cols-3">
@@ -156,6 +160,7 @@ export function PromotionsPage() {
                 </div></Link>)}
             </div>
           </section>}
+          </LegacySurfaceGate>
           {!loading && archivePromos.length > 0 && (
             <section className="mt-16" aria-label="Promociones anteriores sin vigencia confirmada">
               <h2 className="text-xl font-bold text-sk-text-1 mb-2">Publicaciones anteriores</h2>
