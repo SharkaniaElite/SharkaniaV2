@@ -25,7 +25,8 @@ entries=[
 ("upload-control","4f31289f25e1955be7b4bcaba28b9107e26dbd53",8413),
 ("consent","8512f01ff227b20c03630fee34b531bb5dd0ffcb",12911),
 ("partner-editor","012677c09b0c2265360aa6fedb0f52a1f254b9da",3040),
-("creative-admin","2c359cb249d3abae631d8db7ea96ea3b3326d43a",1231)]
+("creative-admin","2c359cb249d3abae631d8db7ea96ea3b3326d43a",1231),
+("device-selection","93858599a3fe8a91730dddf8fa0de22233e3c6bd",11874)]
 def git(*args):
     return subprocess.check_output(["git","-C",str(REPO),*args],env={**os.environ,"GIT_NO_LAZY_FETCH":"1","GIT_NO_REPLACE_OBJECTS":"1"})
 assert git("rev-parse",OLD+"^{tree}").decode().strip()==TREE
@@ -33,7 +34,7 @@ assert git("rev-parse",CONSENT+"^{tree}").decode().strip()=="7b465f1c840436a0895
 payloads=[]
 for i,(name,sha,size) in enumerate(entries,1):
     path=f"docs/marketing-v2-{name}-candidate.sql"
-    ref=OLD if i<=9 else CONSENT if i==10 else "42ae7d8e5fde60fa2a1c51ecaa1372a851e418bb" if i==11 else "9a7e2d0d59b40425b2472bdb6fbbdecc1d5245d2"
+    ref=OLD if i<=9 else CONSENT if i==10 else "42ae7d8e5fde60fa2a1c51ecaa1372a851e418bb" if i==11 else "9a7e2d0d59b40425b2472bdb6fbbdecc1d5245d2" if i==12 else "7a4e9401b1453294a12948ea64338a74e87a48d2"
     assert git("rev-parse",ref+":"+path).decode().strip()==sha
     assert git("rev-parse","HEAD:"+path).decode().strip()==sha
     data=git("cat-file","blob",sha)
@@ -66,4 +67,4 @@ for i,(name,sha,data,ref) in enumerate(payloads,1):
     time.sleep(1.2)
 (TMP/"manifest.json").write_text(json.dumps({"kind":"disposable-only","production_apply_authorized":False,"files":manifest},indent=2)+"\n")
 (TMP/"expected-versions.txt").write_text("\n".join(x["version"] for x in manifest)+"\n")
-print("PASS: exact twelve candidate blobs staged with disposable CLI-generated migration versions")
+print("PASS: exact thirteen candidate blobs staged with disposable CLI-generated migration versions")
