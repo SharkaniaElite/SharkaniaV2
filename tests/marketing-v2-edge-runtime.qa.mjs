@@ -21,13 +21,13 @@ async function identity(role){
 }
 const admin=await identity("super_admin"),player=await identity("player");
 const direct=process.env.QA_EDGE_DIRECT_URL;
-assert.match(direct??"",/^http:\/\/(?:10\.\d+\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+|192\.168\.\d+\.\d+):9000\/marketing-v2-creative$/);
+assert.match(direct??"",/^http:\/\/(?:10\.\d+\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+|192\.168\.\d+\.\d+):8081\/marketing-v2-creative$/);
 const call=(method,path,who,body,extra={},target=base)=>fetch(target+path,{method,headers:{Origin:origin,apikey:anonKey,...(who?{Authorization:"Bearer "+who.token}:{}),...(body?{"Content-Type":"application/json"}:{}),...extra},body:body?JSON.stringify(body):undefined,redirect:"error",signal:AbortSignal.timeout(25000)});
 const preflightHeaders={"Access-Control-Request-Method":"POST","Access-Control-Request-Headers":"authorization,apikey,content-type"};
-let ready=false,last=0;
+let ready=false,last=0,lastTransport="none";
 for(let i=0;i<30;i++){
  let r;
- try{r=await call("OPTIONS","/creatives",null,null,preflightHeaders,direct);}catch{}
+ try{r=await call("OPTIONS","/creatives",null,null,preflightHeaders,direct);}catch(e){lastTransport=String(e?.cause?.code??e?.name??"unknown").replace(/[^A-Za-z0-9_-]/g,"").slice(0,80); }
  if(r){last=r.status;if(r.status===204){
   assert.equal(r.headers.get("access-control-allow-origin"),origin);
   assert.equal(r.headers.get("access-control-allow-methods"),"POST");
@@ -37,7 +37,7 @@ for(let i=0;i<30;i++){
  }}
  await new Promise(r=>setTimeout(r,2000));
 }
-assert.ok(ready,"Direct Edge Runtime preflight did not become ready; status "+last);
+assert.ok(ready,"Direct Edge Runtime preflight did not become ready; status "+last+"; transport "+lastTransport);
 const deniedOrigin=await call("OPTIONS","/creatives",null,null,{...preflightHeaders,Origin:"https://example.test"},direct);
 assert.equal(deniedOrigin.status,403);
 assert.equal(deniedOrigin.headers.get("access-control-allow-origin"),null);
