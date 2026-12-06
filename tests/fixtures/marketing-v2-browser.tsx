@@ -5,6 +5,7 @@ import {MemoryRouter,Routes,Route,useNavigate} from "react-router-dom";
 import {supabase} from "../../src/lib/supabase";
 import {useAuthStore} from "../../src/stores/auth-store";
 import {ProtectedRoute} from "../../src/components/layout/protected-route";
+import {MarketingV2AdvancedEditor} from "../../src/components/admin/marketing-v2-advanced-editor";
 import {MarketingV2AdminPreview} from "../../src/components/admin/marketing-v2-admin-preview";
 import {DEFAULT_BANNERS} from "../../src/lib/api/site-settings";
 import {CAN_USE_ADVANCED_EDITOR} from "../../src/lib/marketing-v2/advanced-editor";
@@ -21,7 +22,7 @@ function Harness(){
  const logout=useAuthStore(s=>s.logout),authenticated=useAuthStore(s=>s.isAuthenticated);
  return <main className="mx-auto max-w-[1280px] p-3 sm:p-6">
  {authenticated&&<button type="button" onClick={()=>void logout()}>QA logout</button>}
- <Routes><Route path="/admin" element={<ProtectedRoute requiredRole={["super_admin"]}><MarketingV2AdminPreview legacy={DEFAULT_BANNERS}/></ProtectedRoute>}/>
+ <Routes><Route path="/admin" element={<ProtectedRoute requiredRole={["super_admin"]}>{import.meta.env.VITE_MARKETING_V2_SELECTION==="true"&&new URLSearchParams(location.search).get("mode")==="partners"?<MarketingV2AdvancedEditor metadataOnly/>:<MarketingV2AdminPreview legacy={DEFAULT_BANNERS}/>}</ProtectedRoute>}/>
  <Route path="/login" element={<Login/>}/><Route path="/" element={<p data-testid="denied">QA access denied</p>}/></Routes>
  </main>;
 }

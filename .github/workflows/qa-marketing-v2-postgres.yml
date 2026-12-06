@@ -212,6 +212,9 @@ jobs:
             grep -Ei 'error|failed|panic|unsupported|denied|module|wasm' edge-qa.log | grep -Eiv 'secret|token|key|password|credential|authorization|bearer' | tail -30 || true
             exit 1
           fi
+          cd "$GITHUB_WORKSPACE"
+          node --check tests/marketing-v2-browser-local.qa.mjs
+          QA_MARKETING_FINAL_BROWSER=true QA_MARKETING_SCREENSHOTS="$RUNNER_TEMP/marketing-v2-screenshots" node tests/marketing-v2-browser-local.qa.mjs
       - name: Verify production build omits DEV marketing editor and gateway
         shell: bash
         run: |
