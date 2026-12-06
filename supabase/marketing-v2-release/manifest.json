@@ -105,6 +105,19 @@
       "bytes": 12911,
       "sha256": "84b64b33b5c0fb84dc14e090d834f69b4e591ad28e5f914939e84e81e51b300a",
       "remote_version": null
+    },
+    {
+      "order": 11,
+      "release_id": "marketing_v2_20261206_11_partner_editor",
+      "source": "docs/marketing-v2-partner-editor-candidate.sql",
+      "file": "11-partner-editor.sql",
+      "git_blob_sha1": "012677c09b0c2265360aa6fedb0f52a1f254b9da",
+      "bytes": 3040,
+      "sha256": "f09bee9be2f17b70dec5be3a4f5b014b7018f6fa075978a73f10d50b624347ec",
+      "remote_version": null,
+      "source_commit": "42ae7d8e5fde60fa2a1c51ecaa1372a851e418bb",
+      "validation_run": 47663259879,
+      "validation_job": 146125661935
     }
   ]
 }
