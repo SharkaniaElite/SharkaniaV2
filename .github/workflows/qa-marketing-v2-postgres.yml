@@ -193,6 +193,21 @@ jobs:
           timeout 240s "$cli" functions serve marketing-v2-creative --env-file "$tmp/edge-qa.env" >edge-qa.log 2>&1 &
           serve_pid=$!
           trap 'kill "$serve_pid" 2>/dev/null || true; wait "$serve_pid" 2>/dev/null || true; rm -f edge-qa.env' EXIT
+          # CLI v2's local Kong can answer OPTIONS itself. Test exact CORS at
+          # the real Edge Runtime on the same disposable Docker network.
+          project=$(python -c 'import tomllib; print(tomllib.load(open("supabase/config.toml","rb"))["project_id"])')
+          [[ "$project" =~ ^[a-zA-Z0-9_-]+$ ]]
+          edge="supabase_edge_runtime_$project"
+          kong="supabase_kong_$project"
+          for attempt in $(seq 1 30); do
+            if docker inspect --format '{{.State.Running}}' "$edge" 2>/dev/null | grep -qx true; then break; fi
+            kill -0 "$serve_pid"
+            sleep 2
+          done
+          edge_networks=$(docker inspect --format '{{json .NetworkSettings.Networks}}' "$edge")
+          kong_networks=$(docker inspect --format '{{json .NetworkSettings.Networks}}' "$kong")
+          export QA_EDGE_DIRECT_URL=$(python -c 'import json,sys,ipaddress; e,k=map(json.loads,sys.argv[1:]); common=set(e)&set(k); assert len(common)==1; ip=ipaddress.IPv4Address(e[next(iter(common))]["IPAddress"]); assert ip.is_private and not ip.is_loopback and not ip.is_link_local and not ip.is_unspecified; print("http://"+str(ip)+":9000/marketing-v2-creative")' "$edge_networks" "$kong_networks")
+          [[ -n "$QA_EDGE_DIRECT_URL" ]]
           if ! node "$GITHUB_WORKSPACE/tests/marketing-v2-edge-runtime.qa.mjs"; then
             grep -Ei 'error|failed|panic|unsupported|denied|module|wasm' edge-qa.log | grep -Eiv 'secret|token|key|password|credential|authorization|bearer' | tail -30 || true
             exit 1

@@ -20,13 +20,32 @@ async function identity(role){
  return {c,id:u.id,token:ok(await c.auth.signInWithPassword({email,password})).session.access_token};
 }
 const admin=await identity("super_admin"),player=await identity("player");
-const call=(method,path,who,body,extra={})=>fetch(base+path,{method,headers:{Origin:origin,apikey:anonKey,...(who?{Authorization:"Bearer "+who.token}:{}),...(body?{"Content-Type":"application/json"}:{}),...extra},body:body?JSON.stringify(body):undefined,redirect:"error",signal:AbortSignal.timeout(25000)});
+const direct=process.env.QA_EDGE_DIRECT_URL;
+assert.match(direct??"",/^http:\/\/(?:10\.\d+\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+|192\.168\.\d+\.\d+):9000\/marketing-v2-creative$/);
+const call=(method,path,who,body,extra={},target=base)=>fetch(target+path,{method,headers:{Origin:origin,apikey:anonKey,...(who?{Authorization:"Bearer "+who.token}:{}),...(body?{"Content-Type":"application/json"}:{}),...extra},body:body?JSON.stringify(body):undefined,redirect:"error",signal:AbortSignal.timeout(25000)});
+const preflightHeaders={"Access-Control-Request-Method":"POST","Access-Control-Request-Headers":"authorization,apikey,content-type"};
 let ready=false,last=0;
 for(let i=0;i<30;i++){
- try{const r=await call("OPTIONS","/creatives",null,null,{"Access-Control-Request-Method":"POST","Access-Control-Request-Headers":"authorization,apikey,content-type"});last=r.status;if(r.status===204){assert.equal(r.headers.get("access-control-allow-origin"),origin);ready=true;break;}}catch{}
+ let r;
+ try{r=await call("OPTIONS","/creatives",null,null,preflightHeaders,direct);}catch{}
+ if(r){last=r.status;if(r.status===204){
+  assert.equal(r.headers.get("access-control-allow-origin"),origin);
+  assert.equal(r.headers.get("access-control-allow-methods"),"POST");
+  assert.equal(r.headers.get("access-control-allow-headers"),"authorization, apikey, content-type");
+  assert.equal(r.headers.get("access-control-allow-credentials"),null);
+  ready=true;break;
+ }}
  await new Promise(r=>setTimeout(r,2000));
 }
-assert.ok(ready,"Edge Runtime preflight did not become ready; status "+last);
+assert.ok(ready,"Direct Edge Runtime preflight did not become ready; status "+last);
+const deniedOrigin=await call("OPTIONS","/creatives",null,null,{...preflightHeaders,Origin:"https://example.test"},direct);
+assert.equal(deniedOrigin.status,403);
+assert.equal(deniedOrigin.headers.get("access-control-allow-origin"),null);
+assert.equal((await call("OPTIONS","/creatives",null,null,{...preflightHeaders,"Access-Control-Request-Headers":"authorization,x-untrusted"},direct)).status,403);
+const kongPreflight=await call("OPTIONS","/creatives",null,null,preflightHeaders);
+assert.ok([200,204].includes(kongPreflight.status),"Local gateway preflight HTTP "+kongPreflight.status);
+console.log("PASS: exact CORS on actual Edge Runtime, foreign origin and header denied; local Kong preflight HTTP "+kongPreflight.status);
+
 const image=(w,h,format)=>execFileSync(process.env.QA_MARKETING_PYTHON,["-c","from PIL import Image\nimport sys\nImage.new('RGB',(int(sys.argv[1]),int(sys.argv[2])),(40,150,110)).save(sys.stdout.buffer,format=sys.argv[3])",String(w),String(h),format],{maxBuffer:2097152});
 const slug="qa-edge-"+randomUUID();
 try{
@@ -49,7 +68,11 @@ try{
  for(const [id,w,h] of [[pc.id,970,250],[mb.id,640,200]]){
   const r=await call("GET","/creatives/"+id,admin);
   assert.equal(r.status,200);assert.equal(r.headers.get("content-type"),"image/png");assert.match(r.headers.get("cache-control"),/no-store/);
-  const bytes=Buffer.from(await r.arrayBuffer());assert.equal(bytes.readUInt32BE(16),w);assert.equal(bytes.readUInt32BE(20),h);
+  const directPreview=await call("GET","/creatives/"+id,admin,null,{},direct);
+  assert.equal(directPreview.status,200);
+  assert.equal(directPreview.headers.get("access-control-allow-origin"),origin);
+  assert.equal(directPreview.headers.get("access-control-allow-credentials"),null);
+  const bytes=Buffer.from(await r.arrayBuffer());assert.deepEqual(Buffer.from(await directPreview.arrayBuffer()),bytes);assert.equal(bytes.readUInt32BE(16),w);assert.equal(bytes.readUInt32BE(20),h);
   const row=ok(await admin.c.from("marketing_creatives").select("checksum,approved").eq("id",id).single());
   assert.equal(row.checksum,createHash("sha256").update(bytes).digest("hex"));assert.equal(row.approved,false);
  }
