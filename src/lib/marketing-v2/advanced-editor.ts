@@ -12,6 +12,8 @@ export const CAN_USE_ADVANCED_EDITOR=CAN_PERSIST_LOCAL_DRAFTS && import.meta.env
 export const CAN_USE_RELEASE_METADATA = !import.meta.env.DEV && import.meta.env.VITE_MARKETING_V2_ADMIN_METADATA === "true" &&
  typeof window!=="undefined" && window.location.origin==="https://sharkania.com" &&
  import.meta.env.VITE_SUPABASE_URL?.replace(/\/$/,"")==="https://nhpjzywfzljtlqaigzed.supabase.co";
+// Independent opt-in; never enables the DEV gateway on the hosted site.
+export const CAN_USE_RELEASE_IMAGES=CAN_USE_RELEASE_METADATA && import.meta.env.VITE_MARKETING_V2_ADMIN_IMAGES==="true";
 export type EditorialState="draft"|"paused"|"archived";
 export type EditorDraft=Omit<LocalDraft,"status">&{status:EditorialState};
 export type Piece={id:string;device:Device;format:Format;width:number;height:number;alt:string;checksum:string;version:number};
@@ -20,7 +22,7 @@ export type PartnerAdmin=Partner&{id:string;revision:number;active:boolean};
 export type Upload={campaignId:string;expectedRevision:number;requestId:string;device:Device;format:Format;alt:string;mime:string;base64:string};
 export type Receipt={id:string;campaignRevision:number;creativeRevision:number};
 export class EditorError extends Error { constructor(message:string,public readonly conflict=false){super(message);} }
-function guard(){if(!CAN_USE_ADVANCED_EDITOR)throw new EditorError("Subidas y vistas privadas disponibles solo en desarrollo local aislado.");}
+function guard(){if(!CAN_USE_ADVANCED_EDITOR&&!CAN_USE_RELEASE_IMAGES)throw new EditorError("Subidas y vistas privadas deshabilitadas.");}
 function guardMetadata(){if(!CAN_USE_ADVANCED_EDITOR&&!CAN_USE_RELEASE_METADATA)throw new EditorError("Editor de metadatos deshabilitado.");}
 const uuid=(x:unknown):x is string=>typeof x==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(x);
 const rev=(x:unknown):x is number=>typeof x==="number"&&Number.isInteger(x)&&x>0;
@@ -83,13 +85,17 @@ export async function readPieces(campaignId:string):Promise<Piece[]>{
 async function request(path:string,body?:Upload){
  guard();const {data,error}=await supabase.auth.getSession();
  if(error||!data.session?.access_token)throw new EditorError("Inicia sesión nuevamente.");
- const r=await fetch("/__marketing-v2"+path,{method:body?"POST":"GET",headers:{Authorization:"Bearer "+data.session.access_token,...(body?{"Content-Type":"application/json"}:{})},body:body?JSON.stringify(body):undefined,credentials:"omit",cache:"no-store",redirect:"error"});
- if(!r.ok)throw new EditorError(r.status===409?"Conflicto de revisión u operación. Consulta la versión guardada o reintenta exactamente la misma subida.":r.status===422?"Imagen rechazada: comprueba formato, dimensiones y animación.":r.status===403||r.status===401?"Acceso denegado.":"Servicio privado local no disponible o solicitud rechazada.",r.status===409);
+ const hosted=CAN_USE_RELEASE_IMAGES;
+ const endpoint=hosted?"https://nhpjzywfzljtlqaigzed.supabase.co/functions/v1/marketing-v2-creative":"/__marketing-v2";
+ const key=import.meta.env.VITE_SUPABASE_ANON_KEY;
+ if(hosted&&!key)throw new EditorError("Configuración pública de Supabase no disponible.");
+ const r=await fetch(endpoint+path,{method:body?"POST":"GET",headers:{Authorization:"Bearer "+data.session.access_token,...(hosted?{apikey:key}:{}),...(body?{"Content-Type":"application/json"}:{})},body:body?JSON.stringify(body):undefined,credentials:"omit",cache:"no-store",redirect:"error",referrerPolicy:"no-referrer",...(hosted?{signal:AbortSignal.timeout(25000)}:{})});
+ if(!r.ok)throw new EditorError(r.status===409?"Conflicto de revisión u operación. Consulta la versión guardada o reintenta exactamente la misma subida.":r.status===422?"Imagen rechazada: comprueba formato, dimensiones y animación.":r.status===403||r.status===401?"Acceso denegado.":"Servicio privado no disponible o solicitud rechazada.",r.status===409);
  return r;
 }
 export async function makeUpload(d:EditorDraft,file:File,device:Device,format:Format,alt:string):Promise<Upload>{
  guard();if(!d.persistedId||!d.revision||d.status!=="draft")throw new EditorError("Guarda primero el borrador.");
- if(file.size<1||file.size>2097152||!["image/png","image/jpeg","image/webp"].includes(file.type)||!alt.trim()||alt.trim().length>300)throw new EditorError("Archivo o texto alternativo inválido.");
+ if(file.size<1||file.size>2097152||!(CAN_USE_RELEASE_IMAGES?["image/png","image/webp"]:["image/png","image/jpeg","image/webp"]).includes(file.type)||!alt.trim()||alt.trim().length>300)throw new EditorError("Archivo o texto alternativo inválido.");
  const bytes=new Uint8Array(await file.arrayBuffer());let binary="";
  for(let i=0;i<bytes.length;i+=16384)binary+=String.fromCharCode(...bytes.subarray(i,i+16384));
  return {campaignId:d.persistedId,expectedRevision:d.revision,requestId:crypto.randomUUID(),device,format,alt:alt.trim(),mime:file.type,base64:btoa(binary)};

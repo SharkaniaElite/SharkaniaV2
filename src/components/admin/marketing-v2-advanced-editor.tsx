@@ -3,7 +3,7 @@ import { supabase } from "../../lib/supabase";
 import { CREATIVE_SIZES, draftIssues, newDraft } from "../../lib/marketing-v2/admin-model";
 import { PLACEMENTS } from "../../lib/marketing-v2/core";
 import type { Device, Format, PlacementKey } from "../../lib/marketing-v2/core";
-import { EditorError, readPartners, readEditorDrafts, saveAdvanced, stopAdvanced, readPieces, makeUpload, uploadPiece, previewPiece, reconcileDraft, readPartnerCatalog, savePartner } from "../../lib/marketing-v2/advanced-editor";
+import { CAN_USE_RELEASE_IMAGES, EditorError, readPartners, readEditorDrafts, saveAdvanced, stopAdvanced, readPieces, makeUpload, uploadPiece, previewPiece, reconcileDraft, readPartnerCatalog, savePartner } from "../../lib/marketing-v2/advanced-editor";
 import type { EditorDraft, Partner, PartnerAdmin, Piece, Upload } from "../../lib/marketing-v2/advanced-editor";
 
 const field="w-full min-w-0 rounded-lg border border-sk-border-2 bg-sk-bg-1 p-2 text-sk-text-1";
@@ -14,6 +14,7 @@ const stateLabels={draft:"Borrador",paused:"Pausada",archived:"Archivada"};
 const formatLabels:Record<Format,string>={billboard:"Editorial horizontal",compact:"Compacto",rectangle:"Rectángulo lateral",card:"Tarjeta"};
 const deviceLabels:Record<Device,string>={desktop:"Escritorio",mobile:"Móvil"};
 export function MarketingV2AdvancedEditor({metadataOnly=false}:{metadataOnly?:boolean}={}){
+ const imagesEnabled=!metadataOnly||CAN_USE_RELEASE_IMAGES;
  const [draft,setDraft]=useState<EditorDraft>(fresh),[catalog,setCatalog]=useState<EditorDraft[]>([]),[partners,setPartners]=useState<Partner[]>([]);
  const [partnerCatalog,setPartnerCatalog]=useState<PartnerAdmin[]>([]),[partnerForm,setPartnerForm]=useState<{id?:string;revision?:number;slug:string;name:string}>({slug:"",name:""});
  const [pieces,setPieces]=useState<Piece[]>([]),[dirty,setDirty]=useState(false),[busy,setBusy]=useState(false),[conflict,setConflict]=useState(false);
@@ -65,7 +66,7 @@ export function MarketingV2AdvancedEditor({metadataOnly=false}:{metadataOnly?:bo
  const [width,height]=CREATIVE_SIZES[format][device];
  const editable=!busy&&!pending&&draft.status==="draft",saved=!!draft.persistedId&&!dirty&&!conflict;
  return <section className="min-w-0 space-y-5 rounded-xl border border-sk-border-2 bg-sk-bg-2 p-4 sm:p-6 ph-no-capture ph-no-recording" data-clarity-mask="true" aria-label="Editor avanzado V2">
-  <header><h2 className="text-xl font-bold text-sk-text-1">Centro de promociones V2 · Editor persistente</h2><p className="text-sm text-sk-text-2">{metadataOnly?"Metadatos de borradores · publicación y subidas desactivadas.":"Entorno local aislado · publicación desactivada · solo datos de prueba."}</p></header>
+  <header><h2 className="text-xl font-bold text-sk-text-1">Centro de promociones V2 · Editor persistente</h2><p className="text-sm text-sk-text-2">{metadataOnly?(imagesEnabled?"Administrador privado · publicación desactivada.":"Metadatos de borradores · publicación y subidas desactivadas."):"Entorno local aislado · publicación desactivada · solo datos de prueba."}</p></header>
   <div className="flex flex-wrap gap-2">
    <button className={action} disabled={busy||!!pending} onClick={()=>void refresh()}>Consultar catálogo</button>
    <button className={action} disabled={busy||!!pending||dirty} onClick={()=>reset(fresh())}>Nuevo borrador</button>
@@ -99,11 +100,11 @@ export function MarketingV2AdvancedEditor({metadataOnly=false}:{metadataOnly?:bo
    {dirty&&!conflict&&<button className={action} disabled={busy||!!pending} onClick={()=>{if(draft.persistedId)void open(draft.persistedId);else reset(fresh());}}>Descartar cambios</button>}
    {conflict&&draft.persistedId&&<button className={action} disabled={busy||!!pending} onClick={()=>void open(draft.persistedId!,true)}>Conservar copia y recargar revisión</button>}
   </div>
-  {!metadataOnly && <div className="border-t border-sk-border-2 pt-4 space-y-3">
+  {imagesEnabled && <div className="border-t border-sk-border-2 pt-4 space-y-3">
    <h3 className="font-bold text-sk-text-1">Biblioteca privada · {pieces.length} {pieces.length===1?"versión":"versiones"}</h3>
    <div className="grid gap-2 sm:grid-cols-2"><label className="text-sm text-sk-text-1">Dispositivo<select className={field} value={device} disabled={!editable} onChange={e=>setDevice(e.target.value as Device)}><option value="desktop">Escritorio</option><option value="mobile">Móvil</option></select></label>
    <label className="text-sm text-sk-text-1">Formato<select className={field} disabled={!editable} value={format} onChange={e=>setFormat(e.target.value as Format)}>{(Object.keys(CREATIVE_SIZES) as Format[]).map(f=><option key={f} value={f}>{formatLabels[f]}</option>)}</select></label></div>
-   <label className="block text-sm text-sk-text-1">Archivo · {width} × {height}<input ref={fileInput} className={field} type="file" accept="image/png,image/jpeg,image/webp" disabled={!editable||!saved} onChange={e=>setFile(e.target.files?.[0]??null)}/></label>
+   <label className="block text-sm text-sk-text-1">Archivo · {width} × {height}<input ref={fileInput} className={field} type="file" accept={metadataOnly?"image/png,image/webp":"image/png,image/jpeg,image/webp"} disabled={!editable||!saved} onChange={e=>setFile(e.target.files?.[0]??null)}/></label>
    <label className="block text-sm text-sk-text-1">Texto alternativo<input className={field} disabled={!editable||!saved} maxLength={300} value={alt} onChange={e=>setAlt(e.target.value)}/></label>
    <div className="flex flex-wrap gap-2"><button className={action} disabled={busy||(!pending&&(!saved||!editable||!file||!alt.trim()))} onClick={()=>void upload()}>{pending?"Reintentar la misma subida":"Guardar creatividad privada"}</button>
     {pending&&<button className={action} disabled={busy} onClick={()=>{setPending(null);setFile(null);if(fileInput.current)fileInput.current.value="";setConflict(true);setMessage("Operación abandonada localmente; puede quedar un archivo privado sin registro. Consulta la versión y conciliación.");}}>Abandonar reintento</button>}
@@ -111,7 +112,7 @@ export function MarketingV2AdvancedEditor({metadataOnly=false}:{metadataOnly?:bo
    <ul className="space-y-2">{pieces.map(p=><li key={p.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sk-border-2 p-2 text-sm text-sk-text-1"><span className="min-w-0 break-words">v{p.version} · {deviceLabels[p.device]} · {formatLabels[p.format]} · {p.width}×{p.height} · {p.alt}</span><button className={action} disabled={busy||draft.status!=="draft"} onClick={()=>void show(p)}>Previsualizar v{p.version}</button></li>)}</ul>
    {preview&&<div className="mx-auto overflow-hidden rounded-lg border border-sk-border-2" style={{maxWidth:preview.piece.device==="mobile"?360:preview.piece.width}}><img className="block w-full h-auto" src={preview.url} width={preview.piece.width} height={preview.piece.height} alt={preview.piece.alt}/><p className="p-2 text-sm text-sk-text-1">SIMULACIÓN · sin enlace activo</p></div>}
   </div>}
-  {metadataOnly && <p className="text-sm text-sk-text-2">Biblioteca: {pieces.length} versiones registradas. Subida, preview y conciliación deshabilitadas.</p>}
+  {!imagesEnabled && <p className="text-sm text-sk-text-2">Biblioteca: {pieces.length} versiones registradas. Subida, preview y conciliación deshabilitadas.</p>}
   <div className="border-t border-sk-border-2 pt-4 space-y-2"><h3 className="font-bold text-sk-text-1">Revisión y estado</h3>
    <ul className="text-sm text-sk-text-2">{draftIssues({...draft,status:"draft"}).map(i=><li key={i}>{i}</li>)}</ul>
    <label className="block text-sm text-sk-text-1">Motivo de pausa o archivo<input className={field} maxLength={500} value={reason} disabled={busy||!!pending||!saved||draft.status==="archived"} onChange={e=>setReason(e.target.value)}/></label>

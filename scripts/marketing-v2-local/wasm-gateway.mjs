@@ -1,4 +1,4 @@
-// Isolated WASM gateway using Web APIs; loopback only, not a production endpoint.
+// Shared WASM gateway; local and exact hosted entrypoints, never a browser import.
 import {createClient} from "@supabase/supabase-js";
 import {sanitizeRaster} from "../marketing-v2-edge-decoder/adapter.mjs";
 const LIMIT=2097152, BODY_LIMIT=2800000, BUCKET="marketing-v2-drafts";
@@ -79,9 +79,11 @@ async function operationId(secret,actor,campaign,requestId){
  a[6]=(a[6]&15)|128;a[8]=(a[8]&63)|128;const h=hex(a);
  return h.slice(0,8)+"-"+h.slice(8,12)+"-"+h.slice(12,16)+"-"+h.slice(16,20)+"-"+h.slice(20);
 }
-export function createWasmCreativeGateway({url,anonKey,serviceKey,operationSecret,wasmModule,serviceFetch=fetch,userFetch=fetch}){
- if(url!=="http://127.0.0.1:54321"||!anonKey||!serviceKey||anonKey===serviceKey||
- !(operationSecret instanceof Uint8Array)||operationSecret.length<32||!(wasmModule instanceof WebAssembly.Module)||WebAssembly.Module.imports(wasmModule).length!==0||typeof serviceFetch!=="function"||typeof userFetch!=="function")throw new Error("Local isolated configuration required");
+export function createWasmCreativeGateway(config){return createGateway(config,false);}
+export function createHostedWasmCreativeGateway(config){return createGateway(config,true);}
+function createGateway({url,anonKey,serviceKey,operationSecret,wasmModule,serviceFetch=fetch,userFetch=fetch},hosted){
+ if(url!==(hosted?"https://nhpjzywfzljtlqaigzed.supabase.co":"http://127.0.0.1:54321")||!anonKey||!serviceKey||anonKey===serviceKey||
+ !(operationSecret instanceof Uint8Array)||operationSecret.length<32||!(wasmModule instanceof WebAssembly.Module)||WebAssembly.Module.imports(wasmModule).length!==0||typeof serviceFetch!=="function"||typeof userFetch!=="function")throw new Error("Exact gateway configuration required");
  return async request=>{
   const signal=AbortSignal.any([request.signal,AbortSignal.timeout(20000)]);
   const serviceTransport=boundedTransport(url,serviceFetch,signal);
@@ -98,6 +100,11 @@ export function createWasmCreativeGateway({url,anonKey,serviceKey,operationSecre
   const actor=auth.data.user.id;
   const role=checked(await userClient.from("profiles").select("role").eq("id",actor).maybeSingle());
   if(role?.role!=="super_admin")fail(403,"super_admin_required");
+  if(hosted){
+   const live=await userClient.rpc("marketing_check_creative_admin");
+   if(live.error?.code==="42501")fail(403,"upload_disabled_or_role");
+   if(live.error||live.data!==true)fail(503,"admission_unavailable");
+  }
   return {actor,userClient};
  }
  async function getDraft(userClient,id){
@@ -114,8 +121,9 @@ export function createWasmCreativeGateway({url,anonKey,serviceKey,operationSecre
   try{
    requireLive(signal);
    const endpoint=new URL(request.url);
-   if(endpoint.origin!=="http://127.0.0.1:54323"||endpoint.search)fail(404,"not_found");
-   if(request.headers.has("origin")&&request.headers.get("origin")!==endpoint.origin||(request.headers.has("sec-fetch-site")&&request.headers.get("sec-fetch-site")!=="same-origin"))fail(403,"origin_denied");
+   if(endpoint.origin!==(hosted?url:"http://127.0.0.1:54323")||endpoint.search)fail(404,"not_found");
+   if(hosted){if(request.headers.get("origin")!=="https://sharkania.com")fail(403,"origin_denied");}
+   else if(request.headers.has("origin")&&request.headers.get("origin")!==endpoint.origin||(request.headers.has("sec-fetch-site")&&request.headers.get("sec-fetch-site")!=="same-origin"))fail(403,"origin_denied");
    if(request.headers.has("content-encoding")&&request.headers.get("content-encoding")!=="identity")fail(415,"encoding_not_supported");
    if(request.method==="POST"&&endpoint.pathname==="/creatives"){
     const {actor,userClient}=await authenticate(request);
@@ -171,7 +179,8 @@ export function createWasmCreativeGateway({url,anonKey,serviceKey,operationSecre
     const registered=new Set(rows.map(x=>x.storage_path));
     const missing=rows.filter(x=>!objectNames.has(x.storage_path)).map(x=>x.id);
     const unregistered=objects.filter(x=>!registered.has(report[1]+"/"+x.name)).length;
-    await authenticate(request);
+    const fresh=await authenticate(request);
+    if(hosted)await getDraft(fresh.userClient,report[1]);
     requireLive(signal);
     return json(200,{registered:rows.length,unregistered,missing,mode:"read_only_snapshot",deleted:0});
    }
@@ -183,8 +192,13 @@ export function createWasmCreativeGateway({url,anonKey,serviceKey,operationSecre
     await getDraft(userClient,row.campaign_id);
     const stored=await download(row.storage_path);
     if(stored.length!==row.verified_bytes||await hash(stored)!==row.checksum)fail(503,"object_integrity");
-    // Recheck role after the privileged download, before returning bytes.
-    await authenticate(request);
+    // Recheck role, gates, draft and exact asset metadata after the privileged download.
+    const fresh=await authenticate(request);
+    if(hosted){
+     await getDraft(fresh.userClient,row.campaign_id);
+     const current=checked(await fresh.userClient.from("marketing_creatives").select("id,campaign_id,storage_path,checksum,verified_bytes,verified_mime,approved").eq("id",row.id).maybeSingle());
+     if(!current||Object.keys(row).some(k=>current[k]!==row[k]))fail(404,"creative_unavailable");
+    }
     requireLive(signal);
     return new Response(stored,{headers:{"Content-Type":"image/png","Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'","Cross-Origin-Resource-Policy":"same-origin","Content-Disposition":"inline; filename=creative.png"}});
    }

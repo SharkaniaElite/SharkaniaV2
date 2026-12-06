@@ -14,6 +14,7 @@ on:
       - 'tests/fixtures/marketing-v2-page-browser.*'
       - 'scripts/marketing-v2-local/**'
       - 'scripts/marketing-v2-edge-decoder/**'
+      - 'scripts/marketing-v2-edge-function/**'
       - 'tests/marketing-v2-*.qa.mjs'
       - '.github/workflows/qa-marketing-v2-postgres.yml'
   workflow_dispatch:
@@ -132,6 +133,7 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f tests/marketing-v2-shutdown-smoke.sql
           psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-consent-candidate.sql
           psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-partner-editor-candidate.sql
+          psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-creative-admin-candidate.sql
           psql -X -v ON_ERROR_STOP=1 -c "NOTIFY pgrst, 'reload schema';"
           sleep 2
           node --check tests/marketing-v2-consent-local.qa.mjs
@@ -153,6 +155,9 @@ jobs:
             echo "521f63f623280351cc65befa6fd108efe44efa1c83ff4ff284e678d1a81df51a  $binary" | sha256sum -c -
           done
           cmp "${binaries[0]}" "${binaries[1]}"
+          node --check scripts/marketing-v2-edge-function/handler.mjs
+          python scripts/marketing-v2-edge-function/stage.py --wasm "${binaries[0]}" --output "$RUNNER_TEMP/marketing-v2-edge-stage"
+          cmp "${binaries[0]}" "$RUNNER_TEMP/marketing-v2-edge-stage/supabase/functions/marketing-v2-creative/marketing_v2_decoder.wasm"
           psql -X -h 127.0.0.1 -p 55432 -U postgres -d postgres -v ON_ERROR_STOP=1 -c "NOTIFY pgrst, 'reload schema';" >/dev/null
           node --check scripts/marketing-v2-local/wasm-gateway.mjs
           node --check tests/marketing-v2-wasm-gateway-local.qa.mjs
