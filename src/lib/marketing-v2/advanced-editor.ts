@@ -54,10 +54,10 @@ export async function savePartner(p:{id?:string;revision?:number;slug:string;nam
  return r;
 }
 export async function readEditorDrafts():Promise<EditorDraft[]>{
- guardMetadata();const {data,error}=await supabase.from("marketing_campaigns").select("id,title,summary,source_url,destination_url,starts_at,ends_at,review_due_at,revision,status,marketing_partners(slug),marketing_assignments(placement_key)").in("status",["draft","paused","archived"]).order("updated_at",{ascending:false}).limit(100);dbError(error);
+ guardMetadata();const {data,error}=await supabase.from("marketing_campaigns").select("id,title,summary,source_url,destination_url,starts_at,ends_at,review_due_at,revision,status,marketing_partners(slug),marketing_assignments(placement_key,content_id,category)").in("status",["draft","paused","archived"]).order("updated_at",{ascending:false}).limit(100);dbError(error);
  return ((data??[]) as unknown[]).flatMap((r):EditorDraft[]=>{
   if(!rec(r)||!uuid(r.id)||!rev(r.revision)||!rec(r.marketing_partners)||!["draft","paused","archived"].includes(text(r.status)))return [];
-  const placements=(Array.isArray(r.marketing_assignments)?r.marketing_assignments:[]).flatMap((a:unknown):PlacementKey[]=>rec(a)&&typeof a.placement_key==="string"&&Object.prototype.hasOwnProperty.call(PLACEMENTS,a.placement_key)?[a.placement_key as PlacementKey]:[]);
+  const placements=(Array.isArray(r.marketing_assignments)?r.marketing_assignments:[]).flatMap((a:unknown):PlacementKey[]=>rec(a)&&a.content_id===null&&a.category===null&&typeof a.placement_key==="string"&&Object.prototype.hasOwnProperty.call(PLACEMENTS,a.placement_key)?[a.placement_key as PlacementKey]:[]);
   return [{id:r.id,persistedId:r.id,revision:r.revision,title:text(r.title),partner:text(r.marketing_partners.slug),summary:text(r.summary),sourceUrl:text(r.source_url),destinationUrl:text(r.destination_url),startsAt:utc(r.starts_at),endsAt:utc(r.ends_at),reviewDueAt:utc(r.review_due_at),placements,status:r.status as EditorialState,marketPermission:"pending"}];
  });
 }
