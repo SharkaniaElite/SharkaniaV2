@@ -53,12 +53,14 @@ export function editorialPreviewIntent(input:{contentId:string;placement:Editori
   if(!pool.length)return {kind:"empty",reason:"sin propuesta editorial aplicable"};
   const highest=Math.max(...pool.map(r=>r.priority));
   const best=pool.filter(r=>r.priority===highest);
-  if(best.length!==1)return blocked("prioridad ambigua");
-  const selected=best[0],pieceId=selected[input.device];
+  const selected=best[0];
+  if(best.length!==1||!selected)return blocked("prioridad ambigua");
+  const pieceId=selected[input.device];
   if(!pieceId)return {kind:"empty",reason:"sin pieza explícita para dispositivo"};
   const matches=input.pieces.filter(p=>p.id===pieceId);
-  if(matches.length!==1)return blocked("pieza ausente o duplicada");
-  const p=matches[0],size=input.device==="desktop"?[970,250]:[640,200];
+  const p=matches[0];
+  if(matches.length!==1||!p)return blocked("pieza ausente o duplicada");
+  const size=input.device==="desktop"?[970,250]:[640,200];
   if(p.campaignId!==selected.campaignId||p.device!==input.device||p.format!=="billboard"||p.width!==size[0]||p.height!==size[1]||p.approved!==false)return blocked("pieza incompatible o aprobada");
   return {kind:"proposal",assignmentId:selected.id,pieceId,editorial:parsePieceEditorial(p.editorial)};
  }catch{return blocked("datos editoriales inválidos");}
