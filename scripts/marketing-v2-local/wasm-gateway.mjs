@@ -112,6 +112,11 @@ function createGateway({url,anonKey,serviceKey,operationSecret,wasmModule,servic
   if(!draft||draft.status!=="draft")fail(404,"draft_unavailable");
   return draft;
  }
+ async function getPreviewCampaign(userClient,id){
+  const campaign=checked(await userClient.from("marketing_campaigns").select("id,status,revision").eq("id",id).maybeSingle());
+  if(!campaign||!["draft","paused","archived"].includes(campaign.status))fail(404,"creative_unavailable");
+  return campaign;
+ }
  async function download(path){
   const r=await svc.storage.from(BUCKET).download(path);
   if(r.error||!r.data)fail(503,"object_unavailable");
@@ -189,13 +194,13 @@ function createGateway({url,anonKey,serviceKey,operationSecret,wasmModule,servic
     const {userClient}=await authenticate(request);
     const row=checked(await userClient.from("marketing_creatives").select("id,campaign_id,storage_path,checksum,verified_bytes,verified_mime,approved").eq("id",match[1]).maybeSingle());
     if(!row||row.approved||row.verified_mime!=="image/png"||row.storage_path!==row.campaign_id+"/"+row.id+".png")fail(404,"creative_unavailable");
-    await getDraft(userClient,row.campaign_id);
+    await getPreviewCampaign(userClient,row.campaign_id);
     const stored=await download(row.storage_path);
     if(stored.length!==row.verified_bytes||await hash(stored)!==row.checksum)fail(503,"object_integrity");
-    // Recheck role, gates, draft and exact asset metadata after the privileged download.
+    // Recheck role, gates, allowed preview state and exact asset metadata after the privileged download.
     const fresh=await authenticate(request);
-    if(hosted){
-     await getDraft(fresh.userClient,row.campaign_id);
+    {
+     await getPreviewCampaign(fresh.userClient,row.campaign_id);
      const current=checked(await fresh.userClient.from("marketing_creatives").select("id,campaign_id,storage_path,checksum,verified_bytes,verified_mime,approved").eq("id",row.id).maybeSingle());
      if(!current||Object.keys(row).some(k=>current[k]!==row[k]))fail(404,"creative_unavailable");
     }
