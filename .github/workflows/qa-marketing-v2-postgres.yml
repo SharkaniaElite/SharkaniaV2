@@ -217,6 +217,22 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           node --check tests/marketing-v2-browser-local.qa.mjs
           QA_MARKETING_FINAL_BROWSER=true QA_MARKETING_SCREENSHOTS="$RUNNER_TEMP/marketing-v2-screenshots" node tests/marketing-v2-browser-local.qa.mjs
+      - name: UX06B private editorial persistence in disposable Supabase
+        shell: bash
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '55432'
+          PGUSER: postgres
+          PGPASSWORD: postgres
+          PGDATABASE: postgres
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_ACTIONS" == true && "$QA_SUPABASE_URL" == http://127.0.0.1:54321 && "$PGHOST" == 127.0.0.1 && "$PGPORT" == 55432 ]]
+          psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-editorial-private-candidate.sql
+          psql -X -v ON_ERROR_STOP=1 -c "NOTIFY pgrst, 'reload schema';"
+          sleep 2
+          node --check tests/marketing-v2-editorial-private-local.qa.mjs
+          node tests/marketing-v2-editorial-private-local.qa.mjs
       - name: Verify production build omits DEV marketing editor and gateway
         shell: bash
         run: |
