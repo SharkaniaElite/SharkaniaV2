@@ -1926,6 +1926,10 @@ export function SuperAdminPage() {
           {/* ══ BANNERS ══ */}
           {tab === "banners" && (
             <div className="space-y-6">
+              {/* V2 metadata does not depend on a successful legacy banner settings fetch. */}
+              {CAN_USE_RELEASE_METADATA && <MarketingV2AdvancedEditor metadataOnly />}
+              <details open={!CAN_USE_RELEASE_METADATA} className="rounded-xl border border-sk-border-2 p-4 space-y-4">
+                <summary className="cursor-pointer font-bold text-sk-text-1">Administrador antiguo · configuración existente</summary>
               <div className="flex items-start justify-between gap-4 flex-wrap">
                 <div>
                   <h2 className="text-sk-md font-bold text-sk-text-1 mb-1">Gestión de Banners</h2>
@@ -1949,8 +1953,6 @@ export function SuperAdminPage() {
                 </div>
               </div>
 
-              {/* V2 metadata does not depend on a successful legacy banner settings fetch. */}
-              {CAN_USE_RELEASE_METADATA && <MarketingV2AdvancedEditor metadataOnly />}
 
               {bannersLoading && (
                 <div className="flex items-center justify-center py-20 gap-3">
@@ -2128,6 +2130,7 @@ export function SuperAdminPage() {
                   </div>
                 </>
               )}
+              </details>
             </div>
           )}
 
