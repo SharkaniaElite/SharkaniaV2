@@ -111,14 +111,17 @@ try{
    const article=ok(await admin.c.from("blog_posts").select("id").eq("slug","qa-promo").single());
    const scoped=async()=>ok(await admin.c.from("marketing_assignments").select("id,content_id,placement_key,priority,desktop_creative_id,mobile_creative_id,enabled").eq("campaign_id",campaign.id).eq("content_id",article.id).single());
    await click("Consultar detalles editoriales");await has("Datos editoriales privados consultados");
-   await set("Pieza editorial",pc);await set("Título de pieza","Editorial PC QA");await set("Código personalizado","PC-QA");
+   await set("Pieza editorial",pc);await set("Título de pieza","Editorial PC QA");await set("Código personalizado","PC-QA");await set("Destino privado de pieza HTTPS","https://example.test/pc");
+    await eventually(async()=>await evaluate("Array.from(document.querySelectorAll(\"button\")).find(x=>x.textContent.trim()===\"Nuevo borrador\").disabled"),"dirty campaign lock");
+    assert.equal(await evaluate("Array.from(document.querySelectorAll(\"label\")).find(x=>x.textContent.startsWith(\"Pieza editorial\")).querySelector(\"select\").disabled"),true);
    await click("Guardar metadatos de pieza");await has("Metadatos de pieza guardados");
-   await set("Pieza editorial",mb);await set("Título de pieza","Editorial móvil QA");
+   await set("Pieza editorial",mb);await set("Título de pieza","Editorial móvil QA");await set("Destino privado de pieza HTTPS","https://example.test/mobile");
    await click("Guardar metadatos de pieza");await has("Metadatos de pieza guardados");
-   const details=ok(await admin.c.from("marketing_creatives").select("id,editorial_title,editorial_custom_code,approved").eq("campaign_id",campaign.id));
-   assert.equal(details.find(p=>p.id===pc).editorial_custom_code,"PC-QA");assert.equal(details.find(p=>p.id===mb).editorial_custom_code,null);assert.ok(details.every(p=>!p.approved));
+   const details=ok(await admin.c.from("marketing_creatives").select("id,editorial_title,editorial_custom_code,editorial_destination_url,approved").eq("campaign_id",campaign.id));
+   assert.equal(details.find(p=>p.id===pc).editorial_custom_code,"PC-QA");assert.equal(details.find(p=>p.id===mb).editorial_custom_code,null);assert.ok(details.every(p=>!p.approved));assert.equal(details.find(p=>p.id===pc).editorial_destination_url,"https://example.test/pc");assert.equal(details.find(p=>p.id===mb).editorial_destination_url,"https://example.test/mobile");
    await set("Buscar artículo por título o ID","Synthetic promotion");await click("Buscar artículos");await has("Catálogo de artículos consultado");
    await set("Artículo específico",article.id);await set("Ubicación específica","article_end");await set("Prioridad específica","7");
+    await eventually(async()=>await evaluate("Array.from(document.querySelectorAll(\"label\")).find(x=>x.textContent.startsWith(\"Ubicación específica\")).querySelector(\"select\").disabled"),"dirty scope lock");
    await set("Imagen específica · PC",pc);await set("Imagen específica · Móvil",mb);
    await click("Guardar propuesta por artículo");await has("Propuesta por artículo guardada");
    const a=await scoped();assert.equal(a.placement_key,"article_end");assert.equal(a.priority,7);assert.equal(a.desktop_creative_id,pc);assert.equal(a.mobile_creative_id,mb);assert.equal(a.enabled,false);
@@ -131,13 +134,14 @@ try{
    assert.equal(await evaluate("Array.from(document.querySelectorAll('label')).find(x=>x.textContent.trim()==='Artículo · Final').querySelector('input').checked"),false);
    await click("Consultar detalles editoriales");await has("Datos editoriales privados consultados");
    await set("Propuestas guardadas",a.id);assert.equal(await fieldValue("Imagen específica · PC"),pc);assert.equal(await fieldValue("Imagen específica · Móvil"),mb);
-   await set("Pieza editorial",pc);assert.equal(await fieldValue("Código personalizado"),"PC-QA");
-   await set("Pieza editorial",mb);assert.equal(await fieldValue("Código personalizado"),"");
+   await set("Pieza editorial",pc);assert.equal(await fieldValue("Código personalizado"),"PC-QA");assert.equal(await fieldValue("Destino privado de pieza HTTPS"),"https://example.test/pc");
+   await set("Pieza editorial",mb);assert.equal(await fieldValue("Código personalizado"),"");assert.equal(await fieldValue("Destino privado de pieza HTTPS"),"https://example.test/mobile");
+    await set("Destino privado de pieza HTTPS","https://example.test/discard");await click("Descartar cambios de pieza");assert.equal(await fieldValue("Destino privado de pieza HTTPS"),"https://example.test/mobile");
    assert.deepEqual(await selection(),expected);
    await click("Simular propuestas guardadas");await has("Simulación editorial entre campañas consultada");
    await has("Específica · prioridad 7");
    const revBeforeRule=ok(await admin.c.from("marketing_campaigns").select("revision").eq("id",campaign.id).single()).revision;
-   await set("Partner exclusivo del artículo",partner.id);await click("Guardar exclusividad privada");await has("Regla editorial privada guardada");
+   await set("Partner exclusivo del artículo",partner.id);await eventually(async()=>await evaluate("Array.from(document.querySelectorAll(\"button\")).find(x=>x.textContent.trim()===\"Nuevo borrador\").disabled"),"dirty rule lock");await click("Descartar cambios de exclusividad");assert.equal(await fieldValue("Partner exclusivo del artículo"),"");await set("Partner exclusivo del artículo",partner.id);await click("Guardar exclusividad privada");await has("Regla editorial privada guardada");
    assert.equal(await fieldValue("Partner exclusivo del artículo"),partner.id);
    await click("Previsualizar simulación Móvil");await has("Vista previa privada");await eventually(async()=>await imgWidth("Final QA mobile")===640,"cross-campaign simulation preview");
    await set("Partner exclusivo del artículo","");await click("Guardar exclusividad privada");await has("Regla editorial privada guardada");
@@ -190,7 +194,7 @@ try{
   }
   if(editorialQA){
    await click("Consultar detalles editoriales");await has("Datos editoriales privados consultados");
-   await set("Pieza editorial",pc);assert.equal(await fieldValue("Código personalizado"),"PC-QA");
+   await set("Pieza editorial",pc);assert.equal(await fieldValue("Código personalizado"),"PC-QA");assert.equal(await fieldValue("Destino privado de pieza HTTPS"),"https://example.test/pc");
    assert.equal(await evaluate("Array.from(document.querySelectorAll('button')).find(x=>x.textContent.trim()==='Guardar metadatos de pieza').matches(':disabled')"),true);
    await has("Propuestas específicas de artículos · 1");
    console.log("PASS: UX06B archived editorial metadata and specific assignment remain readable, write controls disabled");

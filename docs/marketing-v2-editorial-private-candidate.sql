@@ -4,6 +4,7 @@ begin;
 alter table public.marketing_creatives
  add column editorial_title text check(length(editorial_title)<=180),
  add column editorial_description text check(length(editorial_description)<=4000),
+ add column editorial_destination_url text check(length(editorial_destination_url)<=2000),
  add column editorial_source_url text check(length(editorial_source_url)<=2000),
  add column editorial_verified_on date,
  add column editorial_review_by date,
@@ -37,18 +38,20 @@ begin
  c:=marketing_v2_private.lock_editorial_draft(p_campaign,p_expected_revision);
  if p_payload is null or jsonb_typeof(p_payload)<>'object' or pg_column_size(p_payload)>32768
  then raise exception 'Invalid editorial payload' using errcode='22023';end if;
- if (select count(*) from jsonb_object_keys(p_payload))<>7 or
- exists(select 1 from jsonb_each(p_payload) e where e.key not in ('title','description','sourceUrl','verifiedOn','reviewBy','customText','customCode') or jsonb_typeof(e.value)<>'string')
+ if (select count(*) from jsonb_object_keys(p_payload))<>8 or
+ exists(select 1 from jsonb_each(p_payload) e where e.key not in ('title','description','sourceUrl','destinationUrl','verifiedOn','reviewBy','customText','customCode') or jsonb_typeof(e.value)<>'string')
  then raise exception 'Invalid editorial fields' using errcode='22023';end if;
- foreach f in array array['title','description','sourceUrl','verifiedOn','reviewBy','customText','customCode'] loop
+ foreach f in array array['title','description','sourceUrl','destinationUrl','verifiedOn','reviewBy','customText','customCode'] loop
   v:=p_payload->>f;
-  if v is null or length(v)>(case f when 'title' then 180 when 'description' then 4000 when 'sourceUrl' then 2000 when 'customText' then 500 when 'customCode' then 120 else 10 end)
+  if v is null or length(v)>(case f when 'title' then 180 when 'description' then 4000 when 'sourceUrl' then 2000 when 'destinationUrl' then 2000 when 'customText' then 500 when 'customCode' then 120 else 10 end)
   or translate(v,E'\t\n\r','') ~ '[[:cntrl:]]'
   then raise exception 'Invalid editorial value' using errcode='22023';end if;
  end loop;
- v:=p_payload->>'sourceUrl';
+ foreach f in array array['sourceUrl','destinationUrl'] loop
+ v:=p_payload->>f;
  if v<>'' and (v !~ '^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?([/?#][^[:space:]]*)?$' or strpos(v,chr(92))>0)
- then raise exception 'Invalid HTTPS source' using errcode='22023';end if;
+ then raise exception 'Invalid editorial HTTPS URL' using errcode='22023';end if;
+ end loop;
  foreach f in array array['verifiedOn','reviewBy'] loop
   v:=p_payload->>f;
   if v<>'' and v !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' then raise exception 'Invalid editorial date' using errcode='22023';end if;
@@ -60,7 +63,7 @@ begin
  select * into k from public.marketing_creatives where id=p_creative and campaign_id=c.id for update;
  if not found or k.approved or k.revision>=2147483647 then raise exception 'Private piece unavailable' using errcode='42501';end if;
  update public.marketing_creatives set editorial_title=nullif(p_payload->>'title',''),editorial_description=nullif(p_payload->>'description',''),
-  editorial_source_url=nullif(p_payload->>'sourceUrl',''),editorial_verified_on=d1,editorial_review_by=d2,
+  editorial_source_url=nullif(p_payload->>'sourceUrl',''),editorial_destination_url=nullif(p_payload->>'destinationUrl',''),editorial_verified_on=d1,editorial_review_by=d2,
   editorial_custom_text=nullif(p_payload->>'customText',''),editorial_custom_code=nullif(p_payload->>'customCode',''),revision=k.revision+1 where id=k.id;
  update public.marketing_campaigns set revision=c.revision+1,updated_at=now() where id=c.id;
  insert into public.marketing_change_log(actor_id,entity,entity_id,action,previous_revision,next_revision,reason)
@@ -158,7 +161,7 @@ begin
    'placement',a.placement_key,'contentId',a.content_id,'priority',a.priority,'desktop',a.desktop_creative_id,'mobile',a.mobile_creative_id,'enabled',a.enabled) order by a.id),'[]'::jsonb) from proposals a),
   'pieces',(select coalesce(jsonb_agg(jsonb_build_object('id',k.id,'campaignId',k.campaign_id,'device',k.device,'format',k.format,
    'width',k.width,'height',k.height,'alt',k.alt,'approved',k.approved,'editorial',jsonb_build_object('title',coalesce(k.editorial_title,''),'description',coalesce(k.editorial_description,''),
-    'sourceUrl',coalesce(k.editorial_source_url,''),'verifiedOn',coalesce(k.editorial_verified_on::text,''),'reviewBy',coalesce(k.editorial_review_by::text,''),
+    'sourceUrl',coalesce(k.editorial_source_url,''),'destinationUrl','','verifiedOn',coalesce(k.editorial_verified_on::text,''),'reviewBy',coalesce(k.editorial_review_by::text,''),
     'customText',coalesce(k.editorial_custom_text,''),'customCode',coalesce(k.editorial_custom_code,''))) order by k.id),'[]'::jsonb) from pieces k),
   'invalid', (select count(*)>200 or coalesce(bool_or(a.enabled or a.creative_id is not null or a.starts_at is not null or a.ends_at is not null
     or (a.content_id is not null and not a.explicit_device_selection) or a.priority not between 0 and 100),false) from proposals a))

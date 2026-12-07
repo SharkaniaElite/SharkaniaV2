@@ -6,7 +6,7 @@
 export type EditorialPlacement = "article_mid" | "article_end";
 export type EditorialDevice = "desktop" | "mobile";
 export type PieceEditorial = {
- title: string; description: string; sourceUrl: string;
+ title: string; description: string; sourceUrl: string; destinationUrl: string;
  verifiedOn: string; reviewBy: string; customText: string; customCode: string;
 };
 export type EditorialProposal = {
@@ -15,7 +15,7 @@ export type EditorialProposal = {
  desktop: string | null; mobile: string | null; enabled: false;
 };
 export type EditorialPiece = {id:string; campaignId:string; device:EditorialDevice; format:string; width:number; height:number; approved:boolean; editorial:PieceEditorial};
-const fields = {title:180,description:4000,sourceUrl:2000,verifiedOn:10,reviewBy:10,customText:500,customCode:120} as const;
+const fields = {title:180,description:4000,sourceUrl:2000,destinationUrl:2000,verifiedOn:10,reviewBy:10,customText:500,customCode:120} as const;
 const record = (value:unknown):value is Record<string,unknown> => typeof value==="object" && value!==null && !Array.isArray(value);
 const id = (v:unknown):v is string => typeof v==="string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
 const day = (v:string) => {if(!/^\d{4}-\d{2}-\d{2}$/.test(v))return false;const d=new Date(v+"T00:00:00Z");return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===v;};
@@ -27,6 +27,7 @@ export function parsePieceEditorial(value:unknown):PieceEditorial {
  }
  const p=value as PieceEditorial;
  if(p.sourceUrl&&!https(p.sourceUrl))throw new Error("Fuente HTTPS inválida");
+ if(p.destinationUrl&&!https(p.destinationUrl))throw new Error("Destino privado HTTPS inválido");
  if((p.verifiedOn&&!day(p.verifiedOn))||(p.reviewBy&&!day(p.reviewBy))||(p.verifiedOn&&p.reviewBy&&p.verifiedOn>p.reviewBy))throw new Error("Fechas editoriales inválidas");
  // Empty values remain empty; never synthesize review dates or inherit a code.
  return {...p};

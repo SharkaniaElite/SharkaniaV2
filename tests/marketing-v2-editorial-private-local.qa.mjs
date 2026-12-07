@@ -27,7 +27,7 @@ async function identity(role){
 const admin=await identity("super_admin"),player=await identity("player");
 const gates=(e,u)=>owner("update marketing_v2_private.editor_control set enabled="+e+" where singleton;update marketing_v2_private.upload_control set enabled="+u+" where singleton;");
 const meta={title:"UX06B synthetic",partner:"wptglobal",summary:"",sourceUrl:"",destinationUrl:"",startsAt:"",endsAt:"",reviewDueAt:"",placements:["article_mid"]};
-const payload={title:"PC title",description:"PC description",sourceUrl:"https://example.test/source",verifiedOn:"2026-12-01",reviewBy:"2026-12-31",customText:"PC text",customCode:"PC-SYNTHETIC"};
+const payload={title:"PC title",description:"PC description",sourceUrl:"https://example.test/source",destinationUrl:"https://example.test/pc",verifiedOn:"2026-12-01",reviewBy:"2026-12-31",customText:"PC text",customCode:"PC-SYNTHETIC"};
 const posts=ok(await admin.c.from("blog_posts").select("id,slug"));
 const article=posts.find(p=>p.slug==="qa-promo").id,special=posts.find(p=>p.slug==="bases-oficiales-liga-sharkania-noviembre-2026").id;
 let draft,desktop,mobile,revision;
@@ -58,12 +58,14 @@ try{
  gates(true,false);assert.ok((await save(admin.c)).error);assert.ok((await scope(admin.c)).error);
  gates(false,true);assert.ok((await save(admin.c)).error);assert.ok((await scope(admin.c)).error);
  gates(true,true);
- for(const p_payload of [{...payload,approved:true},{...payload,sourceUrl:"javascript:alert(1)"},{...payload,sourceUrl:"https://u:p@example.test/"},{...payload,verifiedOn:"2026-02-30"},{...payload,reviewBy:"2026-11-30"},{...payload,customCode:"x".repeat(121)}])assert.ok((await save(admin.c,{p_payload})).error);
+ for(const p_payload of [{...payload,approved:true},{...payload,sourceUrl:"javascript:alert(1)"},{...payload,destinationUrl:"javascript:alert(1)"},{...payload,destinationUrl:"https://u:p@example.test/"},{...payload,sourceUrl:"https://u:p@example.test/"},{...payload,verifiedOn:"2026-02-30"},{...payload,reviewBy:"2026-11-30"},{...payload,customCode:"x".repeat(121)}])assert.ok((await save(admin.c,{p_payload})).error);
  assert.deepEqual(await pieceRows(),initial);assert.equal(Number(changeCount()),initCount);
- advance(await save(admin.c));advance(await save(admin.c,{p_creative:mobile,p_payload:{...payload,title:"Mobile title",customText:"Mobile text",customCode:""}}));
+ advance(await save(admin.c));advance(await save(admin.c,{p_creative:mobile,p_payload:{...payload,title:"Mobile title",destinationUrl:"https://example.test/mobile",customText:"Mobile text",customCode:""}}));
  const pieces=await pieceRows();
  assert.equal(pieces.find(x=>x.id===desktop).editorial_custom_code,"PC-SYNTHETIC");
  assert.equal(pieces.find(x=>x.id===mobile).editorial_custom_code,null);
+ assert.equal(pieces.find(x=>x.id===desktop).editorial_destination_url,"https://example.test/pc");
+ assert.equal(pieces.find(x=>x.id===mobile).editorial_destination_url,"https://example.test/mobile");
  for(const p of pieces){const original=initial.find(x=>x.id===p.id);for(const key of ["alt","checksum","storage_path","verified_at","verified_mime","verified_bytes","approved","registration_expected_revision"])assert.equal(p[key],original[key]);}
  assert.equal((await save(admin.c,{p_expected_revision:revision-1})).error?.code,"40001");
  for(const patch of [{p_article:randomUUID()},{p_article:special},{p_placement:"home_featured"},{p_priority:101},{p_desktop:mobile},{p_mobile:desktop},{p_desktop:randomUUID()}])assert.ok((await scope(admin.c,patch)).error);

@@ -24,7 +24,7 @@ export function MarketingV2AdvancedEditor({metadataOnly=false}:{metadataOnly?:bo
  const [draft,setDraft]=useState<EditorDraft>(fresh),[catalog,setCatalog]=useState<EditorDraft[]>([]),[partners,setPartners]=useState<Partner[]>([]);
  const [partnerCatalog,setPartnerCatalog]=useState<PartnerAdmin[]>([]),[partnerForm,setPartnerForm]=useState<{id?:string;revision?:number;slug:string;name:string}>({slug:"",name:""});
  const [selections,setSelections]=useState<CreativeSelection[]>([]);
- const [editorialEpoch,setEditorialEpoch]=useState(0);
+ const [editorialEpoch,setEditorialEpoch]=useState(0),[editorialDirty,setEditorialDirty]=useState(false);
  const [dateEdits,setDateEdits]=useState<Partial<Record<DateKey,string>>>({});
  const [pieces,setPieces]=useState<Piece[]>([]),[dirty,setDirty]=useState(false),[busy,setBusy]=useState(false),[conflict,setConflict]=useState(false);
  const [message,setMessage]=useState(""),[reason,setReason]=useState(""),[alt,setAlt]=useState(""),[file,setFile]=useState<File|null>(null);
@@ -34,10 +34,11 @@ export function MarketingV2AdvancedEditor({metadataOnly=false}:{metadataOnly?:bo
  useEffect(()=>{
   mounted.current=true;
   const {data}=supabase.auth.onAuthStateChange((event)=>{
-   if(event==="SIGNED_OUT"){epoch.current++;setDateEdits({});setPreview(null);setPending(null);setFile(null);setDraft(fresh());setPieces([]);setSelections([]);setCatalog([]);setPartners([]);setPartnerCatalog([]);setPartnerForm({slug:"",name:""});setDirty(false);setConflict(false);setMessage("Sesión cerrada.");}
+   if(event==="SIGNED_OUT"){epoch.current++;setEditorialDirty(false);setDateEdits({});setPreview(null);setPending(null);setFile(null);setDraft(fresh());setPieces([]);setSelections([]);setCatalog([]);setPartners([]);setPartnerCatalog([]);setPartnerForm({slug:"",name:""});setDirty(false);setConflict(false);setMessage("Sesión cerrada.");}
   });
   return ()=>{mounted.current=false;epoch.current++;data.subscription.unsubscribe();};
  },[]);
+ useEffect(()=>{if(!editorialDirty)return;const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue="";};window.addEventListener("beforeunload",warn);return()=>window.removeEventListener("beforeunload",warn);},[editorialDirty]);
  useEffect(()=>()=>{if(preview)URL.revokeObjectURL(preview.url);},[preview]);
  const run=useCallback(async(fn:(current:()=>boolean)=>Promise<void>)=>{
   if(locked.current||!mounted.current)return;locked.current=true;setBusy(true);setMessage("");
@@ -45,8 +46,8 @@ export function MarketingV2AdvancedEditor({metadataOnly=false}:{metadataOnly?:bo
   try{await fn(current);}catch(err){if(current()){setMessage(err instanceof Error?err.message:"Error local.");if(err instanceof EditorError&&err.conflict)setConflict(true);}}
   finally{locked.current=false;if(mounted.current)setBusy(false);}
  },[]);
- function edit(patch:Partial<EditorDraft>){if(!busy&&!pending&&draft.status==="draft"){setDraft(d=>({...d,...patch}));setDirty(true);}}
- function reset(next:EditorDraft){setEditorialEpoch(e=>e+1);setDateEdits({});setDraft(next);setDirty(false);setConflict(false);setPreview(null);setPieces([]);setSelections([]);setFile(null);if(fileInput.current)fileInput.current.value="";setPending(null);setAlt("");setReason("");}
+ function edit(patch:Partial<EditorDraft>){if(!busy&&!pending&&!editorialDirty&&draft.status==="draft"){setDraft(d=>({...d,...patch}));setDirty(true);}}
+ function reset(next:EditorDraft){setEditorialDirty(false);setEditorialEpoch(e=>e+1);setDateEdits({});setDraft(next);setDirty(false);setConflict(false);setPreview(null);setPieces([]);setSelections([]);setFile(null);if(fileInput.current)fileInput.current.value="";setPending(null);setAlt("");setReason("");}
  function duplicate(){const next={...fresh(),title:draft.title+" (copia)",partner:draft.partner,summary:draft.summary,sourceUrl:draft.sourceUrl,destinationUrl:draft.destinationUrl};reset(next);setDirty(true);setMessage("Copia local sin imágenes, vigencia, ubicaciones ni aprobaciones.");}
  const refresh=useCallback(async()=>{await run(async current=>{const [p,c,pc]=await Promise.all([readPartners(),readEditorDrafts(),metadataOnly?readPartnerCatalog():Promise.resolve([])]);if(current()){setPartners(p);setPartnerCatalog(pc);setCatalog(old=>[...c,...old.filter(x=>!x.persistedId)]);setMessage("Catálogo consultado; cambios abiertos conservados.");}});},[run,metadataOnly]);
  useEffect(()=>{
@@ -86,7 +87,7 @@ export function MarketingV2AdvancedEditor({metadataOnly=false}:{metadataOnly?:bo
  async function show(piece:EditorialPreviewPiece){await run(async current=>{const blob=await previewPiece(piece.id);if(current()){setPreview({url:URL.createObjectURL(blob),piece});setMessage("Vista previa privada, sin enlace comercial.");}});}
  async function stop(state:"paused"|"archived"){await run(async current=>{const r=await stopAdvanced(draft,state,reason);if(current()){const next={...draft,...r};setDraft(next);setCatalog(c=>[next,...c.filter(x=>x.id!==next.id)]);setPreview(null);setReason("");setMessage("Estado actualizado sin eliminar archivos.");}});}
  const [width,height]=CREATIVE_SIZES[format][device];
- const editable=!busy&&!pending&&draft.status==="draft",saved=!!draft.persistedId&&!dirty&&!conflict;
+ const editorialEditable=!busy&&!pending&&draft.status==="draft",editable=editorialEditable&&!editorialDirty,saved=!!draft.persistedId&&!dirty&&!conflict;
  const dateInvalid=dateFields.some(([key])=>{const raw=dateEdits[key];return !!raw&&!chileInstants(raw).includes(draft[key]);});
  const datesOutOfOrder=!!draft.startsAt&&!!draft.endsAt&&draft.startsAt>=draft.endsAt;
  function changeDate(key:DateKey,raw:string){
@@ -100,15 +101,15 @@ export function MarketingV2AdvancedEditor({metadataOnly=false}:{metadataOnly?:bo
   <div className="flex flex-wrap items-center gap-2">
    <button className={action} disabled={busy||!!pending} onClick={()=>void refresh()}>Consultar catálogo</button>
    {busy&&<span role="status" className="text-sm text-sk-text-2">Procesando…</span>}
-   <button className={action} disabled={busy||!!pending||dirty} onClick={()=>reset(fresh())}>Nuevo borrador</button>
-   <button className={action} disabled={busy||!!pending} onClick={duplicate}>Duplicar sin aprobación</button>
+   <button className={action} disabled={busy||!!pending||dirty||editorialDirty} onClick={()=>reset(fresh())}>Nuevo borrador</button>
+   <button className={action} disabled={busy||!!pending||editorialDirty} onClick={duplicate}>Duplicar sin aprobación</button>
   </div>
   <label className="block text-sm text-sk-text-1">Campañas guardadas y copias locales
-   <select className={field} value={catalog.some(x=>x.id===draft.id)?draft.id:""} disabled={busy||!!pending||dirty} onChange={e=>{const d=catalog.find(x=>x.id===e.target.value);if(d){if(d.persistedId)void open(d.persistedId);else{reset(d);setDirty(true);}}}}>
+   <select className={field} value={catalog.some(x=>x.id===draft.id)?draft.id:""} disabled={busy||!!pending||dirty||editorialDirty} onChange={e=>{const d=catalog.find(x=>x.id===e.target.value);if(d){if(d.persistedId)void open(d.persistedId);else{reset(d);setDirty(true);}}}}>
     <option value="">Selecciona una campaña</option>{catalog.map(c=><option key={c.id} value={c.id}>{c.title||"Sin título"} · {stateLabels[c.status]} {c.revision?"v"+c.revision:"local"}</option>)}
    </select>
   </label>
-  <p className="text-sm font-semibold text-sk-text-1">Estado: {stateLabels[draft.status]} · {draft.revision?"Revisión "+draft.revision:"Sin guardar"}{dirty?" · cambios sin guardar":""}</p>
+  <p className="text-sm font-semibold text-sk-text-1">Estado: {stateLabels[draft.status]} · {draft.revision?"Revisión "+draft.revision:"Sin guardar"}{dirty?" · cambios sin guardar":""}{editorialDirty?" · cambios editoriales sin guardar":""}</p>
   <fieldset disabled={!editable} className="grid min-w-0 gap-3 sm:grid-cols-2"><legend className="font-bold text-sk-text-1">1. Información de la campaña</legend>
    <label className="block text-sm text-sk-text-1">Sala<select className={field} value={draft.partner} disabled={pieces.length>0} onChange={e=>edit({partner:e.target.value})}><option value="">Selecciona sala</option>{partners.map(p=><option value={p.slug} key={p.slug}>{p.name}</option>)}</select></label>
    {fields.map(([key,label])=><label className="block min-w-0 text-sm text-sk-text-1" key={key}>{label}<input className={field} value={draft[key]} onChange={e=>edit({[key]:e.target.value})}/></label>)}
@@ -128,8 +129,8 @@ export function MarketingV2AdvancedEditor({metadataOnly=false}:{metadataOnly?:bo
   </fieldset>
   <fieldset disabled={!editable} className="grid min-w-0 gap-2 sm:grid-cols-2"><legend className="font-bold text-sk-text-1">3. Ubicaciones propuestas · deshabilitadas</legend>{(Object.keys(PLACEMENTS) as PlacementKey[]).map(p=><label key={p} className="flex gap-2 text-sm text-sk-text-1"><input type="checkbox" checked={draft.placements.includes(p)} onChange={e=>edit({placements:e.target.checked?[...draft.placements,p]:draft.placements.filter(x=>x!==p)})}/>{PLACEMENT_LABELS[p]}</label>)}</fieldset>
   <div className="flex flex-wrap gap-2"><button className={action} disabled={!editable||conflict||dateInvalid||datesOutOfOrder||!draft.title.trim()||!draft.partner} onClick={()=>void save()}>Guardar borrador</button>
-   {dirty&&!conflict&&<button className={action} disabled={busy||!!pending} onClick={()=>{if(draft.persistedId)void open(draft.persistedId);else reset(fresh());}}>Descartar cambios</button>}
-   {conflict&&draft.persistedId&&<button className={action} disabled={busy||!!pending} onClick={()=>void open(draft.persistedId!,true)}>Conservar copia y recargar revisión</button>}
+   {dirty&&!conflict&&<button className={action} disabled={busy||!!pending||editorialDirty} onClick={()=>{if(draft.persistedId)void open(draft.persistedId);else reset(fresh());}}>Descartar cambios</button>}
+   {conflict&&draft.persistedId&&<button className={action} disabled={busy||!!pending||editorialDirty} onClick={()=>void open(draft.persistedId!,true)}>Conservar copia y recargar revisión</button>}
   </div>
   {imagesEnabled && <div className="border-t border-sk-border-2 pt-4 space-y-3">
    <h3 className="font-bold text-sk-text-1">4. Biblioteca privada · {pieces.length} {pieces.length===1?"versión":"versiones"}</h3>
@@ -147,14 +148,14 @@ export function MarketingV2AdvancedEditor({metadataOnly=false}:{metadataOnly?:bo
    {CAN_SELECT_DRAFT_IMAGES && saved && <fieldset disabled={!editable||!saved} className="grid min-w-0 gap-3"><legend className="font-bold text-sk-text-1">Imágenes por ubicación · borrador</legend>
    {selections.filter(s=>draft.placements.includes(s.placement)).map(s=><div key={s.placement} className="grid min-w-0 gap-2 rounded-lg border border-sk-border-2 p-3 sm:grid-cols-2"><p className="font-semibold text-sk-text-1 sm:col-span-2">{PLACEMENT_LABELS[s.placement]}</p>{(["desktop","mobile"] as const).filter(d=>d==="desktop"||!PLACEMENTS[s.placement].desktopOnly).map(d=><label key={d} className="min-w-0 text-sm text-sk-text-1">{PLACEMENT_LABELS[s.placement]} · {deviceLabels[d]}<select className={field} value={s[d]??""} onChange={e=>void choose(s.placement,d,e.target.value||null)}><option value="">Sin imagen</option>{pieces.filter(p=>p.device===d&&p.format===PLACEMENTS[s.placement].format).map(p=><option key={p.id} value={p.id}>v{p.version} · {p.alt}</option>)}</select></label>)}</div>)}
    <p className="text-sm text-sk-text-2">Cada cambio se guarda en el borrador. No activa la ubicación ni concede permiso de publicación.</p></fieldset>}
-   {CAN_USE_EDITORIAL_DRAFTS&&draft.persistedId&&<MarketingV2EditorialWorkspace key={draft.id+":"+editorialEpoch} draft={draft} pieces={pieces} busy={busy||!!pending} editable={editable&&saved} run={run} onRevision={revision=>{setDraft(d=>({...d,revision}));setCatalog(c=>c.map(d=>d.id===draft.id?{...d,revision}:d));}} onMessage={setMessage} onPreview={piece=>void show(piece)}/>}
+   {CAN_USE_EDITORIAL_DRAFTS&&draft.persistedId&&<MarketingV2EditorialWorkspace key={draft.id+":"+editorialEpoch} draft={draft} pieces={pieces} busy={busy||!!pending} editable={editorialEditable&&saved} onDirtyChange={setEditorialDirty} run={run} onRevision={revision=>{setDraft(d=>({...d,revision}));setCatalog(c=>c.map(d=>d.id===draft.id?{...d,revision}:d));}} onMessage={setMessage} onPreview={piece=>void show(piece)}/>}
    {preview&&<div className="mx-auto overflow-hidden rounded-lg border border-sk-border-2" style={{maxWidth:preview.piece.device==="mobile"?360:preview.piece.width}}><img className="block w-full h-auto" src={preview.url} width={preview.piece.width} height={preview.piece.height} alt={preview.piece.alt}/><p className="p-2 text-sm text-sk-text-1">SIMULACIÓN · sin enlace activo</p></div>}
   </div>}
   {!imagesEnabled && <p className="text-sm text-sk-text-2">Biblioteca: {pieces.length} versiones registradas. Subida, preview y conciliación deshabilitadas.</p>}
   <div className="border-t border-sk-border-2 pt-4 space-y-2"><h3 className="font-bold text-sk-text-1">5. Revisión y estado</h3>
    <ul className="text-sm text-sk-text-2">{draftIssues({...draft,status:"draft"}).map(i=><li key={i}>{i}</li>)}</ul>
-   <label className="block text-sm text-sk-text-1">Motivo de pausa o archivo<input className={field} maxLength={500} value={reason} disabled={busy||!!pending||!saved||draft.status==="archived"} onChange={e=>setReason(e.target.value)}/></label>
-   <div className="flex flex-wrap gap-2"><button className={action} disabled={busy||!!pending||!saved||!reason.trim()||draft.status!=="draft"} onClick={()=>void stop("paused")}>Pausar</button><button className={action} disabled={busy||!!pending||!saved||!reason.trim()||draft.status==="archived"} onClick={()=>void stop("archived")}>Archivar</button></div>
+   <label className="block text-sm text-sk-text-1">Motivo de pausa o archivo<input className={field} maxLength={500} value={reason} disabled={busy||!!pending||editorialDirty||!saved||draft.status==="archived"} onChange={e=>setReason(e.target.value)}/></label>
+   <div className="flex flex-wrap gap-2"><button className={action} disabled={busy||!!pending||editorialDirty||!saved||!reason.trim()||draft.status!=="draft"} onClick={()=>void stop("paused")}>Pausar</button><button className={action} disabled={busy||!!pending||editorialDirty||!saved||!reason.trim()||draft.status==="archived"} onClick={()=>void stop("archived")}>Archivar</button></div>
   </div>
   {metadataOnly&&<details className="rounded-lg border border-sk-border-2 p-3"><summary className="cursor-pointer font-semibold text-sk-text-1">Partners · catálogo privado</summary><fieldset disabled={busy||!!pending} className="grid min-w-0 gap-3 rounded-lg border border-sk-border-2 p-3 sm:grid-cols-2">
    <legend className="text-sm text-sk-text-2">Gestionar salas</legend>

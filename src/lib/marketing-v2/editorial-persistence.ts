@@ -5,7 +5,7 @@ import type {EditorDraft} from "./advanced-editor";
 import {parsePieceEditorial,parseEditorialProposal,editorialPreviewIntent} from "./editorial-draft-contract";
 import type {PieceEditorial,EditorialProposal,EditorialPlacement,EditorialDevice,EditorialPiece,PreviewIntent} from "./editorial-draft-contract";
 export const CAN_USE_EDITORIAL_DRAFTS=CAN_SELECT_DRAFT_IMAGES && import.meta.env.VITE_MARKETING_V2_EDITORIAL==="true";
-export const blankEditorial=():PieceEditorial=>({title:"",description:"",sourceUrl:"",verifiedOn:"",reviewBy:"",customText:"",customCode:""});
+export const blankEditorial=():PieceEditorial=>({title:"",description:"",sourceUrl:"",destinationUrl:"",verifiedOn:"",reviewBy:"",customText:"",customCode:""});
 export type ArticleOption={id:string;title:string;slug:string;published:boolean};
 export type PieceRecord={id:string;approved:boolean;editorial:PieceEditorial};
 export type EditorialWorkspace={revision:number;pieces:PieceRecord[];proposals:EditorialProposal[];articles:ArticleOption[]};
@@ -27,14 +27,14 @@ export async function searchEditorialArticles(term:string):Promise<{articles:Art
 export async function readEditorialWorkspace(d:EditorDraft):Promise<EditorialWorkspace>{
  guard(d);const id=d.persistedId!;
  const [pieces,assignments]=await Promise.all([
-  supabase.from("marketing_creatives").select("id,approved,editorial_title,editorial_description,editorial_source_url,editorial_verified_on,editorial_review_by,editorial_custom_text,editorial_custom_code").eq("campaign_id",id).order("id").limit(101),
+  supabase.from("marketing_creatives").select("id,approved,editorial_title,editorial_description,editorial_source_url,editorial_destination_url,editorial_verified_on,editorial_review_by,editorial_custom_text,editorial_custom_code").eq("campaign_id",id).order("id").limit(101),
   supabase.from("marketing_assignments").select("id,placement_key,content_id,priority,desktop_creative_id,mobile_creative_id,enabled,explicit_device_selection,creative_id,starts_at,ends_at").eq("campaign_id",id).not("content_id","is",null).is("category",null).in("placement_key",["article_mid","article_end"]).order("id").limit(201)
  ]);
  check(pieces.error);check(assignments.error);
  if(!Array.isArray(pieces.data)||pieces.data.length>100||!Array.isArray(assignments.data)||assignments.data.length>200)throw new EditorError("Biblioteca o asignaciones editoriales fuera del límite.");
  const rows=(pieces.data as unknown[]).map((v):PieceRecord=>{
   if(!record(v)||!uuid(v.id)||typeof v.approved!=="boolean")throw new EditorError("Pieza editorial inválida.");
-  return {id:v.id,approved:v.approved,editorial:parsePieceEditorial({title:nullable(v.editorial_title),description:nullable(v.editorial_description),sourceUrl:nullable(v.editorial_source_url),verifiedOn:nullable(v.editorial_verified_on),reviewBy:nullable(v.editorial_review_by),customText:nullable(v.editorial_custom_text),customCode:nullable(v.editorial_custom_code)})};
+  return {id:v.id,approved:v.approved,editorial:parsePieceEditorial({title:nullable(v.editorial_title),description:nullable(v.editorial_description),sourceUrl:nullable(v.editorial_source_url),destinationUrl:nullable(v.editorial_destination_url),verifiedOn:nullable(v.editorial_verified_on),reviewBy:nullable(v.editorial_review_by),customText:nullable(v.editorial_custom_text),customCode:nullable(v.editorial_custom_code)})};
  });
  const raw=assignments.data as unknown[];
  const ids=[...new Set(raw.flatMap(v=>record(v)&&uuid(v.content_id)?[v.content_id]:[]))];
