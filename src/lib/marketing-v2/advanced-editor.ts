@@ -15,7 +15,7 @@ export const CAN_USE_RELEASE_METADATA = !import.meta.env.DEV && import.meta.env.
 // Independent opt-in; never enables the DEV gateway on the hosted site.
 export const CAN_USE_RELEASE_IMAGES=CAN_USE_RELEASE_METADATA && import.meta.env.VITE_MARKETING_V2_ADMIN_IMAGES==="true";
 export const CAN_SELECT_DRAFT_IMAGES=CAN_USE_RELEASE_IMAGES || (CAN_USE_ADVANCED_EDITOR && import.meta.env.VITE_MARKETING_V2_SELECTION==="true");
-export type CreativeSelection={placement:PlacementKey;desktop:string|null;mobile:string|null};
+export type CreativeSelection={placement:PlacementKey;desktop:string|null;mobile:string|null;explicitDeviceSelection:boolean};
 export type EditorialState="draft"|"paused"|"archived";
 export type EditorDraft=Omit<LocalDraft,"status">&{status:EditorialState};
 export type Piece={id:string;device:Device;format:Format;width:number;height:number;alt:string;checksum:string;version:number};
@@ -86,12 +86,12 @@ export async function readPieces(campaignId:string):Promise<Piece[]>{
 }
 export async function readCreativeSelections(campaignId:string):Promise<CreativeSelection[]>{
  guard();if(!CAN_SELECT_DRAFT_IMAGES||!uuid(campaignId))throw new EditorError("Selección privada deshabilitada.");
- const {data,error}=await supabase.from("marketing_assignments").select("placement_key,desktop_creative_id,mobile_creative_id").eq("campaign_id",campaignId).is("content_id",null).is("category",null).limit(15);dbError(error);
+ const {data,error}=await supabase.from("marketing_assignments").select("placement_key,desktop_creative_id,mobile_creative_id,explicit_device_selection").eq("campaign_id",campaignId).is("content_id",null).is("category",null).limit(15);dbError(error);
  if(!Array.isArray(data)||data.length>14)throw new EditorError("Ubicaciones inválidas.");
  return (data as unknown[]).map(r=>{
   if(!rec(r)||typeof r.placement_key!=="string"||!Object.prototype.hasOwnProperty.call(PLACEMENTS,r.placement_key)||
-   !(r.desktop_creative_id===null||uuid(r.desktop_creative_id))||!(r.mobile_creative_id===null||uuid(r.mobile_creative_id)))throw new EditorError("Selección inválida.");
-  return {placement:r.placement_key as PlacementKey,desktop:r.desktop_creative_id,mobile:r.mobile_creative_id};
+   typeof r.explicit_device_selection!=="boolean"||!(r.desktop_creative_id===null||uuid(r.desktop_creative_id))||!(r.mobile_creative_id===null||uuid(r.mobile_creative_id)))throw new EditorError("Selección inválida.");
+  return {placement:r.placement_key as PlacementKey,desktop:r.desktop_creative_id,mobile:r.mobile_creative_id,explicitDeviceSelection:r.explicit_device_selection};
  });
 }
 export async function selectDraftCreative(d:EditorDraft,placement:PlacementKey,device:Device,id:string|null):Promise<number>{

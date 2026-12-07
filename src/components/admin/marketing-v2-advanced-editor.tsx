@@ -9,6 +9,7 @@ import type { CreativeSelection, EditorDraft, Partner, PartnerAdmin, Piece, Uplo
 import { CAN_USE_EDITORIAL_DRAFTS } from "../../lib/marketing-v2/editorial-persistence";
 import type {EditorialPreviewPiece} from "../../lib/marketing-v2/editorial-persistence";
 import { MarketingV2EditorialWorkspace } from "./marketing-v2-editorial-workspace";
+import { MarketingV2HomeInventory } from "./marketing-v2-home-inventory";
 
 const field="w-full min-w-0 rounded-lg border border-sk-border-2 bg-sk-bg-1 p-2 text-sk-text-1";
 const action="rounded-lg border border-sk-border-2 px-3 py-2 text-sm text-sk-accent disabled:opacity-40";
@@ -74,7 +75,7 @@ export function MarketingV2AdvancedEditor({metadataOnly=false}:{metadataOnly?:bo
  async function choose(placement:PlacementKey,device:Device,id:string|null){await run(async current=>{
   const revision=await selectDraftCreative(draft,placement,device,id);if(!current())return;
   setDraft(d=>({...d,revision}));setCatalog(c=>c.map(d=>d.id===draft.id?{...d,revision}:d));
-  setSelections(old=>old.map(s=>s.placement===placement?{...s,[device]:id}:s));
+  setSelections(old=>old.map(s=>s.placement===placement?{...s,[device]:id,explicitDeviceSelection:true}:s));
   setMessage("Imagen seleccionada para "+PLACEMENT_LABELS[placement]+" · "+deviceLabels[device]+". No se publicó.");
  });}
  async function upload(){await run(async current=>{
@@ -148,6 +149,7 @@ export function MarketingV2AdvancedEditor({metadataOnly=false}:{metadataOnly?:bo
    {CAN_SELECT_DRAFT_IMAGES && saved && <fieldset disabled={!editable||!saved} className="grid min-w-0 gap-3"><legend className="font-bold text-sk-text-1">Imágenes por ubicación · borrador</legend>
    {selections.filter(s=>draft.placements.includes(s.placement)).map(s=><div key={s.placement} className="grid min-w-0 gap-2 rounded-lg border border-sk-border-2 p-3 sm:grid-cols-2"><p className="font-semibold text-sk-text-1 sm:col-span-2">{PLACEMENT_LABELS[s.placement]}</p>{(["desktop","mobile"] as const).filter(d=>d==="desktop"||!PLACEMENTS[s.placement].desktopOnly).map(d=><label key={d} className="min-w-0 text-sm text-sk-text-1">{PLACEMENT_LABELS[s.placement]} · {deviceLabels[d]}<select className={field} value={s[d]??""} onChange={e=>void choose(s.placement,d,e.target.value||null)}><option value="">Sin imagen</option>{pieces.filter(p=>p.device===d&&p.format===PLACEMENTS[s.placement].format).map(p=><option key={p.id} value={p.id}>v{p.version} · {p.alt}</option>)}</select></label>)}</div>)}
    <p className="text-sm text-sk-text-2">Cada cambio se guarda en el borrador. No activa la ubicación ni concede permiso de publicación.</p></fieldset>}
+   {CAN_USE_EDITORIAL_DRAFTS&&CAN_SELECT_DRAFT_IMAGES&&<MarketingV2HomeInventory catalog={catalog} draft={draft} pieces={pieces} selections={selections} saved={saved} navigationBlocked={busy||!!pending||dirty||editorialDirty||conflict} onOpen={id=>void open(id)}/>}
    {CAN_USE_EDITORIAL_DRAFTS&&draft.persistedId&&<MarketingV2EditorialWorkspace key={draft.id+":"+editorialEpoch} draft={draft} pieces={pieces} busy={busy||!!pending} editable={editorialEditable&&saved} onDirtyChange={setEditorialDirty} run={run} onRevision={revision=>{setDraft(d=>({...d,revision}));setCatalog(c=>c.map(d=>d.id===draft.id?{...d,revision}:d));}} onMessage={setMessage} onPreview={piece=>void show(piece)}/>}
    {preview&&<div className="mx-auto overflow-hidden rounded-lg border border-sk-border-2" style={{maxWidth:preview.piece.device==="mobile"?360:preview.piece.width}}><img className="block w-full h-auto" src={preview.url} width={preview.piece.width} height={preview.piece.height} alt={preview.piece.alt}/><p className="p-2 text-sm text-sk-text-1">SIMULACIÓN · sin enlace activo</p></div>}
   </div>}
