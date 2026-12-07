@@ -122,6 +122,27 @@ try{
   assert.equal(ok(await admin.c.from("marketing_campaigns").select("status").eq("id",copy.id).single()).status,"archived");
   assert.equal(ok(await admin.c.from("marketing_campaigns").select("status").eq("id",campaign.id).single()).status,"draft");
   assert.deepEqual(await selection(),expected);
+  // UX06A: reuse the existing image-bearing fixture, never add another campaign for history.
+  await set("Campañas guardadas",campaign.id);await has("Versión guardada consultada");
+  const persisted=()=>admin.c.from("marketing_campaigns").select("status,revision").eq("id",campaign.id).single().then(ok);
+  const enabled=txt=>evaluate("Array.from(document.querySelectorAll('button')).some(x=>x.textContent.trim()==="+JSON.stringify(txt)+"&&!x.disabled)");
+  const initial=await persisted();
+  for(const [action,status,label] of [["Pausar","paused","Pausada"],["Archivar","archived","Archivada"]]){
+   await set("Motivo de pausa o archivo","UX06A "+status);await click(action);await has("Estado: "+label);await has("Historial privado · solo lectura");
+   const before=await persisted();
+   assert.equal(before.status,status);
+   assert.equal(before.revision,initial.revision+(status==="paused"?1:2));
+   assert.equal(await enabled("Guardar borrador"),false);
+   assert.equal(await enabled("Guardar creatividad privada"),false);
+   assert.equal(await evaluate("document.querySelector('input[type=file]').disabled"),true);
+   for(const [version,alt,width] of [[2,"Final QA PC",970],[3,"Final QA mobile",640]]){
+    await eventually(()=>enabled("Previsualizar v"+version),"historical preview button");
+    await click("Previsualizar v"+version);await has("Vista previa privada");await eventually(async()=>await imgWidth(alt)===width,"historical image decoded");
+    assert.equal(await evaluate("Array.from(document.images).find(x=>x.alt==="+JSON.stringify(alt)+")?.closest('a')===null"),true);
+   }
+   assert.deepEqual(await persisted(),before);assert.deepEqual(await selection(),expected);
+  }
+  console.log("PASS: UX06A Chromium paused/archived PC/mobile preview, disabled editing, revision and assignments unchanged");
   console.log("PASS: final isolated Chromium private admin, partners, campaign create/edit/duplicate, dates/destination, real Edge image transport, PC/mobile persistence and previews, pause/archive");
  }else{
  await cdp("Page.navigate",{url:route});

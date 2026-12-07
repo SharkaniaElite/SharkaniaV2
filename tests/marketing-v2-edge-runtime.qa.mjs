@@ -92,8 +92,49 @@ try{
  assert.deepEqual(ok(await svc.rpc("marketing_read_page_snapshot",args("mobile"))).creatives,[]);
  assert.equal(ok(await svc.rpc("marketing_read_asset_proof",{...args("mobile"),p_creative:mb.id})),null);
  sql("update marketing_v2_private.publication_control set enabled=false,emergency_off=true where singleton; update public.marketing_assignments set enabled=false where campaign_id='"+draft.id+"'; update public.marketing_campaigns set status='draft' where id='"+draft.id+"'; update public.marketing_creatives set approved=false where campaign_id='"+draft.id+"'");
- gates(true,false);assert.equal((await call("GET","/creatives/"+pc.id,admin)).status,403);
- gates(true,true);ok(await admin.c.auth.signOut());assert.ok((await call("GET","/creatives/"+pc.id,admin)).status>=400);
+ // UX06A: private historical reads while publication stays OFF. Only this disposable campaign changes.
+ const pcPath="/creatives/"+pc.id;
+ const campaignState=async()=>ok(await admin.c.from("marketing_campaigns").select("status,revision").eq("id",draft.id).single());
+ const digest=ok(await admin.c.from("marketing_creatives").select("checksum").eq("id",pc.id).single()).checksum;
+ const historySnapshot=()=>sql("select md5((select to_jsonb(c)::text from public.marketing_campaigns c where id='"+draft.id+"') || (select coalesce(jsonb_agg(to_jsonb(a) order by a.id),'[]'::jsonb)::text from public.marketing_assignments a where campaign_id='"+draft.id+"') || (select coalesce(jsonb_agg(to_jsonb(p) order by p.id),'[]'::jsonb)::text from public.marketing_creatives p where campaign_id='"+draft.id+"') || (select count(*)::text from public.marketing_change_log where entity_id='"+draft.id+"'))");
+ sql("update public.marketing_campaigns set status='approved' where id='"+draft.id+"'");
+ assert.equal((await call("GET",pcPath,admin)).status,404,"non-editorial campaign denied even for unapproved creative");
+ sql("update public.marketing_campaigns set status='draft' where id='"+draft.id+"'");
+ for(const status of ["paused","archived"]){
+  const previous=await campaignState();
+  const stopped=ok(await admin.c.rpc("marketing_stop_draft",{p_id:draft.id,p_expected_revision:previous.revision,p_state:status,p_reason:"Synthetic historical preview QA"}));
+  assert.equal(stopped.status,status);
+  const before=historySnapshot();
+  for(const id of [pc.id,mb.id]){
+   const path="/creatives/"+id;
+   const r=await call("GET",path,admin);
+   assert.equal(r.status,200,status+" historical preview");
+   assert.equal(r.headers.get("content-type"),"image/png");assert.match(r.headers.get("cache-control"),/private, no-store/);
+   const bytes=Buffer.from(await r.arrayBuffer());
+   const row=ok(await admin.c.from("marketing_creatives").select("checksum,verified_bytes").eq("id",id).single());
+   assert.equal(bytes.length,row.verified_bytes);assert.equal(createHash("sha256").update(bytes).digest("hex"),row.checksum);
+   assert.equal((await call("GET",path,player)).status,403);
+   assert.equal((await call("GET",path,null,null,{},direct)).status,401);
+  }
+  assert.equal((await call("POST","/creatives",admin,payload(stopped.revision,"desktop","PNG","image/png"))).status,404);
+  assert.equal((await call("GET","/reconcile/"+draft.id,admin)).status,404);
+  const denied=await choose(stopped.revision,"desktop",pc.id);
+  assert.equal(denied.error?.code,"42501");
+  assert.equal(historySnapshot(),before,"private historical preview and rejected mutations leave campaign, assignments, creatives and audit count unchanged");
+  assert.equal(ok(await svc.rpc("marketing_read_asset_proof",{...args("desktop"),p_creative:pc.id})),null);
+ }
+ sql("update public.marketing_creatives set approved=true where id='"+pc.id+"'");
+ assert.equal((await call("GET",pcPath,admin)).status,404,"approved image denied in archived campaign");
+ sql("update public.marketing_creatives set approved=false,checksum=repeat('0',64) where id='"+pc.id+"'");
+ assert.equal((await call("GET",pcPath,admin)).status,503,"checksum mismatch denied in archived campaign");
+ sql("update public.marketing_creatives set checksum='"+digest+"' where id='"+pc.id+"'");
+ gates(true,false);assert.equal((await call("GET",pcPath,admin)).status,403);
+ gates(true,true);
+ sql("update public.profiles set role='player' where id='"+admin.id+"'");
+ assert.equal((await call("GET",pcPath,admin)).status,403,"demoted admin cannot preview archived image");
+ sql("update public.profiles set role='super_admin' where id='"+admin.id+"'");
+ ok(await admin.c.auth.signOut());assert.ok((await call("GET",pcPath,admin)).status>=400,"revoked session cannot preview archived image");
+ console.log("PASS: UX06A actual Edge historical preview, denied roles/gates/approved/integrity, immutable history and public asset OFF");
  console.log("PASS: actual isolated Supabase Edge Runtime, exact WASM, JWT/CORS, private PNG/WebP PC/mobile, persisted device projection and no fallback");
 }finally{
  sql("update marketing_v2_private.publication_control set enabled=false,emergency_off=true where singleton;");
