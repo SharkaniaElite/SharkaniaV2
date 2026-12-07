@@ -122,10 +122,29 @@ assert.ok((await stop(player.c,draft.id,6,"archived","QA")).error);
 assert.ok((await stop(admin.c,draft.id,5,"paused","QA")).error);
 assert.ok((await stop(admin.c,draft.id,6,"approved","QA")).error);
 assert.equal(ok(await stop(admin.c,draft.id,6,"paused","QA pause")).revision,7);
-assert.equal((await call("GET",previewPath,admin)).status,404);
-assert.ok((await save(admin.c,draft.id,7,meta)).error);
+// UX06A: historical preview is read-only, not a reactivation or relaxation of write guards.
+async function assertHistoricalPreview(status,revision){
+ const snapshot=async()=>({
+  campaign:ok(await admin.c.from("marketing_campaigns").select("status,revision").eq("id",draft.id).single()),
+  pieces:ok(await admin.c.from("marketing_creatives").select("id,approved,checksum,verified_bytes").eq("campaign_id",draft.id).order("id")),
+  audit:ok(await admin.c.from("marketing_change_log").select("action").eq("entity_id",draft.id)).length
+ });
+ const before=await snapshot();
+ assert.deepEqual(before.campaign,{status,revision});
+ assert.equal(before.pieces.length,4);assert.ok(before.pieces.every(p=>!p.approved));
+ const r=await call("GET",previewPath,admin);
+ assert.equal(r.status,200,status+" historical preview");
+ assert.equal(r.headers.get("content-type"),"image/png");assert.match(r.headers.get("cache-control"),/private, no-store/);
+ assert.deepEqual(Buffer.from(await r.arrayBuffer()),clean);
+ assert.equal((await call("GET",previewPath,null)).status,401);
+ assert.equal((await call("GET",previewPath,player)).status,403);
+ assert.equal((await call("POST","/creatives",admin,{...base,expectedRevision:revision,requestId:randomUUID()})).status,404);
+ assert.equal((await call("GET","/reconcile/"+draft.id,admin)).status,404);
+ assert.ok((await save(admin.c,draft.id,revision,meta)).error);
+ assert.deepEqual(await snapshot(),before,"historical reads and denied writes preserve state and audit");
+}
+await assertHistoricalPreview("paused",7);
 assert.equal(ok(await stop(admin.c,draft.id,7,"archived","QA archive")).revision,8);
-const archived=ok(await admin.c.from("marketing_campaigns").select("status,revision").eq("id",draft.id).single());
-assert.deepEqual(archived,{status:"archived",revision:8});
-assert.equal(ok(await admin.c.from("marketing_creatives").select("id").eq("campaign_id",draft.id)).length,4);
+await assertHistoricalPreview("archived",8);
+console.log("PASS: UX06A local historical preview, exact PNG, role denials and immutable history");
 console.log("PASS: advanced editor preserves creatives, rejects conflicts/approval, pauses and archives without deletion");
