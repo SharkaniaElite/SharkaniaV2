@@ -80,6 +80,15 @@ try{
  assert.ok((await save(admin.c)).error);assert.ok((await scope(admin.c)).error);
  owner("update public.profiles set role='super_admin' where id='"+admin.id+"'");
  assert.equal(snap(),before);assert.deepEqual(await assignments(),beforeRows);assert.equal(changeCount(),beforeLog);
+ // Independent revoked admin session while the campaign is still editable.
+ const other=await identity("super_admin"),revoked=createClient(url,anonKey,{...opts,global:{headers:{Authorization:"Bearer "+other.token}}});
+ const live=await other.c.from("marketing_campaigns").select("id").eq("id",draft.id).single();
+ assert.equal(ok(live).id,draft.id);
+ const beforeRevoke=snap(),beforeRevokeRows=await assignments(),beforeRevokeLog=changeCount();
+ ok(await other.c.auth.signOut());
+ assert.ok((await save(revoked)).error,"revoked live draft metadata write");
+ assert.ok((await scope(revoked)).error,"revoked live draft assignment write");
+ assert.equal(snap(),beforeRevoke);assert.deepEqual(await assignments(),beforeRevokeRows);assert.equal(changeCount(),beforeRevokeLog);
  advance(await scope(admin.c,{p_remove:true,p_desktop:null,p_mobile:null}));assert.deepEqual(await assignments(),[]);
  advance(await scope(admin.c));
  const stopped=ok(await admin.c.rpc("marketing_stop_draft",{p_id:draft.id,p_expected_revision:revision,p_state:"archived",p_reason:"Synthetic UX06B"}));revision=stopped.revision;

@@ -11,6 +11,7 @@ assert.equal(process.env.GITHUB_ACTIONS,"true");
 const url=process.env.QA_SUPABASE_URL,anonKey=process.env.QA_SUPABASE_ANON_KEY,serviceKey=process.env.QA_SUPABASE_SERVICE_ROLE_KEY;
 assert.equal(url,"http://127.0.0.1:54321");assert.ok(anonKey&&serviceKey&&anonKey!==serviceKey);
 const finalQA=process.env.QA_MARKETING_FINAL_BROWSER==="true";
+const editorialQA=finalQA&&process.env.QA_MARKETING_EDITORIAL_BROWSER==="true";
 const gates=enabled=>{assert.ok(finalQA);execFileSync("psql",["-X","-qAt","-h","127.0.0.1","-p","55432","-U","postgres","-d","postgres","-v","ON_ERROR_STOP=1","-c","update marketing_v2_private.editor_control set enabled="+enabled+" where singleton; update marketing_v2_private.upload_control set enabled="+enabled+" where singleton;"],{env:{...process.env,PGPASSWORD:"postgres"}});};
 const python=process.env.QA_MARKETING_PYTHON,opts={auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}};
 const svc=createClient(url,serviceKey,opts);
@@ -32,6 +33,7 @@ assert.equal(spawnSync(python,["-c","from PIL import Image;import sys;Image.new(
 process.env.VITE_SUPABASE_URL=url;process.env.VITE_SUPABASE_ANON_KEY=anonKey;
 process.env.VITE_MARKETING_V2_DRAFTS="true";process.env.VITE_MARKETING_V2_ADVANCED="true";
 if(finalQA)process.env.VITE_MARKETING_V2_SELECTION="true";
+if(editorialQA)process.env.VITE_MARKETING_V2_EDITORIAL="true";
 const {createServer}=await import("vite");
 let gateway,vite,chrome,socket;
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
@@ -95,7 +97,7 @@ try{
   const pc=pieces.find(p=>p.device==="desktop").id,mb=pieces.find(p=>p.device==="mobile").id;
   await set("Artículo · Mitad · Escritorio",pc);await has("Imagen seleccionada para Artículo · Mitad · Escritorio");
   await set("Artículo · Mitad · Móvil",mb);await has("Imagen seleccionada para Artículo · Mitad · Móvil");
-  const selection=async()=>ok(await admin.c.from("marketing_assignments").select("desktop_creative_id,mobile_creative_id,explicit_device_selection,enabled").eq("campaign_id",campaign.id).single());
+  const selection=async()=>ok(await admin.c.from("marketing_assignments").select("desktop_creative_id,mobile_creative_id,explicit_device_selection,enabled").eq("campaign_id",campaign.id).is("content_id",null).is("category",null).single());
   const expected={desktop_creative_id:pc,mobile_creative_id:mb,explicit_device_selection:true,enabled:false};
   assert.deepEqual(await selection(),expected);
   await cdp("Page.navigate",{url:route});await has("Centro de promociones V2 · Editor persistente");await has("Catálogo consultado");
@@ -105,6 +107,35 @@ try{
   await set("Resumen factual","Updated metadata");await click("Guardar borrador");await has("Borrador guardado");
   assert.equal(ok(await admin.c.from("marketing_campaigns").select("summary").eq("id",campaign.id).single()).summary,"Updated metadata");
   assert.deepEqual(await selection(),expected);
+  if(editorialQA){
+   const article=ok(await admin.c.from("blog_posts").select("id").eq("slug","qa-promo").single());
+   const scoped=async()=>ok(await admin.c.from("marketing_assignments").select("id,content_id,placement_key,priority,desktop_creative_id,mobile_creative_id,enabled").eq("campaign_id",campaign.id).eq("content_id",article.id).single());
+   await click("Consultar detalles editoriales");await has("Datos editoriales privados consultados");
+   await set("Pieza editorial",pc);await set("Título de pieza","Editorial PC QA");await set("Código personalizado","PC-QA");
+   await click("Guardar metadatos de pieza");await has("Metadatos de pieza guardados");
+   await set("Pieza editorial",mb);await set("Título de pieza","Editorial móvil QA");
+   await click("Guardar metadatos de pieza");await has("Metadatos de pieza guardados");
+   const details=ok(await admin.c.from("marketing_creatives").select("id,editorial_title,editorial_custom_code,approved").eq("campaign_id",campaign.id));
+   assert.equal(details.find(p=>p.id===pc).editorial_custom_code,"PC-QA");assert.equal(details.find(p=>p.id===mb).editorial_custom_code,null);assert.ok(details.every(p=>!p.approved));
+   await set("Buscar artículo por título o ID","Synthetic promotion");await click("Buscar artículos");await has("Catálogo de artículos consultado");
+   await set("Artículo específico",article.id);await set("Ubicación específica","article_end");await set("Prioridad específica","7");
+   await set("Imagen específica · PC",pc);await set("Imagen específica · Móvil",mb);
+   await click("Guardar propuesta por artículo");await has("Propuesta por artículo guardada");
+   const a=await scoped();assert.equal(a.placement_key,"article_end");assert.equal(a.priority,7);assert.equal(a.desktop_creative_id,pc);assert.equal(a.mobile_creative_id,mb);assert.equal(a.enabled,false);
+   await click("Previsualizar propuesta PC");await has("Vista previa privada");await eventually(async()=>await imgWidth("Final QA PC")===970,"editorial PC preview");
+   await set("Imagen específica · Móvil","");await click("Guardar propuesta por artículo");await has("Propuesta por artículo guardada");
+   assert.equal((await scoped()).mobile_creative_id,null);
+   assert.equal(await evaluate("Array.from(document.querySelectorAll('button')).find(x=>x.textContent.trim()==='Previsualizar propuesta Móvil').disabled"),true);
+   await set("Imagen específica · Móvil",mb);await click("Guardar propuesta por artículo");await has("Propuesta por artículo guardada");assert.deepEqual(await scoped(),a);
+   await cdp("Page.navigate",{url:route});await has("Catálogo consultado");await set("Campañas guardadas",campaign.id);await has("Versión guardada consultada");
+   assert.equal(await evaluate("Array.from(document.querySelectorAll('label')).find(x=>x.textContent.trim()==='Artículo · Final').querySelector('input').checked"),false);
+   await click("Consultar detalles editoriales");await has("Datos editoriales privados consultados");
+   await set("Propuestas guardadas",a.id);assert.equal(await fieldValue("Imagen específica · PC"),pc);assert.equal(await fieldValue("Imagen específica · Móvil"),mb);
+   await set("Pieza editorial",pc);assert.equal(await fieldValue("Código personalizado"),"PC-QA");
+   await set("Pieza editorial",mb);assert.equal(await fieldValue("Código personalizado"),"");
+   assert.deepEqual(await selection(),expected);
+   console.log("PASS: UX06B Chromium per-piece editorial metadata, article-specific PC/mobile selection, explicit empty device and reload");
+  }
   for(const [version,width,height,alt,decoded] of [[2,1440,1000,"Final QA PC",970],[3,390,844,"Final QA mobile",640]]){
    await cdp("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:width===390});
    await click("Previsualizar v"+version);await has("Vista previa privada");await eventually(async()=>await imgWidth(alt)===decoded,"preview after reload");
@@ -141,6 +172,13 @@ try{
     assert.equal(await evaluate("Array.from(document.images).find(x=>x.alt==="+JSON.stringify(alt)+")?.closest('a')===null"),true);
    }
    assert.deepEqual(await persisted(),before);assert.deepEqual(await selection(),expected);
+  }
+  if(editorialQA){
+   await click("Consultar detalles editoriales");await has("Datos editoriales privados consultados");
+   await set("Pieza editorial",pc);assert.equal(await fieldValue("Código personalizado"),"PC-QA");
+   assert.equal(await evaluate("Array.from(document.querySelectorAll('button')).find(x=>x.textContent.trim()==='Guardar metadatos de pieza').matches(':disabled')"),true);
+   await has("Propuestas específicas de artículos · 1");
+   console.log("PASS: UX06B archived editorial metadata and specific assignment remain readable, write controls disabled");
   }
   console.log("PASS: UX06A Chromium paused/archived PC/mobile preview, disabled editing, revision and assignments unchanged");
   console.log("PASS: final isolated Chromium private admin, partners, campaign create/edit/duplicate, dates/destination, real Edge image transport, PC/mobile persistence and previews, pause/archive");

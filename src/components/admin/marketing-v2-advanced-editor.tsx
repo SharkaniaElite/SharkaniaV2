@@ -6,6 +6,8 @@ import { PLACEMENTS } from "../../lib/marketing-v2/core";
 import type { Device, Format, PlacementKey } from "../../lib/marketing-v2/core";
 import { CAN_SELECT_DRAFT_IMAGES, CAN_USE_RELEASE_IMAGES, readCreativeSelections, selectDraftCreative, EditorError, readPartners, readEditorDrafts, saveAdvanced, stopAdvanced, readPieces, makeUpload, uploadPiece, previewPiece, reconcileDraft, readPartnerCatalog, savePartner } from "../../lib/marketing-v2/advanced-editor";
 import type { CreativeSelection, EditorDraft, Partner, PartnerAdmin, Piece, Upload } from "../../lib/marketing-v2/advanced-editor";
+import { CAN_USE_EDITORIAL_DRAFTS } from "../../lib/marketing-v2/editorial-persistence";
+import { MarketingV2EditorialWorkspace } from "./marketing-v2-editorial-workspace";
 
 const field="w-full min-w-0 rounded-lg border border-sk-border-2 bg-sk-bg-1 p-2 text-sk-text-1";
 const action="rounded-lg border border-sk-border-2 px-3 py-2 text-sm text-sk-accent disabled:opacity-40";
@@ -21,6 +23,7 @@ export function MarketingV2AdvancedEditor({metadataOnly=false}:{metadataOnly?:bo
  const [draft,setDraft]=useState<EditorDraft>(fresh),[catalog,setCatalog]=useState<EditorDraft[]>([]),[partners,setPartners]=useState<Partner[]>([]);
  const [partnerCatalog,setPartnerCatalog]=useState<PartnerAdmin[]>([]),[partnerForm,setPartnerForm]=useState<{id?:string;revision?:number;slug:string;name:string}>({slug:"",name:""});
  const [selections,setSelections]=useState<CreativeSelection[]>([]);
+ const [editorialEpoch,setEditorialEpoch]=useState(0);
  const [dateEdits,setDateEdits]=useState<Partial<Record<DateKey,string>>>({});
  const [pieces,setPieces]=useState<Piece[]>([]),[dirty,setDirty]=useState(false),[busy,setBusy]=useState(false),[conflict,setConflict]=useState(false);
  const [message,setMessage]=useState(""),[reason,setReason]=useState(""),[alt,setAlt]=useState(""),[file,setFile]=useState<File|null>(null);
@@ -42,7 +45,7 @@ export function MarketingV2AdvancedEditor({metadataOnly=false}:{metadataOnly?:bo
   finally{locked.current=false;if(mounted.current)setBusy(false);}
  },[]);
  function edit(patch:Partial<EditorDraft>){if(!busy&&!pending&&draft.status==="draft"){setDraft(d=>({...d,...patch}));setDirty(true);}}
- function reset(next:EditorDraft){setDateEdits({});setDraft(next);setDirty(false);setConflict(false);setPreview(null);setPieces([]);setSelections([]);setFile(null);if(fileInput.current)fileInput.current.value="";setPending(null);setAlt("");setReason("");}
+ function reset(next:EditorDraft){setEditorialEpoch(e=>e+1);setDateEdits({});setDraft(next);setDirty(false);setConflict(false);setPreview(null);setPieces([]);setSelections([]);setFile(null);if(fileInput.current)fileInput.current.value="";setPending(null);setAlt("");setReason("");}
  function duplicate(){const next={...fresh(),title:draft.title+" (copia)",partner:draft.partner,summary:draft.summary,sourceUrl:draft.sourceUrl,destinationUrl:draft.destinationUrl};reset(next);setDirty(true);setMessage("Copia local sin imágenes, vigencia, ubicaciones ni aprobaciones.");}
  const refresh=useCallback(async()=>{await run(async current=>{const [p,c,pc]=await Promise.all([readPartners(),readEditorDrafts(),metadataOnly?readPartnerCatalog():Promise.resolve([])]);if(current()){setPartners(p);setPartnerCatalog(pc);setCatalog(old=>[...c,...old.filter(x=>!x.persistedId)]);setMessage("Catálogo consultado; cambios abiertos conservados.");}});},[run,metadataOnly]);
  useEffect(()=>{
@@ -143,6 +146,7 @@ export function MarketingV2AdvancedEditor({metadataOnly=false}:{metadataOnly?:bo
    {CAN_SELECT_DRAFT_IMAGES && saved && <fieldset disabled={!editable||!saved} className="grid min-w-0 gap-3"><legend className="font-bold text-sk-text-1">Imágenes por ubicación · borrador</legend>
    {selections.filter(s=>draft.placements.includes(s.placement)).map(s=><div key={s.placement} className="grid min-w-0 gap-2 rounded-lg border border-sk-border-2 p-3 sm:grid-cols-2"><p className="font-semibold text-sk-text-1 sm:col-span-2">{PLACEMENT_LABELS[s.placement]}</p>{(["desktop","mobile"] as const).filter(d=>d==="desktop"||!PLACEMENTS[s.placement].desktopOnly).map(d=><label key={d} className="min-w-0 text-sm text-sk-text-1">{PLACEMENT_LABELS[s.placement]} · {deviceLabels[d]}<select className={field} value={s[d]??""} onChange={e=>void choose(s.placement,d,e.target.value||null)}><option value="">Sin imagen</option>{pieces.filter(p=>p.device===d&&p.format===PLACEMENTS[s.placement].format).map(p=><option key={p.id} value={p.id}>v{p.version} · {p.alt}</option>)}</select></label>)}</div>)}
    <p className="text-sm text-sk-text-2">Cada cambio se guarda en el borrador. No activa la ubicación ni concede permiso de publicación.</p></fieldset>}
+   {CAN_USE_EDITORIAL_DRAFTS&&draft.persistedId&&<MarketingV2EditorialWorkspace key={draft.id+":"+editorialEpoch} draft={draft} pieces={pieces} busy={busy||!!pending} editable={editable&&saved} run={run} onRevision={revision=>{setDraft(d=>({...d,revision}));setCatalog(c=>c.map(d=>d.id===draft.id?{...d,revision}:d));}} onMessage={setMessage} onPreview={piece=>void show(piece)}/>}
    {preview&&<div className="mx-auto overflow-hidden rounded-lg border border-sk-border-2" style={{maxWidth:preview.piece.device==="mobile"?360:preview.piece.width}}><img className="block w-full h-auto" src={preview.url} width={preview.piece.width} height={preview.piece.height} alt={preview.piece.alt}/><p className="p-2 text-sm text-sk-text-1">SIMULACIÓN · sin enlace activo</p></div>}
   </div>}
   {!imagesEnabled && <p className="text-sm text-sk-text-2">Biblioteca: {pieces.length} versiones registradas. Subida, preview y conciliación deshabilitadas.</p>}

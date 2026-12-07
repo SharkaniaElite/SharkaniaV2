@@ -42,7 +42,7 @@ begin
  then raise exception 'Invalid editorial fields' using errcode='22023';end if;
  foreach f in array array['title','description','sourceUrl','verifiedOn','reviewBy','customText','customCode'] loop
   v:=p_payload->>f;
-  if v is null or length(v)>case f when 'title' then 180 when 'description' then 4000 when 'sourceUrl' then 2000 when 'customText' then 500 when 'customCode' then 120 else 10 end
+  if v is null or length(v)>(case f when 'title' then 180 when 'description' then 4000 when 'sourceUrl' then 2000 when 'customText' then 500 when 'customCode' then 120 else 10 end)
   or translate(v,E'\t\n\r','') ~ '[[:cntrl:]]'
   then raise exception 'Invalid editorial value' using errcode='22023';end if;
  end loop;
@@ -226,27 +226,7 @@ begin
        (enabled or category is not null or creative_id is not null or starts_at is not null or ends_at is not null or
         (content_id is null and priority<>0) or
         (content_id is not null and (v_existing.partner_id<>v_partner or placement_key not in ('article_mid','article_end') or
-         content_id !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
-  then raise exception 'Draft requires advanced editor' using errcode='42501'; end if;
-  if v_existing.verified_at is not null or v_existing.documented_indefinite or v_existing.promo_code is not null or
-     v_existing.disclosure is not null or v_existing.category is not null or v_existing.min_age<>18 then
-   raise exception 'Draft requires advanced editor' using errcode='42501';
-  end if;
-  v_id:=p_id; v_previous:=v_existing.revision; v_revision:=v_previous+1;
-  update public.marketing_campaigns set partner_id=v_partner,title=v_title,summary=nullif(p_payload->>'summary',''),
-   source_url=nullif(p_payload->>'sourceUrl',''),destination_url=nullif(p_payload->>'destinationUrl',''),
-   starts_at=v_start,ends_at=v_end,review_due_at=v_review,revision=v_revision,updated_at=now()
-   where id=v_id;
- end if;
- delete from public.marketing_assignments where campaign_id=v_id and content_id is null and category is null and not (placement_key=any(v_placements));
- insert into public.marketing_assignments(campaign_id,placement_key,enabled)
- select v_id,x,false from unnest(v_placements) x
- on conflict(campaign_id,placement_key,content_id,category) do nothing;
- insert into public.marketing_change_log(actor_id,entity,entity_id,action,previous_revision,next_revision,reason)
- values(v_actor,'campaign',v_id::text,case when p_id is null then 'draft_created' else 'draft_updated' end,
- v_previous,v_revision,'Save draft metadata and disabled placement proposals');
- return jsonb_build_object('id',v_id,'revision',v_revision);
-end $$; or
+         content_id !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' or
          not explicit_device_selection or priority not between 0 and 100))))
   then raise exception 'Draft requires advanced editor' using errcode='42501'; end if;
   if v_existing.verified_at is not null or v_existing.documented_indefinite or v_existing.promo_code is not null or
@@ -259,7 +239,7 @@ end $$; or
    starts_at=v_start,ends_at=v_end,review_due_at=v_review,revision=v_revision,updated_at=now()
    where id=v_id;
  end if;
- delete from public.marketing_assignments where campaign_id=v_id and not (placement_key=any(v_placements));
+ delete from public.marketing_assignments where campaign_id=v_id and content_id is null and category is null and not (placement_key=any(v_placements));
  insert into public.marketing_assignments(campaign_id,placement_key,enabled)
  select v_id,x,false from unnest(v_placements) x
  on conflict(campaign_id,placement_key,content_id,category) do nothing;
