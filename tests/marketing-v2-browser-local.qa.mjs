@@ -198,6 +198,66 @@ try{
    assert.equal(await evaluate("Array.from(document.querySelectorAll('button')).find(x=>x.textContent.trim()==='Guardar metadatos de pieza').matches(':disabled')"),true);
    await has("Propuestas específicas de artículos · 1");
    console.log("PASS: UX06B archived editorial metadata and specific assignment remain readable, write controls disabled");
+   // UX06C: synthetic home inventory, six independent pairs, same partner.
+   // Actual UI writes use the already-approved local JWT/Edge/SQL writers.
+   const homePrefix="QA home "+randomUUID()+" ",homeIds=[],homePieces=[];
+   const cardFile=join(root,"home-card.png"),compactPC=join(root,"home-compact-pc.png"),compactMB=join(root,"home-compact-mobile.png");
+   for(const [path,w,h] of [[cardFile,720,405],[compactPC,728,90],[compactMB,320,100]]){
+    assert.equal(spawnSync(python,["-c","from PIL import Image;import sys;Image.new('RGB',(int(sys.argv[2]),int(sys.argv[3])),(25,80,100)).save(sys.argv[1])",path,String(w),String(h)]).status,0);
+   }
+   const toggleHome=async(label,checked)=>assert.equal(await evaluate("(()=>{const l=[...document.querySelectorAll('label')].find(x=>x.textContent.trim()==="+JSON.stringify(label)+");const c=l?.querySelector('input[type=checkbox]');if(!c||c.disabled)return null;c.click();return c.checked})()"),checked);
+   const openInventory=async()=>{await evaluate("(()=>{const d=document.querySelector('details[aria-label=\\\"Inventario privado de inicio\\\"]');if(d)d.open=true})()");await has("Dos ubicaciones canónicas");};
+   const rows=[["left","Inicio · Destacado","card",cardFile,cardFile,720,720],["right","Inicio · Destacado","compact",compactPC,compactMB,728,320],...Array.from({length:4},(_,i)=>["grid"+(i+1),"Inicio · Directorio","card",cardFile,cardFile,720,720])];
+   for(const [name,label,fmt,desktopFile,mobileFile,wPC,wMB] of rows){
+    await click("Nuevo borrador");await has("Sin guardar");await set("Sala",slug);await set("Título",homePrefix+name);
+    await toggleHome(label,true);await click("Guardar borrador");await has("Borrador guardado");
+    const c=ok(await admin.c.from("marketing_campaigns").select("id,revision").eq("title",homePrefix+name).single());homeIds.push(c.id);assert.equal(c.revision,1);
+    await set("Formato",fmt);
+    await upload("desktop",homePrefix+name+" PC",desktopFile,2,wPC);await upload("mobile",homePrefix+name+" mobile",mobileFile,3,wMB);
+    const ks=ok(await admin.c.from("marketing_creatives").select("id,device,format,width,height,approved").eq("campaign_id",c.id));
+    assert.equal(ks.length,2);assert.ok(ks.every(k=>k.format===fmt&&!k.approved));homePieces.push(...ks.map(k=>k.id));
+    const p=ks.find(k=>k.device==="desktop").id,m=ks.find(k=>k.device==="mobile").id;
+    await openInventory();
+    if(name==="left"){
+     // A card cannot become a compact banner by assigning it; retain both original pieces.
+     assert.equal(await evaluate("(()=>{const l=[...document.querySelectorAll('label')].find(x=>x.textContent.startsWith('Inicio · Destacado · Escritorio'));return l.querySelector('select').options.length})()"),1);
+     const denied=await admin.c.rpc("marketing_select_draft_creative",{p_campaign:c.id,p_expected_revision:3,p_placement:"home_featured",p_device:"desktop",p_creative:p});assert.ok(denied.error);
+     await toggleHome(label,false);await click("Guardar borrador");await has("Borrador guardado");
+     assert.equal(ok(await admin.c.from("marketing_assignments").select("id").eq("campaign_id",c.id)).length,0);
+     assert.equal(ok(await admin.c.from("marketing_creatives").select("id").eq("campaign_id",c.id)).length,2);
+     await has("Sin propuesta guardada");
+    }else{
+     await set(label+" · Escritorio",p);await has("Imagen seleccionada para "+label+" · Escritorio");
+     await set(label+" · Móvil",m);await has("Imagen seleccionada para "+label+" · Móvil");
+     if(name==="grid1"){
+      await set(label+" · Móvil","");await has("Imagen seleccionada para "+label+" · Móvil");await has("Sin imagen (selección explícita)");
+      const empty=ok(await admin.c.from("marketing_assignments").select("desktop_creative_id,mobile_creative_id,explicit_device_selection,enabled").eq("campaign_id",c.id).single());
+      assert.deepEqual(empty,{desktop_creative_id:p,mobile_creative_id:null,explicit_device_selection:true,enabled:false});
+      await set(label+" · Móvil",m);await has("Imagen seleccionada para "+label+" · Móvil");
+      await click("Consultar detalles editoriales");await has("Datos editoriales privados consultados");
+      await set("Pieza editorial",p);await set("Título de pieza","Home PC metadata");await set("Código personalizado","HOME-PC");await click("Guardar metadatos de pieza");await has("Metadatos de pieza guardados");
+      const md=ok(await admin.c.from("marketing_creatives").select("id,editorial_title,editorial_custom_code").eq("campaign_id",c.id));
+      assert.equal(md.find(k=>k.id===p).editorial_custom_code,"HOME-PC");assert.equal(md.find(k=>k.id===m).editorial_custom_code,null);
+     }
+     const a=ok(await admin.c.from("marketing_assignments").select("desktop_creative_id,mobile_creative_id,explicit_device_selection,enabled").eq("campaign_id",c.id).single());
+     assert.deepEqual(a,{desktop_creative_id:p,mobile_creative_id:m,explicit_device_selection:true,enabled:false});
+    }
+   }
+   await click("Consultar catálogo");await has("Catálogo consultado");await openInventory();
+   const inventory=await evaluate("document.querySelector('details[aria-label=\\\"Inventario privado de inicio\\\"]').innerText");
+   for(const name of ["right","grid1","grid2","grid3","grid4"])assert.ok(inventory.includes("Abrir "+homePrefix+name));
+   assert.ok(!inventory.includes("Abrir "+homePrefix+"left"));
+   const assignments=ok(await admin.c.from("marketing_assignments").select("campaign_id,placement_key,desktop_creative_id,mobile_creative_id,enabled").in("campaign_id",homeIds));
+   assert.equal(assignments.length,5);assert.equal(assignments.filter(a=>a.placement_key==="home_featured").length,1);assert.equal(assignments.filter(a=>a.placement_key==="home_directory").length,4);
+   assert.ok(assignments.every(a=>!a.enabled&&a.desktop_creative_id&&a.mobile_creative_id));assert.equal(new Set(homePieces).size,12);
+   await cdp("Page.navigate",{url:route});await has("Catálogo consultado");await openInventory();await click("Abrir "+homePrefix+"right");await has("Versión guardada consultada");
+   const right=assignments.find(a=>a.campaign_id===homeIds[1]);
+   assert.equal(await fieldValue("Inicio · Destacado · Escritorio"),right.desktop_creative_id);assert.equal(await fieldValue("Inicio · Destacado · Móvil"),right.mobile_creative_id);
+   await openInventory();await has(homePrefix+"right PC");await has(homePrefix+"right mobile");
+   assert.equal(await evaluate("document.querySelector('details[aria-label=\\\"Inventario privado de inicio\\\"]').querySelectorAll('a').length"),0);
+   assert.equal(await evaluate("document.documentElement.scrollWidth<=innerWidth+1"),true);
+   console.log("PASS: UX06C six independent private pairs, 12 pieces preserved, four card proposals, compact PC/mobile, incompatible card denied, explicit empty, editorial metadata and reload; no publication");
+
   }
   console.log("PASS: UX06A Chromium paused/archived PC/mobile preview, disabled editing, revision and assignments unchanged");
   console.log("PASS: final isolated Chromium private admin, partners, campaign create/edit/duplicate, dates/destination, real Edge image transport, PC/mobile persistence and previews, pause/archive");
