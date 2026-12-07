@@ -64,6 +64,9 @@ try{
  if(finalQA){
   // Isolated real Chromium, real JWT/SQL; Vite proxies only the existing local endpoint to the disposable Edge Runtime.
   const slug="qa-browser-"+randomUUID(),title="QA final "+randomUUID();
+  const homeUploadStatuses=[];
+  await cdp("Network.enable");
+  socket.addEventListener("message",e=>{const m=JSON.parse(e.data);if(m.method==="Network.responseReceived"&&new URL(m.params.response.url).pathname==="/__marketing-v2/creatives")homeUploadStatuses.push(m.params.response.status);});
   const fieldValue=label=>evaluate("(()=>{const l=[...document.querySelectorAll('label')].find(x=>x.textContent.trim().startsWith("+JSON.stringify(label)+"));return l?.querySelector('input,select')?.value})()");
   const imgWidth=alt=>evaluate("Array.from(document.images).find(x=>x.alt==="+JSON.stringify(alt)+")?.naturalWidth??0");
   await cdp("Page.navigate",{url:route+"?mode=partners"});await has("QA login");await login(admin);await has("Partners · catálogo privado");
@@ -84,11 +87,17 @@ try{
   const campaign=ok(await admin.c.from("marketing_campaigns").select("id,revision,status,source_url,destination_url,starts_at,ends_at,review_due_at").eq("title",title).single());
   assert.equal(campaign.revision,1);assert.equal(campaign.status,"draft");assert.equal(campaign.destination_url,"https://example.test/destination");assert.equal(campaign.source_url,"https://example.test/source");
   for(const [value,expected] of [[campaign.starts_at,start],[campaign.ends_at,end],[campaign.review_due_at,end]])assert.equal(new Date(value).toISOString(),expected);
-  const upload=async(device,alt,path,version,width)=>{
+  const upload=async(device,alt,path,version,width,expectedFormat)=>{
    await set("Dispositivo",device);await set("Texto alternativo",alt);
+   if(expectedFormat)await eventually(async()=>await fieldValue("Formato")===expectedFormat&&await fieldValue("Dispositivo")===device&&await fieldValue("Texto alternativo")===alt,"Home upload form settled");
    const doc=await cdp("DOM.getDocument"),input=await cdp("DOM.querySelector",{nodeId:doc.root.nodeId,selector:'input[type="file"]'});
    assert.ok(input.nodeId);await cdp("DOM.setFileInputFiles",{nodeId:input.nodeId,files:[path]});
-   await click("Guardar creatividad privada");await has("Creatividad privada guardada. Revisión "+version+".");
+   const responseStart=homeUploadStatuses.length;
+   await click("Guardar creatividad privada");
+   try{await has("Creatividad privada guardada. Revisión "+version+".");}catch(error){
+    if(expectedFormat){const message=await evaluate("document.querySelector('p[aria-live=polite]')?.textContent??''");console.error("UX06C upload diagnostic",JSON.stringify({format:expectedFormat,device,revision:version,httpStatuses:homeUploadStatuses.slice(responseStart),message}));}
+    throw error;
+   }
    await click("Previsualizar v"+version);await has("Vista previa privada");await eventually(async()=>await imgWidth(alt)===width,"Edge preview decoded");
   };
   await upload("desktop","Final QA PC",file,2,970);await upload("mobile","Final QA mobile",mobileFile,3,640);
@@ -208,12 +217,19 @@ try{
    const toggleHome=async(label,checked)=>assert.equal(await evaluate("(()=>{const l=[...document.querySelectorAll('label')].find(x=>x.textContent.trim()==="+JSON.stringify(label)+");const c=l?.querySelector('input[type=checkbox]');if(!c||c.disabled)return null;c.click();return c.checked})()"),checked);
    const openInventory=async()=>{await evaluate("(()=>{const d=document.querySelector('details[aria-label=\\\"Inventario privado de inicio\\\"]');if(d)d.open=true})()");await has("Dos ubicaciones canónicas");};
    const rows=[["left","Inicio · Destacado","card",cardFile,cardFile,720,720],["right","Inicio · Destacado","compact",compactPC,compactMB,728,320],...Array.from({length:4},(_,i)=>["grid"+(i+1),"Inicio · Directorio","card",cardFile,cardFile,720,720])];
+   // Respect the real fixed-minute quota, including earlier editorial uploads.
+   // Read the disposable database clock and counters only. Wait for capacity;
+   // never reset counters or change the admission controls to fit this test.
+   const actorId=ok(await admin.c.auth.getUser()).user.id;
+   assert.match(actorId,/^[0-9a-f-]{36}$/);
+   const capacity=()=>Number(execFileSync("psql",["-X","-qAt","-h","127.0.0.1","-p","55432","-U","postgres","-d","postgres","-v","ON_ERROR_STOP=1","-c",`select least(30-case when window_start=date_trunc('minute',now()) then attempts else 0 end,6-coalesce((select case when window_start=date_trunc('minute',now()) then attempts else 0 end from marketing_v2_private.upload_actor_rate where actor='${actorId}'),0)) from marketing_v2_private.upload_control where singleton;`],{env:{...process.env,PGPASSWORD:"postgres"},encoding:"utf8"}).trim());
    for(const [name,label,fmt,desktopFile,mobileFile,wPC,wMB] of rows){
     await click("Nuevo borrador");await has("Sin guardar");await set("Sala",slug);await set("Título",homePrefix+name);
     await toggleHome(label,true);await click("Guardar borrador");await has("Borrador guardado");
     const c=ok(await admin.c.from("marketing_campaigns").select("id,revision").eq("title",homePrefix+name).single());homeIds.push(c.id);assert.equal(c.revision,1);
     await set("Formato",fmt);
-    await upload("desktop",homePrefix+name+" PC",desktopFile,2,wPC);await upload("mobile",homePrefix+name+" mobile",mobileFile,3,wMB);
+    if(capacity()<2){console.log("UX06C: waiting for the next real upload quota window");await eventually(()=>capacity()>=2,"Two upload admissions available",70000);}
+    await upload("desktop",homePrefix+name+" PC",desktopFile,2,wPC,fmt);await upload("mobile",homePrefix+name+" mobile",mobileFile,3,wMB,fmt);
     const ks=ok(await admin.c.from("marketing_creatives").select("id,device,format,width,height,approved").eq("campaign_id",c.id));
     assert.equal(ks.length,2);assert.ok(ks.every(k=>k.format===fmt&&!k.approved));homePieces.push(...ks.map(k=>k.id));
     const p=ks.find(k=>k.device==="desktop").id,m=ks.find(k=>k.device==="mobile").id;
