@@ -32,6 +32,12 @@ export function parsePieceEditorial(value:unknown):PieceEditorial {
  // Empty values remain empty; never synthesize review dates or inherit a code.
  return {...p};
 }
+// The raw multi-campaign snapshot must never carry a commercial destination.
+// Empty is an internal preview sentinel only, not an effective destination.
+export function parseRedactedPieceEditorial(value:unknown):PieceEditorial {
+ if(!record(value)||Object.prototype.hasOwnProperty.call(value,"destinationUrl"))throw new Error("Destino no permitido en simulación");
+ return parsePieceEditorial({...value,destinationUrl:""});
+}
 export function parseEditorialProposal(value:unknown):EditorialProposal {
  if(!record(value)||Object.keys(value).length!==9||Object.keys(value).some(k=>!["id","campaignId","partnerId","placement","contentId","priority","desktop","mobile","enabled"].includes(k))||
  !id(value.id)||!id(value.campaignId)||!id(value.partnerId)||!(value.contentId===null||id(value.contentId))||

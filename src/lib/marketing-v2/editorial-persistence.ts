@@ -2,7 +2,7 @@
 import {supabase} from "../supabase";
 import {CAN_SELECT_DRAFT_IMAGES,EditorError} from "./advanced-editor";
 import type {EditorDraft} from "./advanced-editor";
-import {parsePieceEditorial,parseEditorialProposal,editorialPreviewIntent} from "./editorial-draft-contract";
+import {parsePieceEditorial,parseRedactedPieceEditorial,parseEditorialProposal,editorialPreviewIntent} from "./editorial-draft-contract";
 import type {PieceEditorial,EditorialProposal,EditorialPlacement,EditorialDevice,EditorialPiece,PreviewIntent} from "./editorial-draft-contract";
 export const CAN_USE_EDITORIAL_DRAFTS=CAN_SELECT_DRAFT_IMAGES && import.meta.env.VITE_MARKETING_V2_EDITORIAL==="true";
 export const blankEditorial=():PieceEditorial=>({title:"",description:"",sourceUrl:"",destinationUrl:"",verifiedOn:"",reviewBy:"",customText:"",customCode:""});
@@ -84,7 +84,7 @@ function snapshotPiece(v:unknown):SnapshotPiece{
  if(!record(v)||!uuid(v.id)||!uuid(v.campaignId)||!(v.device==="desktop"||v.device==="mobile")||typeof v.format!=="string"||
  typeof v.width!=="number"||!Number.isInteger(v.width)||typeof v.height!=="number"||!Number.isInteger(v.height)||typeof v.approved!=="boolean"||
  typeof v.alt!=="string"||v.alt.length>300)throw new EditorError("Pieza de simulación inválida.");
- return {id:v.id,campaignId:v.campaignId,device:v.device,format:v.format,width:v.width,height:v.height,approved:v.approved,alt:v.alt,editorial:parsePieceEditorial(v.editorial)};
+ return {id:v.id,campaignId:v.campaignId,device:v.device,format:v.format,width:v.width,height:v.height,approved:v.approved,alt:v.alt,editorial:parseRedactedPieceEditorial(v.editorial)};
 }
 export async function readArticleEditorialPreview(articleId:string,placement:EditorialPlacement):Promise<ArticleEditorialSnapshot>{
  guard();if(!uuid(articleId)||!(placement==="article_mid"||placement==="article_end"))throw new EditorError("Contexto editorial inválido.");

@@ -4,7 +4,7 @@ import {randomUUID,createHash} from "node:crypto";
 import {execFileSync} from "node:child_process";
 import {readFileSync} from "node:fs";
 import ts from "typescript";
-const {editorialPreviewIntent}=await import("data:text/javascript;base64,"+Buffer.from(ts.transpileModule(readFileSync(new URL("../src/lib/marketing-v2/editorial-draft-contract.ts",import.meta.url),"utf8"),{compilerOptions:{target:ts.ScriptTarget.ES2023,module:ts.ModuleKind.ESNext}}).outputText).toString("base64"));
+const {editorialPreviewIntent,parseRedactedPieceEditorial}=await import("data:text/javascript;base64,"+Buffer.from(ts.transpileModule(readFileSync(new URL("../src/lib/marketing-v2/editorial-draft-contract.ts",import.meta.url),"utf8"),{compilerOptions:{target:ts.ScriptTarget.ES2023,module:ts.ModuleKind.ESNext}}).outputText).toString("base64"));
 import {createClient} from "@supabase/supabase-js";
 assert.equal(process.env.GITHUB_ACTIONS,"true");
 assert.equal(process.env.QA_SUPABASE_URL,"http://127.0.0.1:54321");
@@ -66,6 +66,7 @@ try{
  assert.equal(pieces.find(x=>x.id===mobile).editorial_custom_code,null);
  assert.equal(pieces.find(x=>x.id===desktop).editorial_destination_url,"https://example.test/pc");
  assert.equal(pieces.find(x=>x.id===mobile).editorial_destination_url,"https://example.test/mobile");
+ for(const c of [anon,player.c]){const denied=await c.from("marketing_creatives").select("editorial_destination_url").eq("campaign_id",draft.id);assert.ok(denied.error||Array.isArray(denied.data)&&denied.data.length===0,"private destination read denial");}
  for(const p of pieces){const original=initial.find(x=>x.id===p.id);for(const key of ["alt","checksum","storage_path","verified_at","verified_mime","verified_bytes","approved","registration_expected_revision"])assert.equal(p[key],original[key]);}
  assert.equal((await save(admin.c,{p_expected_revision:revision-1})).error?.code,"40001");
  for(const patch of [{p_article:randomUUID()},{p_article:special},{p_placement:"home_featured"},{p_priority:101},{p_desktop:mobile},{p_mobile:desktop},{p_desktop:randomUUID()}])assert.ok((await scope(admin.c,patch)).error);
@@ -90,7 +91,7 @@ try{
  const wpt=partnerRows.find(p=>p.slug==="wptglobal").id,ignition=partnerRows.find(p=>p.slug==="ignition").id;
  const rule=(c,expected,partner,id=ruleArticle)=>c.rpc("marketing_save_article_editorial_rule",{p_article:id,p_expected_revision:expected,p_partner:partner});
  const read=(c,id=ruleArticle)=>c.rpc("marketing_read_article_editorial_preview",{p_article:id,p_placement:"article_end"});
- const resolve=(r,device)=>editorialPreviewIntent({contentId:ruleArticle,placement:"article_end",device,exclusivePartnerId:r.rule.partnerId,proposals:r.proposals,pieces:r.pieces});
+ const resolve=(r,device)=>editorialPreviewIntent({contentId:ruleArticle,placement:"article_end",device,exclusivePartnerId:r.rule.partnerId,proposals:r.proposals,pieces:r.pieces.map(p=>({...p,editorial:parseRedactedPieceEditorial(p.editorial)}))});
  const second=ok(await admin.c.rpc("marketing_save_advanced_draft",{p_id:null,p_expected_revision:null,p_payload:{...meta,title:"UX06B competing campaign",partner:"ignition",placements:[]}}));
  const secondPc=await attachTo(second,second.revision,"desktop");let secondRevision=second.revision+1;
  const secondScope=(priority)=>admin.c.rpc("marketing_save_article_proposal",{p_campaign:second.id,p_expected_revision:secondRevision,p_article:ruleArticle,p_placement:"article_end",p_priority:priority,p_desktop:secondPc,p_mobile:null,p_remove:false});

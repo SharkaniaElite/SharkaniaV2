@@ -3,7 +3,7 @@ import {test} from "node:test";
 import {readFileSync} from "node:fs";
 import ts from "typescript";
 const src=readFileSync(new URL("../src/lib/marketing-v2/editorial-draft-contract.ts",import.meta.url),"utf8");
-const {parsePieceEditorial,parseEditorialProposal,editorialPreviewIntent}=await import("data:text/javascript;base64,"+Buffer.from(ts.transpileModule(src,{compilerOptions:{target:ts.ScriptTarget.ES2023,module:ts.ModuleKind.ESNext}}).outputText).toString("base64"));
+const {parsePieceEditorial,parseRedactedPieceEditorial,parseEditorialProposal,editorialPreviewIntent}=await import("data:text/javascript;base64,"+Buffer.from(ts.transpileModule(src,{compilerOptions:{target:ts.ScriptTarget.ES2023,module:ts.ModuleKind.ESNext}}).outputText).toString("base64"));
 const id=n=>"00000000-0000-0000-0000-"+String(n).padStart(12,"0");
 const metadata={title:"Pieza",description:"Texto",sourceUrl:"https://example.test/fuente",destinationUrl:"https://example.test/pc",verifiedOn:"2026-12-01",reviewBy:"2026-12-31",customText:"Texto propio",customCode:""};
 const generic={id:id(1),campaignId:id(2),partnerId:id(3),placement:"article_mid",contentId:null,priority:100,desktop:id(4),mobile:null,enabled:false};
@@ -23,3 +23,5 @@ test("no code inherited from other piece",()=>{const a=piece(generic);a.editoria
 test("article_end distinct and invalid context rejected",()=>{assert.equal(editorialPreviewIntent({...input,placement:"article_end"}).kind,"empty");assert.equal(editorialPreviewIntent({...input,contentId:"unknown"}).kind,"blocked");});
 
 test("private piece destination is independent of source and never inherited",()=>{const a=piece(generic);a.editorial.destinationUrl="https://example.test/other";const b=piece(exact);b.editorial.destinationUrl="";assert.equal(editorialPreviewIntent({...input,pieces:[a,b]}).editorial.destinationUrl,"");assert.equal(parsePieceEditorial({...metadata,destinationUrl:"https://example.test/mobile"}).destinationUrl,"https://example.test/mobile");});
+
+test("raw snapshot must omit destination even when empty; internal sentinel cannot authorize a link",()=>{const redacted={...metadata};delete redacted.destinationUrl;assert.equal(parseRedactedPieceEditorial(redacted).destinationUrl,"");assert.throws(()=>parseRedactedPieceEditorial(metadata));assert.throws(()=>parseRedactedPieceEditorial({...redacted,destinationUrl:""}));});

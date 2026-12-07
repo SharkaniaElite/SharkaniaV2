@@ -161,7 +161,7 @@ begin
    'placement',a.placement_key,'contentId',a.content_id,'priority',a.priority,'desktop',a.desktop_creative_id,'mobile',a.mobile_creative_id,'enabled',a.enabled) order by a.id),'[]'::jsonb) from proposals a),
   'pieces',(select coalesce(jsonb_agg(jsonb_build_object('id',k.id,'campaignId',k.campaign_id,'device',k.device,'format',k.format,
    'width',k.width,'height',k.height,'alt',k.alt,'approved',k.approved,'editorial',jsonb_build_object('title',coalesce(k.editorial_title,''),'description',coalesce(k.editorial_description,''),
-    'sourceUrl',coalesce(k.editorial_source_url,''),'destinationUrl','','verifiedOn',coalesce(k.editorial_verified_on::text,''),'reviewBy',coalesce(k.editorial_review_by::text,''),
+    'sourceUrl',coalesce(k.editorial_source_url,''),'verifiedOn',coalesce(k.editorial_verified_on::text,''),'reviewBy',coalesce(k.editorial_review_by::text,''),
     'customText',coalesce(k.editorial_custom_text,''),'customCode',coalesce(k.editorial_custom_code,''))) order by k.id),'[]'::jsonb) from pieces k),
   'invalid', (select count(*)>200 or coalesce(bool_or(a.enabled or a.creative_id is not null or a.starts_at is not null or a.ends_at is not null
     or (a.content_id is not null and not a.explicit_device_selection) or a.priority not between 0 and 100),false) from proposals a))
