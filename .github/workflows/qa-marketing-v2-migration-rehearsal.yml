@@ -67,6 +67,32 @@ jobs:
           psql -X -At -v ON_ERROR_STOP=1 -c "select version from supabase_migrations.schema_migrations order by version" >actual-versions.txt
           cmp expected-versions.txt actual-versions.txt
           echo "PASS: committed OFF rollback preserved unrelated baseline and migration ledger"
+          # Existing 13-file rehearsal remains unchanged; model the current private ON state in local fixtures only.
+          psql -X -v ON_ERROR_STOP=1 -c "create table public.blog_posts(id uuid primary key,slug text not null unique,title text not null,category text,published boolean not null default false); insert into public.blog_posts(id,slug,title,category,published) values('00000000-0000-4000-8000-000000000014','qa-editorial-release-sentinel','Synthetic editorial release sentinel','Noticias',false);"
+          psql -X -v ON_ERROR_STOP=1 -c "update marketing_v2_private.editor_control set enabled=true where singleton; update marketing_v2_private.upload_control set enabled=true where singleton;"
+          ledger_before=$(psql -X -At -v ON_ERROR_STOP=1 -c "select md5(string_agg(to_jsonb(m)::text,'|' order by version)) from supabase_migrations.schema_migrations m")
+          old_last=$(tail -n 1 expected-versions.txt)
+          [[ "$old_last" =~ ^[0-9]{14}$ ]]
+          private_snapshot() {
+            psql -X -At -v ON_ERROR_STOP=1 -c "select md5(jsonb_build_object('campaigns',(select jsonb_agg(to_jsonb(t) order by to_jsonb(t)) from public.marketing_campaigns t),'creatives',(select jsonb_agg((to_jsonb(t)-array['editorial_title','editorial_description','editorial_source_url','editorial_destination_url','editorial_verified_on','editorial_review_by','editorial_custom_text','editorial_custom_code']) order by t.id) from public.marketing_creatives t),'assignments',(select jsonb_agg(to_jsonb(t) order by to_jsonb(t)) from public.marketing_assignments t),'changes',(select jsonb_agg(to_jsonb(t) order by to_jsonb(t)) from public.marketing_change_log t),'articles',(select jsonb_agg(to_jsonb(t) order by to_jsonb(t)) from public.blog_posts t),'objects',(select jsonb_agg(to_jsonb(t) order by to_jsonb(t)) from storage.objects t))::text)"
+          }
+          data_before=$(private_snapshot)
+          python "$GITHUB_WORKSPACE/scripts/marketing-v2-migration-rehearsal/stage-editorial.py"
+          [[ ! -f supabase/.temp/project-ref ]]
+          "$cli" migration up --local
+          psql -X -At -v ON_ERROR_STOP=1 -c "select version from supabase_migrations.schema_migrations order by version" >actual-versions.txt
+          cmp expected-versions.txt actual-versions.txt
+          [[ "$(psql -X -At -v ON_ERROR_STOP=1 -c "select md5(string_agg(to_jsonb(m)::text,'|' order by version)) from supabase_migrations.schema_migrations m where version<='$old_last'")" == "$ledger_before" ]]
+          [[ "$(fingerprint)" == "$baseline" && "$(private_snapshot)" == "$data_before" ]]
+          psql -X -v ON_ERROR_STOP=1 -f "$GITHUB_WORKSPACE/scripts/marketing-v2-migration-rehearsal/editorial-release-check.sql"
+          # Emergency fallback for new server RPCs: suspend only private editor/upload, never drop schema/data.
+          psql -X -v ON_ERROR_STOP=1 -c "update marketing_v2_private.editor_control set enabled=false where singleton; update marketing_v2_private.upload_control set enabled=false where singleton;"
+          [[ "$(psql -X -At -v ON_ERROR_STOP=1 -c "select (not e.enabled and not u.enabled and not p.enabled and p.emergency_off)::text from marketing_v2_private.editor_control e,marketing_v2_private.upload_control u,marketing_v2_private.publication_control p where e.singleton and u.singleton and p.singleton")" == "true" ]]
+          [[ "$(fingerprint)" == "$baseline" && "$(private_snapshot)" == "$data_before" ]]
+          psql -X -At -v ON_ERROR_STOP=1 -c "select version from supabase_migrations.schema_migrations order by version" >actual-versions.txt
+          cmp expected-versions.txt actual-versions.txt
+          [[ "$(psql -X -At -v ON_ERROR_STOP=1 -c "select md5(string_agg(to_jsonb(m)::text,'|' order by version)) from supabase_migrations.schema_migrations m where version<='$old_last'")" == "$ledger_before" ]]
+          echo "PASS: isolated incremental UX06B migration preserves prior ledger and data; non-destructive private gate fallback"
       - name: Retain provisional version manifest only
         if: always()
         uses: actions/upload-artifact@v4
