@@ -2,6 +2,9 @@
 import assert from "node:assert/strict";
 import {randomUUID,createHash} from "node:crypto";
 import {execFileSync} from "node:child_process";
+import {readFileSync} from "node:fs";
+import ts from "typescript";
+const {editorialPreviewIntent}=await import("data:text/javascript;base64,"+Buffer.from(ts.transpileModule(readFileSync(new URL("../src/lib/marketing-v2/editorial-draft-contract.ts",import.meta.url),"utf8"),{compilerOptions:{target:ts.ScriptTarget.ES2023,module:ts.ModuleKind.ESNext}}).outputText).toString("base64"));
 import {createClient} from "@supabase/supabase-js";
 assert.equal(process.env.GITHUB_ACTIONS,"true");
 assert.equal(process.env.QA_SUPABASE_URL,"http://127.0.0.1:54321");
@@ -35,13 +38,15 @@ const changeCount=()=>owner("select count(*) from public.marketing_change_log wh
 const save=(c,patch={})=>c.rpc("marketing_save_piece_editorial",{p_campaign:draft.id,p_expected_revision:revision,p_creative:desktop,p_payload:payload,...patch});
 const scope=(c,patch={})=>c.rpc("marketing_save_article_proposal",{p_campaign:draft.id,p_expected_revision:revision,p_article:article,p_placement:"article_mid",p_priority:8,p_desktop:desktop,p_mobile:mobile,p_remove:false,...patch});
 const advance=r=>{const x=ok(r);assert.equal(x.id,draft.id);assert.equal(x.revision,revision+1);revision=x.revision;return x;};
-async function attach(device){
+async function attachTo(c,expectedRevision,device){
  const id=randomUUID(),[width,height]=device==="desktop"?[970,250]:[640,200];
  const image=execFileSync(process.env.QA_MARKETING_PYTHON,["-c","from PIL import Image\nimport sys\nImage.new('RGB',("+width+","+height+"),(30,60,90)).save(sys.stdout.buffer,format='PNG')"],{maxBuffer:2097152});
- ok(await svc.storage.from("marketing-v2-drafts").upload(draft.id+"/"+id+".png",image,{contentType:"image/png",upsert:false}));
- const r=ok(await svc.rpc("marketing_register_creative",{p_actor:admin.id,p_campaign:draft.id,p_creative:id,p_expected_revision:revision,p_device:device,p_format:"billboard",p_width:width,p_height:height,p_alt:"Synthetic "+device,p_mime:"image/png",p_bytes:image.length,p_checksum:createHash("sha256").update(image).digest("hex")}));
- assert.equal(r.campaignRevision,++revision);return id;
+ ok(await svc.storage.from("marketing-v2-drafts").upload(c.id+"/"+id+".png",image,{contentType:"image/png",upsert:false}));
+ const r=ok(await svc.rpc("marketing_register_creative",{p_actor:admin.id,p_campaign:c.id,p_creative:id,p_expected_revision:expectedRevision,p_device:device,p_format:"billboard",p_width:width,p_height:height,p_alt:"Synthetic "+device,p_mime:"image/png",p_bytes:image.length,p_checksum:createHash("sha256").update(image).digest("hex")}));
+ assert.equal(r.campaignRevision,expectedRevision+1);return id;
 }
+async function attach(device){const id=await attachTo(draft,revision,device);revision++;return id;}
+
 try{
  gates(true,true);
  draft=ok(await admin.c.rpc("marketing_save_advanced_draft",{p_id:null,p_expected_revision:null,p_payload:meta}));revision=draft.revision;
@@ -75,6 +80,42 @@ try{
  assert.ok((await admin.c.rpc("marketing_save_advanced_draft",{p_id:draft.id,p_expected_revision:revision,p_payload:{...meta,partner:"ignition",placements:[]}})).error);
  const updated=advance(await scope(admin.c,{p_mobile:null,p_priority:3}));assert.equal(updated.assignmentId,a.assignmentId);
  scoped=(await assignments())[0];assert.equal(scoped.mobile_creative_id,null);assert.equal(scoped.desktop_creative_id,desktop);assert.equal(scoped.priority,3);
+ // Separate synthetic article and second campaign; cross-campaign selection is real, not a fake ID.
+ const ruleArticle=randomUUID();
+ owner("insert into public.blog_posts(id,slug,title,category,published) values ('"+ruleArticle+"','qa-ux06b-rule-"+ruleArticle+"','Synthetic rule QA','Noticias',false)");
+ const legacyBefore=owner("select row_to_json(p)::text from public.blog_posts p where id='"+ruleArticle+"'");
+ const partnerRows=ok(await admin.c.from("marketing_partners").select("id,slug").in("slug",["wptglobal","ignition"]));
+ const wpt=partnerRows.find(p=>p.slug==="wptglobal").id,ignition=partnerRows.find(p=>p.slug==="ignition").id;
+ const rule=(c,expected,partner,id=ruleArticle)=>c.rpc("marketing_save_article_editorial_rule",{p_article:id,p_expected_revision:expected,p_partner:partner});
+ const read=(c,id=ruleArticle)=>c.rpc("marketing_read_article_editorial_preview",{p_article:id,p_placement:"article_end"});
+ const resolve=(r,device)=>editorialPreviewIntent({contentId:ruleArticle,placement:"article_end",device,exclusivePartnerId:r.rule.partnerId,proposals:r.proposals,pieces:r.pieces});
+ const second=ok(await admin.c.rpc("marketing_save_advanced_draft",{p_id:null,p_expected_revision:null,p_payload:{...meta,title:"UX06B competing campaign",partner:"ignition",placements:[]}}));
+ const secondPc=await attachTo(second,second.revision,"desktop");let secondRevision=second.revision+1;
+ const secondScope=(priority)=>admin.c.rpc("marketing_save_article_proposal",{p_campaign:second.id,p_expected_revision:secondRevision,p_article:ruleArticle,p_placement:"article_end",p_priority:priority,p_desktop:secondPc,p_mobile:null,p_remove:false});
+ assert.ok((await scope(admin.c,{p_article:ruleArticle,p_placement:"article_end",p_desktop:secondPc,p_mobile:null})).error,"cross-campaign creative");
+ const first=advance(await scope(admin.c,{p_article:ruleArticle,p_placement:"article_end",p_priority:4}));
+ const competitor=ok(await secondScope(9));secondRevision=competitor.revision;
+ for(const c of [anon,svc,player.c]){assert.ok((await read(c)).error);assert.ok((await rule(c,0,wpt)).error);}
+ assert.equal(owner("select has_table_privilege('authenticated','marketing_v2_private.article_editorial_rules','INSERT')::text"),"false");
+ gates(true,false);assert.ok((await read(admin.c)).error);assert.ok((await rule(admin.c,0,wpt)).error);gates(true,true);
+ let r=ok(await read(admin.c));assert.equal(r.rule.source,"none");assert.equal(resolve(r,"desktop").pieceId,secondPc);assert.equal(resolve(r,"mobile").kind,"empty");
+ assert.equal(JSON.stringify(r).includes("storage_path"),false);assert.equal(JSON.stringify(r).includes("destinationUrl"),false);
+ secondRevision=ok(await secondScope(4)).revision;r=ok(await read(admin.c));assert.equal(resolve(r,"desktop").kind,"blocked");
+ assert.equal(ok(await rule(admin.c,0,wpt)).revision,1);
+ assert.equal((await rule(admin.c,0,ignition)).error?.code,"40001");
+ r=ok(await read(admin.c));assert.equal(r.rule.partnerId,wpt);assert.equal(resolve(r,"desktop").pieceId,desktop);assert.equal(resolve(r,"mobile").pieceId,mobile);
+ assert.ok((await secondScope(5)).error,"exclusive mismatch on subsequent write");
+ assert.equal(ok(await rule(admin.c,1,null)).revision,2);
+ r=ok(await read(admin.c));assert.equal(r.rule.source,"configured");assert.equal(resolve(r,"desktop").kind,"blocked");
+ const historic=ok(await read(admin.c,special));assert.equal(historic.rule.source,"legacy");assert.equal(historic.rule.partnerId,ignition);
+ assert.ok((await rule(admin.c,0,wpt,special)).error);assert.ok((await rule(admin.c,0,null,special)).error);
+ assert.equal(owner("select row_to_json(p)::text from public.blog_posts p where id='"+ruleArticle+"'"),legacyBefore);
+ assert.equal(owner("select count(*) from public.marketing_change_log where entity='article_editorial_rule' and entity_id='"+ruleArticle+"'"),"2");
+ const stoppedSecond=ok(await admin.c.rpc("marketing_stop_draft",{p_id:second.id,p_expected_revision:secondRevision,p_state:"archived",p_reason:"Synthetic exclusivity QA"}));
+ assert.equal(stoppedSecond.status,"archived");r=ok(await read(admin.c));assert.equal(resolve(r,"desktop").pieceId,desktop);
+ assert.equal(r.proposals.some(p=>p.campaignId===second.id),false);
+ advance(await scope(admin.c,{p_article:ruleArticle,p_placement:"article_end",p_remove:true,p_desktop:null,p_mobile:null}));assert.equal(first.removed,false);
+ console.log("PASS: UX06B live rule CAS/role/gates, exact scope priority, tie, exclusive partner, cross-campaign image denial, archived exclusion, no legacy mutation");
  const before=snap(),beforeRows=await assignments(),beforeLog=changeCount();
  owner("update public.profiles set role='player' where id='"+admin.id+"'");
  assert.ok((await save(admin.c)).error);assert.ok((await scope(admin.c)).error);

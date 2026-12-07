@@ -77,10 +77,109 @@ $$;
 revoke all on function public.marketing_save_piece_editorial(uuid,integer,uuid,jsonb) from public,anon,authenticated,service_role;
 grant execute on function public.marketing_save_piece_editorial(uuid,integer,uuid,jsonb) to authenticated;
 
+-- One rule per article, independent of campaigns and the legacy CMS.
+-- Deliberately no FK to blog_posts: deleting an article in legacy must not be impeded or silently erase V2 evidence.
+-- All reads/writes revalidate the live article. NULL partner means explicit non-exclusive rule, not deletion/reset.
+create table marketing_v2_private.article_editorial_rules(
+ article_id uuid primary key,
+ partner_id uuid references public.marketing_partners(id),
+ revision integer not null check(revision between 1 and 2147483647),
+ updated_at timestamptz not null default now()
+);
+alter table marketing_v2_private.article_editorial_rules enable row level security;
+revoke all on marketing_v2_private.article_editorial_rules from public,anon,authenticated,service_role;
+
+-- Internal helper. Legacy specials cannot be cleared or reassigned, even if partner identity is missing.
+create function marketing_v2_private.editorial_rule(p_article uuid,p_slug text)
+returns jsonb language sql stable security invoker set search_path='' as $$
+ select jsonb_build_object('articleId',p_article,'revision',coalesce(r.revision,0),
+  'source',case when p_slug in ('liga-sharkania-noviembre-2026-fechas-puntos-premios-ignition','bases-oficiales-liga-sharkania-noviembre-2026') then 'legacy' when r.article_id is not null then 'configured' else 'none' end,
+  'partnerId',case when p_slug in ('liga-sharkania-noviembre-2026-fechas-puntos-premios-ignition','bases-oficiales-liga-sharkania-noviembre-2026') then (select id from public.marketing_partners where slug='ignition') else r.partner_id end)
+ from (select 1) x left join marketing_v2_private.article_editorial_rules r on r.article_id=p_article
+$$;
+revoke all on function marketing_v2_private.editorial_rule(uuid,text) from public,anon,authenticated,service_role;
+
+create function marketing_v2_private.save_article_editorial_rule(p_article uuid,p_expected_revision integer,p_partner uuid)
+returns jsonb language plpgsql security definer set search_path='' as $$
+declare article_slug text; r marketing_v2_private.article_editorial_rules%rowtype; v_revision integer;
+begin
+ perform marketing_v2_private.check_creative_admin();
+ if p_article is null or p_expected_revision is null or p_expected_revision not between 0 and 2147483646
+ then raise exception 'Invalid editorial rule reference' using errcode='22023';end if;
+ -- Same article row lock serializes first insert, rule changes and scoped proposal validation.
+ select slug into article_slug from public.blog_posts where id=p_article for update;
+ if not found then raise exception 'Unknown article' using errcode='22023';end if;
+ if article_slug in ('liga-sharkania-noviembre-2026-fechas-puntos-premios-ignition','bases-oficiales-liga-sharkania-noviembre-2026')
+ then raise exception 'Historical exclusive article is locked' using errcode='42501';end if;
+ select * into r from marketing_v2_private.article_editorial_rules where article_id=p_article for update;
+ if coalesce(r.revision,0)<>p_expected_revision then raise exception 'Article rule revision conflict' using errcode='40001';end if;
+ if p_partner is not null then
+  perform 1 from public.marketing_partners where id=p_partner for share;
+  if not found then raise exception 'Unknown partner' using errcode='22023';end if;
+ end if;
+ v_revision:=p_expected_revision+1;
+ insert into marketing_v2_private.article_editorial_rules(article_id,partner_id,revision)
+ values(p_article,p_partner,v_revision)
+ on conflict(article_id) do update set partner_id=excluded.partner_id,revision=excluded.revision,updated_at=now();
+ insert into public.marketing_change_log(actor_id,entity,entity_id,action,previous_revision,next_revision,reason)
+ values(auth.uid(),'article_editorial_rule',p_article::text,'private_exclusivity_saved',nullif(p_expected_revision,0),v_revision,
+ 'partner:'||coalesce(r.partner_id::text,'none')||'->'||coalesce(p_partner::text,'none'));
+ return marketing_v2_private.editorial_rule(p_article,article_slug);
+end $$;
+revoke all on function marketing_v2_private.save_article_editorial_rule(uuid,integer,uuid) from public,anon,authenticated,service_role;
+grant execute on function marketing_v2_private.save_article_editorial_rule(uuid,integer,uuid) to authenticated;
+create function public.marketing_save_article_editorial_rule(p_article uuid,p_expected_revision integer,p_partner uuid)
+returns jsonb language sql security invoker set search_path='' as $$
+ select marketing_v2_private.save_article_editorial_rule(p_article,p_expected_revision,p_partner)
+$$;
+revoke all on function public.marketing_save_article_editorial_rule(uuid,integer,uuid) from public,anon,authenticated,service_role;
+grant execute on function public.marketing_save_article_editorial_rule(uuid,integer,uuid) to authenticated;
+
+-- One bounded, consistent snapshot across draft campaigns. No URL, storage path, permissions or tracking payload.
+-- Only the existing pure editorialPreviewIntent resolves precedence. Never use this RPC on a public page.
+create function marketing_v2_private.read_article_editorial_preview(p_article uuid,p_placement text)
+returns jsonb language plpgsql security definer set search_path='' as $$
+declare result jsonb;
+begin
+ perform marketing_v2_private.check_creative_admin();
+ if p_article is null or p_placement is null or p_placement not in ('article_mid','article_end')
+ then raise exception 'Invalid preview context' using errcode='22023';end if;
+ with article as (select id,slug from public.blog_posts where id=p_article),
+ proposals as materialized (
+  select a.*,c.partner_id from public.marketing_assignments a join public.marketing_campaigns c on c.id=a.campaign_id
+  where c.status='draft' and a.placement_key=p_placement and a.category is null and (a.content_id is null or a.content_id=p_article::text)
+  order by a.id limit 201
+ ), pieces as materialized (
+  select k.* from public.marketing_creatives k
+  where k.id in (select desktop_creative_id from proposals union select mobile_creative_id from proposals)
+ )
+ select jsonb_build_object('rule',marketing_v2_private.editorial_rule(article.id,article.slug),
+  'proposals',(select coalesce(jsonb_agg(jsonb_build_object('id',a.id,'campaignId',a.campaign_id,'partnerId',a.partner_id,
+   'placement',a.placement_key,'contentId',a.content_id,'priority',a.priority,'desktop',a.desktop_creative_id,'mobile',a.mobile_creative_id,'enabled',a.enabled) order by a.id),'[]'::jsonb) from proposals a),
+  'pieces',(select coalesce(jsonb_agg(jsonb_build_object('id',k.id,'campaignId',k.campaign_id,'device',k.device,'format',k.format,
+   'width',k.width,'height',k.height,'alt',k.alt,'approved',k.approved,'editorial',jsonb_build_object('title',coalesce(k.editorial_title,''),'description',coalesce(k.editorial_description,''),
+    'sourceUrl',coalesce(k.editorial_source_url,''),'verifiedOn',coalesce(k.editorial_verified_on::text,''),'reviewBy',coalesce(k.editorial_review_by::text,''),
+    'customText',coalesce(k.editorial_custom_text,''),'customCode',coalesce(k.editorial_custom_code,''))) order by k.id),'[]'::jsonb) from pieces k),
+  'invalid', (select count(*)>200 or coalesce(bool_or(a.enabled or a.creative_id is not null or a.starts_at is not null or a.ends_at is not null
+    or (a.content_id is not null and not a.explicit_device_selection) or a.priority not between 0 and 100),false) from proposals a))
+ into result from article;
+ if result is null then raise exception 'Unknown article' using errcode='22023';end if;
+ if (result->>'invalid')::boolean then raise exception 'Preview scope exceeds bounds or contains unsupported proposal' using errcode='22023';end if;
+ return result-'invalid';
+end $$;
+revoke all on function marketing_v2_private.read_article_editorial_preview(uuid,text) from public,anon,authenticated,service_role;
+grant execute on function marketing_v2_private.read_article_editorial_preview(uuid,text) to authenticated;
+create function public.marketing_read_article_editorial_preview(p_article uuid,p_placement text)
+returns jsonb language sql security invoker set search_path='' as $$
+ select marketing_v2_private.read_article_editorial_preview(p_article,p_placement)
+$$;
+revoke all on function public.marketing_read_article_editorial_preview(uuid,text) from public,anon,authenticated,service_role;
+grant execute on function public.marketing_read_article_editorial_preview(uuid,text) to authenticated;
+
 -- Scope identity is immutable by (campaign, article, placement). Explicit null device is not fallback.
 create function marketing_v2_private.save_article_proposal(p_campaign uuid,p_expected_revision integer,p_article uuid,p_placement text,p_priority integer,p_desktop uuid,p_mobile uuid,p_remove boolean)
 returns jsonb language plpgsql security definer set search_path='' as $$
-declare c public.marketing_campaigns%rowtype; a public.marketing_assignments%rowtype; d text; k uuid; article_slug text; aid uuid;
+declare c public.marketing_campaigns%rowtype; a public.marketing_assignments%rowtype; d text; k uuid; article_slug text; aid uuid; v_rule jsonb;
 begin
  c:=marketing_v2_private.lock_editorial_draft(p_campaign,p_expected_revision);
  if p_article is null or p_placement is null or p_placement not in ('article_mid','article_end')
@@ -97,9 +196,10 @@ begin
  else
   select slug into article_slug from public.blog_posts where id=p_article for share;
   if not found then raise exception 'Unknown article' using errcode='22023';end if;
-  -- Preserve the two documented exclusive legacy articles; never infer other permissions from slug or metadata.
-  if article_slug in ('liga-sharkania-noviembre-2026-fechas-puntos-premios-ignition','bases-oficiales-liga-sharkania-noviembre-2026')
-   and not exists(select 1 from public.marketing_partners where id=c.partner_id and slug='ignition')
+  -- Live article row share lock above serializes against explicit article rule writes.
+  v_rule:=marketing_v2_private.editorial_rule(p_article,article_slug);
+  if (v_rule->>'source'='legacy' and v_rule->>'partnerId' is null)
+   or (v_rule->>'partnerId' is not null and v_rule->>'partnerId'<>c.partner_id::text)
   then raise exception 'Exclusive article partner mismatch' using errcode='22023';end if;
   perform 1 from public.marketing_placements where key=p_placement and family='article' and format='billboard' and not desktop_only for share;
   if not found then raise exception 'Incompatible placement' using errcode='22023';end if;

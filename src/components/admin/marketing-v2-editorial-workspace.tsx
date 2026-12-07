@@ -2,8 +2,9 @@ import {useState} from "react";
 import {EditorError} from "../../lib/marketing-v2/advanced-editor";
 import type {EditorDraft,Piece} from "../../lib/marketing-v2/advanced-editor";
 import {blankEditorial,readEditorialWorkspace,searchEditorialArticles,savePieceEditorial,saveArticleProposal} from "../../lib/marketing-v2/editorial-persistence";
-import type {ArticleOption,EditorialWorkspace,ProposalInput} from "../../lib/marketing-v2/editorial-persistence";
+import type {ArticleOption,EditorialWorkspace,ProposalInput,EditorialPreviewPiece} from "../../lib/marketing-v2/editorial-persistence";
 import type {PieceEditorial,EditorialPlacement} from "../../lib/marketing-v2/editorial-draft-contract";
+import {MarketingV2ArticleSimulation} from "./marketing-v2-article-simulation";
 
 const field="w-full min-w-0 rounded-lg border border-sk-border-2 bg-sk-bg-1 p-2 text-sk-text-1";
 const action="rounded-lg border border-sk-border-2 px-3 py-2 text-sm text-sk-accent disabled:opacity-40";
@@ -16,7 +17,7 @@ const emptyProposal=():ProposalInput=>({articleId:"",placement:"article_mid",pri
 type Props={
  draft:EditorDraft;pieces:Piece[];busy:boolean;editable:boolean;
  run:(fn:(current:()=>boolean)=>Promise<void>)=>Promise<void>;
- onRevision:(revision:number)=>void;onMessage:(message:string)=>void;onPreview:(p:Piece)=>void;
+ onRevision:(revision:number)=>void;onMessage:(message:string)=>void;onPreview:(p:EditorialPreviewPiece)=>void;
 };
 export function MarketingV2EditorialWorkspace({draft,pieces,busy,editable,run,onRevision,onMessage,onPreview}:Props){
  const [workspace,setWorkspace]=useState<EditorialWorkspace|null>(null);
@@ -107,6 +108,7 @@ export function MarketingV2EditorialWorkspace({draft,pieces,busy,editable,run,on
     {existing&&<div className="flex flex-wrap gap-2">{(["desktop","mobile"] as const).map(device=>{
      const p=pieces.find(x=>x.id===existing[device]);return <button key={device} className={action} disabled={busy||!p} onClick={()=>{if(p)onPreview(p);}}>Previsualizar propuesta {device==="desktop"?"PC":"Móvil"}</button>;
     })}</div>}
+    {proposal.articleId&&allArticles.some(a=>a.id===proposal.articleId)&&<MarketingV2ArticleSimulation key={proposal.articleId+":"+proposal.placement+":"+draft.revision} articleId={proposal.articleId} placement={proposal.placement} busy={busy} editable={canWrite} run={run} onMessage={onMessage} onPreview={onPreview}/>}
     <p className="text-sm text-sk-text-2">La propuesta específica no hereda la imagen de otro dispositivo. La vista previa usa la pieza guardada, sin enlace comercial.</p>
    </div>
   </>}

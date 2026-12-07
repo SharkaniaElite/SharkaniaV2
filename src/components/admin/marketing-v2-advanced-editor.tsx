@@ -7,6 +7,7 @@ import type { Device, Format, PlacementKey } from "../../lib/marketing-v2/core";
 import { CAN_SELECT_DRAFT_IMAGES, CAN_USE_RELEASE_IMAGES, readCreativeSelections, selectDraftCreative, EditorError, readPartners, readEditorDrafts, saveAdvanced, stopAdvanced, readPieces, makeUpload, uploadPiece, previewPiece, reconcileDraft, readPartnerCatalog, savePartner } from "../../lib/marketing-v2/advanced-editor";
 import type { CreativeSelection, EditorDraft, Partner, PartnerAdmin, Piece, Upload } from "../../lib/marketing-v2/advanced-editor";
 import { CAN_USE_EDITORIAL_DRAFTS } from "../../lib/marketing-v2/editorial-persistence";
+import type {EditorialPreviewPiece} from "../../lib/marketing-v2/editorial-persistence";
 import { MarketingV2EditorialWorkspace } from "./marketing-v2-editorial-workspace";
 
 const field="w-full min-w-0 rounded-lg border border-sk-border-2 bg-sk-bg-1 p-2 text-sk-text-1";
@@ -28,7 +29,7 @@ export function MarketingV2AdvancedEditor({metadataOnly=false}:{metadataOnly?:bo
  const [pieces,setPieces]=useState<Piece[]>([]),[dirty,setDirty]=useState(false),[busy,setBusy]=useState(false),[conflict,setConflict]=useState(false);
  const [message,setMessage]=useState(""),[reason,setReason]=useState(""),[alt,setAlt]=useState(""),[file,setFile]=useState<File|null>(null);
  const [device,setDevice]=useState<Device>("desktop"),[format,setFormat]=useState<Format>("billboard");
- const [preview,setPreview]=useState<{url:string;piece:Piece}|null>(null),[pending,setPending]=useState<Upload|null>(null);
+ const [preview,setPreview]=useState<{url:string;piece:EditorialPreviewPiece}|null>(null),[pending,setPending]=useState<Upload|null>(null);
  const mounted=useRef(true),locked=useRef(false),epoch=useRef(0),fileInput=useRef<HTMLInputElement>(null);
  useEffect(()=>{
   mounted.current=true;
@@ -82,7 +83,7 @@ export function MarketingV2AdvancedEditor({metadataOnly=false}:{metadataOnly?:bo
   setDraft(d=>({...d,revision:r.campaignRevision}));setPending(null);setFile(null);if(fileInput.current)fileInput.current.value="";setAlt("");setConflict(false);
   const list=await readPieces(input.campaignId);if(current()){setPieces(list);setMessage("Creatividad privada guardada. Revisión "+r.campaignRevision+".");}
  });}
- async function show(piece:Piece){await run(async current=>{const blob=await previewPiece(piece.id);if(current()){setPreview({url:URL.createObjectURL(blob),piece});setMessage("Vista previa privada, sin enlace comercial.");}});}
+ async function show(piece:EditorialPreviewPiece){await run(async current=>{const blob=await previewPiece(piece.id);if(current()){setPreview({url:URL.createObjectURL(blob),piece});setMessage("Vista previa privada, sin enlace comercial.");}});}
  async function stop(state:"paused"|"archived"){await run(async current=>{const r=await stopAdvanced(draft,state,reason);if(current()){const next={...draft,...r};setDraft(next);setCatalog(c=>[next,...c.filter(x=>x.id!==next.id)]);setPreview(null);setReason("");setMessage("Estado actualizado sin eliminar archivos.");}});}
  const [width,height]=CREATIVE_SIZES[format][device];
  const editable=!busy&&!pending&&draft.status==="draft",saved=!!draft.persistedId&&!dirty&&!conflict;

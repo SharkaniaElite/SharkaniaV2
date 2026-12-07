@@ -134,6 +134,21 @@ try{
    await set("Pieza editorial",pc);assert.equal(await fieldValue("Código personalizado"),"PC-QA");
    await set("Pieza editorial",mb);assert.equal(await fieldValue("Código personalizado"),"");
    assert.deepEqual(await selection(),expected);
+   await click("Simular propuestas guardadas");await has("Simulación editorial entre campañas consultada");
+   await has("Específica · prioridad 7");
+   const revBeforeRule=ok(await admin.c.from("marketing_campaigns").select("revision").eq("id",campaign.id).single()).revision;
+   await set("Partner exclusivo del artículo",partner.id);await click("Guardar exclusividad privada");await has("Regla editorial privada guardada");
+   assert.equal(await fieldValue("Partner exclusivo del artículo"),partner.id);
+   await click("Previsualizar simulación Móvil");await has("Vista previa privada");await eventually(async()=>await imgWidth("Final QA mobile")===640,"cross-campaign simulation preview");
+   await set("Partner exclusivo del artículo","");await click("Guardar exclusividad privada");await has("Regla editorial privada guardada");
+   assert.equal(await fieldValue("Partner exclusivo del artículo"),"");
+   assert.equal(ok(await admin.c.from("marketing_campaigns").select("revision").eq("id",campaign.id).single()).revision,revBeforeRule);
+   assert.deepEqual(await scoped(),a);assert.deepEqual(await selection(),expected);
+   await set("Buscar artículo por título o ID","Synthetic exclusive article");await click("Buscar artículos");await has("Catálogo de artículos consultado");
+   const special=ok(await admin.c.from("blog_posts").select("id").eq("slug","bases-oficiales-liga-sharkania-noviembre-2026").single());
+   await set("Artículo específico",special.id);await click("Simular propuestas guardadas");await has("histórica protegida");
+   assert.equal(await evaluate("Array.from(document.querySelectorAll('button')).find(x=>x.textContent.trim()==='Guardar exclusividad privada').matches(':disabled')"),true);
+   console.log("PASS: UX06B Chromium article exclusivity, cross-campaign simulation, historical protection and unchanged campaign revision");
    console.log("PASS: UX06B Chromium per-piece editorial metadata, article-specific PC/mobile selection, explicit empty device and reload");
   }
   for(const [version,width,height,alt,decoded] of [[2,1440,1000,"Final QA PC",970],[3,390,844,"Final QA mobile",640]]){
