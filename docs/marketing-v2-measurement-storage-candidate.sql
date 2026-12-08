@@ -1,6 +1,6 @@
 -- B06 REVIEW CANDIDATE: durable private storage, not a production migration.
 -- Requires a trusted integrated admission source. No API role may invoke this layer.
--- No retention chosen, no grants, no scheduler, no event ingress, no publication enablement.
+-- Technical retention policy approved in 0DY; no grants, scheduler, event ingress or publication enablement.
 begin;
 create table marketing_v2_private.measurement_storage_control(
  singleton boolean primary key default true check(singleton),
@@ -144,7 +144,7 @@ exception when invalid_text_representation or numeric_value_out_of_range or date
 end$$;
 revoke all on function marketing_v2_private.record_admitted_measurement(uuid,uuid,uuid,uuid,uuid,uuid,timestamptz,timestamptz,text,text,jsonb) from public,anon,authenticated,service_role;
 
--- Owner-only bounded cleanup. No scheduler or approved policy. Reporting must ignore expired rows.
+-- Owner-only bounded cleanup. No scheduler. Reporting must ignore expired rows.
 create function marketing_v2_private.purge_expired_measurement(p_limit integer) returns jsonb
 language plpgsql security invoker set search_path='' as $$
 declare n integer;k integer;
@@ -161,4 +161,62 @@ begin
  return jsonb_build_object('events',n,'admissionKeys',k);
 end$$;
 revoke all on function marketing_v2_private.purge_expired_measurement(integer) from public,anon,authenticated,service_role;
+
+-- 0DY: owner-approved technical policy ceilings. No notice/version or purpose enabled.
+-- Shorter durations remain possible for isolated QA or stricter retention.
+alter table marketing_v2_private.consent_policy
+ add constraint consent_ttl_b06_max check(ttl_seconds<=86400),
+ add constraint consent_retention_b06_max check(retain_seconds<=2592000),
+ alter column ttl_seconds set default 86400,
+ alter column retain_seconds set default 2592000;
+update marketing_v2_private.consent_policy
+ set ttl_seconds=coalesce(ttl_seconds,86400),retain_seconds=coalesce(retain_seconds,2592000)
+ where not enabled and (ttl_seconds is null or retain_seconds is null);
+alter table marketing_v2_private.measurement_storage_control
+ add constraint measurement_retention_b06_max check(retain_seconds<=2592000),
+ alter column retain_seconds set default 2592000;
+update marketing_v2_private.measurement_storage_control set retain_seconds=2592000
+ where singleton and not enabled and retain_seconds is null;
+
+-- Private on-demand cohort report. Not an API, no raw identifiers returned.
+-- UTC instants, half-open window, comparable affiliate click within five minutes.
+-- Expired rows excluded even if a cleanup run has not happened yet.
+create function marketing_v2_private.report_measurement(p_from timestamptz,p_to timestamptz)
+returns table(campaign_id uuid,placement text,impressions bigint,qualified_clicks bigint,
+ other_clicks bigint,terms_clicks bigint,ctr numeric)
+language plpgsql stable security invoker set search_path='' as $$
+begin
+ if p_from is null or p_to is null or not isfinite(p_from) or not isfinite(p_to)
+    or p_from>=p_to or p_to-p_from>interval '720 hours'
+    or p_from<statement_timestamp()-interval '720 hours' then
+  raise exception 'invalid report window';
+ end if;
+ return query
+ with kept as materialized (
+  select e.* from marketing_v2_private.measurement_events e
+  where e.retain_until>statement_timestamp() and e.occurred_at<=statement_timestamp()
+    and e.occurred_at>=p_from-interval '5 minutes' and e.occurred_at<p_to+interval '5 minutes'
+ ), matched as (
+  select c.event_id,i.event_id as impression_event,i.occurred_at as impression_time
+  from kept c left join kept i on i.event_id=c.impression_id
+    and i.event_name='partner_promotion_impression' and i.impression_id=i.event_id
+    and i.admission_id=c.admission_id and i.campaign_id=c.campaign_id and i.creative_id=c.creative_id
+    and i.campaign_revision=c.campaign_revision and i.creative_revision=c.creative_revision
+    and i.partner=c.partner and i.placement=c.placement and i.page_family=c.page_family
+    and i.device_class=c.device_class and i.destination_host=c.destination_host
+    and c.occurred_at>=i.occurred_at and c.occurred_at<=i.occurred_at+interval '5 minutes'
+  where c.event_name='partner_promotion_click'
+ ), counts as (
+  select e.campaign_id,e.placement,
+   count(*) filter(where e.event_name='partner_promotion_impression' and e.occurred_at>=p_from and e.occurred_at<p_to) as n_i,
+   count(distinct m.impression_event) filter(where m.impression_time>=p_from and m.impression_time<p_to) as n_q,
+   count(*) filter(where e.event_name='partner_promotion_click' and m.impression_event is null and e.occurred_at>=p_from and e.occurred_at<p_to) as n_o,
+   count(*) filter(where e.event_name='partner_promotion_terms_click' and e.occurred_at>=p_from and e.occurred_at<p_to) as n_t
+  from kept e left join matched m on m.event_id=e.event_id group by e.campaign_id,e.placement
+ )
+ select c.campaign_id,c.placement,c.n_i,c.n_q,c.n_o,c.n_t,
+  c.n_q::numeric/nullif(c.n_i,0) from counts c
+ where c.n_i+c.n_q+c.n_o+c.n_t>0 order by c.campaign_id,c.placement;
+end$$;
+revoke all on function marketing_v2_private.report_measurement(timestamptz,timestamptz) from public,anon,authenticated,service_role;
 commit;

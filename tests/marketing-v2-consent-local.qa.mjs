@@ -81,6 +81,8 @@ const page=createBoundedEvidenceProjection(config,providers),asset=createBounded
 try{
  assert.equal(owner("select count(*) from marketing_v2_private.consent_policy where enabled"),"0");
  assert.equal(owner("select count(*) from marketing_v2_private.consent_state"),"0");
+ assert.equal(owner("select count(*) from marketing_v2_private.consent_policy where not enabled and ttl_seconds=86400 and retain_seconds=2592000 and version is null and notice_sha256 is null"),"2");
+ assert.equal(owner("select count(*) from marketing_v2_private.measurement_storage_control where not enabled and retain_seconds=2592000"),"1");
  assert.equal(owner("select (has_table_privilege('authenticated','marketing_v2_private.consent_state','SELECT') or has_table_privilege('service_role','marketing_v2_private.consent_state','UPDATE') or has_table_privilege('anon','marketing_v2_private.consent_policy','SELECT'))::text"),"false");
  assert.equal(ok(await prep()),null);assert.equal(ok(await raw()),null);
  assert.ok((await prep(display,anon)).error);assert.ok((await player.client.rpc("marketing_read_consent",args())).error);
@@ -136,7 +138,7 @@ try{
  });
  try{
   assert.equal(owner("select count(*) from pg_roles r cross join pg_class c join pg_namespace n on n.oid=c.relnamespace where r.rolname in ('anon','authenticated','service_role') and n.nspname='marketing_v2_private' and c.relname in ('measurement_storage_control','measurement_admission_keys','measurement_events') and has_table_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,DELETE')"),"0");
-  assert.equal(owner("select count(*) from pg_roles r cross join pg_proc p join pg_namespace n on n.oid=p.pronamespace where r.rolname in ('anon','authenticated','service_role') and n.nspname='marketing_v2_private' and p.proname in ('record_admitted_measurement','purge_expired_measurement') and has_function_privilege(r.oid,p.oid,'EXECUTE')"),"0");
+  assert.equal(owner("select count(*) from pg_roles r cross join pg_proc p join pg_namespace n on n.oid=p.pronamespace where r.rolname in ('anon','authenticated','service_role') and n.nspname='marketing_v2_private' and p.proname in ('record_admitted_measurement','purge_expired_measurement','report_measurement') and has_function_privilege(r.oid,p.oid,'EXECUTE')"),"0");
   assert.equal(record("partner_promotion_impression"),"","storage OFF");
   const oldEpoch=storageEpoch();
   owner("update marketing_v2_private.measurement_storage_control set enabled=true,retain_seconds=600");
@@ -152,12 +154,17 @@ try{
   assert.equal(record("partner_promotion_click",epoch),"");
   assert.equal(owner("select count(*) from marketing_v2_private.measurement_events where admission_id="+quote(admission)),"2");
   assert.equal(owner("select impression_id from marketing_v2_private.measurement_events where event_id="+quote(click)),impression);
+  const report="select coalesce(jsonb_agg(to_jsonb(r)),'[]'::jsonb) from marketing_v2_private.report_measurement(statement_timestamp()-interval '1 hour',statement_timestamp()+interval '1 second') r";
+  const rows=JSON.parse(owner(report));
+  assert.deepEqual(rows,[{campaign_id:meta.campaignId,placement:meta.placement,impressions:1,qualified_clicks:1,other_clicks:0,terms_clicks:0,ctr:1}]);
   const stored=owner("select jsonb_agg(to_jsonb(e)) from marketing_v2_private.measurement_events e where admission_id="+quote(admission));
   assert.ok(!stored.includes(subject.userId)&&!stored.includes(subject.sessionId)&&!stored.includes(measurementGeneration)&&!stored.includes("https://"));
   assert.equal(ok(await withdraw(measurement)),true);
   assert.equal(record("partner_promotion_terms_click",epoch),"","withdrawal denies storage");
   owner("update marketing_v2_private.measurement_events set occurred_at=clock_timestamp()-interval '2 minutes',retain_until=clock_timestamp()-interval '1 minute' where admission_id="+quote(admission)+
    "; update marketing_v2_private.measurement_admission_keys set issued_at=clock_timestamp()-interval '2 minutes',expires_at=clock_timestamp()-interval '2 minutes'+interval '10 seconds' where id="+quote(admission));
+  assert.deepEqual(JSON.parse(owner(report)),[],"expired events excluded before purge");
+  console.log("PASS: B06 approved policy defaults OFF, private cohort report and expired exclusion");
   assert.deepEqual(JSON.parse(owner("select marketing_v2_private.purge_expired_measurement(500)")),{events:2,admissionKeys:1});
   console.log("PASS: durable private measurement storage, role denials, policy epoch, replay across DB connections, binding, impression linkage, withdrawal and bounded retention");
  }finally{
