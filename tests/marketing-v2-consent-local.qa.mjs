@@ -157,6 +157,23 @@ try{
   const report="select coalesce(jsonb_agg(to_jsonb(r)),'[]'::jsonb) from marketing_v2_private.report_measurement(statement_timestamp()-interval '1 hour',statement_timestamp()+interval '1 second') r";
   const rows=JSON.parse(owner(report));
   assert.deepEqual(rows,[{campaign_id:meta.campaignId,placement:meta.placement,impressions:1,qualified_clicks:1,other_clicks:0,terms_clicks:0,ctr:1}]);
+  const admin=await identity();
+  ok(await svc.from("profiles").insert({id:admin.userId,role:"super_admin"}));
+  const reportArgs={p_days:7};
+  try{
+   assert.ok((await anon.rpc("marketing_admin_measurement_report",reportArgs)).error);
+   assert.ok((await svc.rpc("marketing_admin_measurement_report",reportArgs)).error);
+   assert.ok((await player.client.rpc("marketing_admin_measurement_report",reportArgs)).error);
+   assert.deepEqual(ok(await admin.client.rpc("marketing_admin_measurement_report",reportArgs)),{days:7,rows});
+   assert.deepEqual(ok(await admin.client.rpc("marketing_admin_measurement_report",{p_days:30})),{days:30,rows});
+   assert.ok((await admin.client.rpc("marketing_admin_measurement_report",{p_days:31})).error);
+   assert.equal(owner("select has_function_privilege('authenticated','marketing_v2_private.report_measurement(timestamptz,timestamptz)','EXECUTE')::text"),"false");
+   const headers={...admin.headers};
+   ok(await admin.client.auth.signOut());
+   const denied=await fetch(origin+"/rest/v1/rpc/marketing_admin_measurement_report",{method:"POST",headers:{...headers,"Content-Type":"application/json"},body:JSON.stringify(reportArgs)});
+   assert.ok(!denied.ok,"revoked session must not read report");
+   console.log("PASS: B06 administrator report RPC, live role/session, aggregate-only response and denied roles");
+  }finally{await svc.auth.admin.deleteUser(admin.userId);}
   const stored=owner("select jsonb_agg(to_jsonb(e)) from marketing_v2_private.measurement_events e where admission_id="+quote(admission));
   assert.ok(!stored.includes(subject.userId)&&!stored.includes(subject.sessionId)&&!stored.includes(measurementGeneration)&&!stored.includes("https://"));
   assert.equal(ok(await withdraw(measurement)),true);

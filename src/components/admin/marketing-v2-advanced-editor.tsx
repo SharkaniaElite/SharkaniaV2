@@ -11,6 +11,7 @@ import { CAN_USE_EDITORIAL_DRAFTS } from "../../lib/marketing-v2/editorial-persi
 import type {EditorialPreviewPiece} from "../../lib/marketing-v2/editorial-persistence";
 import { MarketingV2EditorialWorkspace } from "./marketing-v2-editorial-workspace";
 import { MarketingV2HomeInventory } from "./marketing-v2-home-inventory";
+import { MarketingV2MeasurementReport } from "./marketing-v2-measurement-report";
 
 const field="w-full min-w-0 rounded-lg border border-sk-border-2 bg-sk-bg-1 p-2 text-sk-text-1";
 const action="rounded-lg border border-sk-border-2 px-3 py-2 text-sm text-sk-accent disabled:opacity-40";
@@ -189,6 +190,7 @@ export function MarketingV2AdvancedEditor({metadataOnly=false,exitGuard}:{metada
    <button className={action} onClick={()=>setPartnerForm({slug:"",name:""})}>Nuevo partner</button></div>
    <p className="text-sm text-sk-text-2 sm:col-span-2">Solo identidad. No activa partners, dominios, permisos ni campañas.</p>
   </fieldset></details>}
+  {metadataOnly&&import.meta.env.VITE_MARKETING_V2_PUBLIC_TRANSPORT==="true"&&<MarketingV2MeasurementReport campaigns={catalog}/>}
   <p role="status" className="sticky bottom-0 bg-sk-bg-2 p-2 break-words text-sm text-sk-text-1" aria-live="polite">{message}</p>
   <p className="text-sm font-semibold text-sk-text-1">No publicable. Permisos legales pendientes. No se activa ninguna promoción.</p>
  </section>;
