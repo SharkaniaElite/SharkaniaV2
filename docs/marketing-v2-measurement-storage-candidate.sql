@@ -223,7 +223,7 @@ revoke all on function marketing_v2_private.report_measurement(timestamptz,times
 -- Narrow read-only administrator RPC. No event rows, subject/session identifiers,
 -- arbitrary SQL, owner credential or access to the private report function.
 create function marketing_v2_private.admin_measurement_report(p_days integer)
-returns jsonb language plpgsql security definer set search_path='' as $
+returns jsonb language plpgsql security definer set search_path='' as $$
 declare a uuid:=auth.uid(); ts timestamptz:=statement_timestamp(); result jsonb;
 begin
  if a is null or marketing_v2_private.consent_current_session() is null then
@@ -236,13 +236,13 @@ begin
  from (select * from marketing_v2_private.report_measurement(ts-make_interval(hours=>p_days*24),ts) limit 501) r;
  if jsonb_array_length(result)>500 then raise exception 'Report row limit' using errcode='54000';end if;
  return jsonb_build_object('days',p_days,'rows',result);
-end$;
+end$$;
 revoke all on function marketing_v2_private.admin_measurement_report(integer) from public,anon,authenticated,service_role;
 grant execute on function marketing_v2_private.admin_measurement_report(integer) to authenticated;
 create function public.marketing_admin_measurement_report(p_days integer)
-returns jsonb language sql security invoker set search_path='' as $
+returns jsonb language sql security invoker set search_path='' as $$
  select marketing_v2_private.admin_measurement_report(p_days)
-$;
+$$;
 revoke all on function public.marketing_admin_measurement_report(integer) from public,anon,authenticated,service_role;
 grant execute on function public.marketing_admin_measurement_report(integer) to authenticated;
 commit;
