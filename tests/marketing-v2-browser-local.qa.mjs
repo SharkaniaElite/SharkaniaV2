@@ -273,6 +273,33 @@ try{
    assert.equal(await evaluate("document.querySelector('details[aria-label=\\\"Inventario privado de inicio\\\"]').querySelectorAll('a').length"),0);
    assert.equal(await evaluate("document.documentElement.scrollWidth<=innerWidth+1"),true);
    console.log("PASS: UX06C six independent private pairs, 12 pieces preserved, four card proposals, compact PC/mobile, incompatible card denied, explicit empty, editorial metadata and reload; no publication");
+   // UX06E delta only: existing synthetic right campaign; no new writes or uploads.
+   const guardId=homeIds[1],guardSnapshot=async()=>ok(await admin.c.from("marketing_campaigns").select("id,revision,title,summary,status").eq("id",guardId).single());
+   const beforeGuard=await guardSnapshot();
+   await cdp("Page.navigate",{url:route+"?mode=exit-guard"});await has("Catálogo consultado");
+   // Record native-dialog calls with deterministic answers in the disposable page only.
+   await evaluate("window.qaExit={answer:false,confirms:0,alerts:0};window.confirm=()=>{window.qaExit.confirms++;return window.qaExit.answer;};window.alert=()=>{window.qaExit.alerts++;}");
+   const stillEditor=()=>evaluate("!!document.querySelector('[aria-label=\\\"Editor avanzado V2\\\"]')");
+   const counts=()=>evaluate("({confirms:window.qaExit.confirms,alerts:window.qaExit.alerts})");
+   const beforeUnloadPrevented=()=>evaluate("(()=>{const e=new Event('beforeunload',{cancelable:true});window.dispatchEvent(e);return e.defaultPrevented;})()");
+   await click("QA Other tab");await has("QA other tab visible");assert.deepEqual(await counts(),{confirms:0,alerts:0});
+   await click("QA Banners");await has("Catálogo consultado");await set("Campañas guardadas",guardId);await has("Versión guardada consultada");
+   await set("Título","QA unsaved tab guard");await has("cambios sin guardar");assert.equal(await beforeUnloadPrevented(),true);
+   await click("QA Other tab");assert.equal(await stillEditor(),true);assert.equal(await fieldValue("Título"),"QA unsaved tab guard");assert.deepEqual(await counts(),{confirms:1,alerts:0});
+   await evaluate("window.qaExit.answer=true");await click("QA Other tab");await has("QA other tab visible");assert.equal(await stillEditor(),false);assert.equal(await beforeUnloadPrevented(),false);
+   await click("QA Banners");await has("Catálogo consultado");await set("Campañas guardadas",guardId);await has("Versión guardada consultada");assert.equal(await fieldValue("Título"),beforeGuard.title);
+   // Same-turn click during actual async refresh exercises synchronous operation lock.
+   await evaluate("(()=>{const b=t=>[...document.querySelectorAll('button')].find(x=>x.textContent.trim()===t);b('Consultar catálogo').click();b('QA Other tab').click();})()");
+   assert.equal(await stillEditor(),true);assert.deepEqual(await counts(),{confirms:2,alerts:1});await has("Catálogo consultado");
+   // Editorial dirty guard on existing PC piece: cancellation preserves the actual field.
+   await click("Consultar detalles editoriales");await has("Datos editoriales privados consultados");
+   await set("Pieza editorial",right.desktop_creative_id);await set("Título de pieza","QA unsaved editorial exit");await has("cambios editoriales sin guardar");await eventually(()=>beforeUnloadPrevented(),"UX06E editorial guard installed");
+   await evaluate("window.qaExit.answer=false");await click("QA Other tab");assert.equal(await stillEditor(),true);assert.equal(await fieldValue("Título de pieza"),"QA unsaved editorial exit");assert.equal(await beforeUnloadPrevented(),true);
+   await click("Descartar cambios de pieza");await eventually(async()=>!(await beforeUnloadPrevented()),"UX06E clean after editorial discard");
+   await click("QA Other tab");await has("QA other tab visible");assert.deepEqual(await counts(),{confirms:3,alerts:1});
+   assert.deepEqual(await guardSnapshot(),beforeGuard);
+   console.log("PASS: UX06E Chromium actual editor tab harness clean/cancel/discard/operation lock/editorial dirty/beforeunload cleanup, unchanged campaign snapshot; no new writes");
+
 
   }
   console.log("PASS: UX06A Chromium paused/archived PC/mobile preview, disabled editing, revision and assignments unchanged");
