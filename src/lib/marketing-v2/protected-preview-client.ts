@@ -1,0 +1,88 @@
+import type {Device,PlacementKey} from "./core";
+import {PLACEMENTS,MARKETING_V2_DIRECTORY_CARD_LIMIT} from "./core";
+import {classifyMarketingPath} from "./page-routes";
+import type {PageProjection,PublicPiece} from "./page-projection";
+
+/** Isolated preview consumes only the protected HTTP DTO. No active links or telemetry. */
+export type PreviewPiece=Omit<PublicPiece,"sourceUrl"|"destinationUrl"|"telemetry">;
+export type PreviewProjection=Omit<PageProjection,"pieces">&{pieces:readonly PreviewPiece[]};
+const CACHE="private, no-store, max-age=0";
+const BASE="https://sharkania.com/api/marketing-v2/";
+const ID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+const JWT=/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+const empty=():PreviewProjection=>({pieces:[],validUntil:null,cacheControl:CACHE,legacyFallback:false});
+const record=(x:unknown):x is Record<string,unknown>=>x!==null&&typeof x==="object"&&!Array.isArray(x);
+const keys=(x:Record<string,unknown>,expected:string[])=>Object.keys(x).length===expected.length&&expected.every(k=>Object.prototype.hasOwnProperty.call(x,k));
+const text=(v:unknown,n:number):v is string=>typeof v==="string"&&!!v.trim()&&v.length<=n;
+const id=(v:unknown):v is string=>typeof v==="string"&&ID.test(v);
+const url=(route:string,path:string,device:Device)=>BASE+route+"?"+new URLSearchParams({path,device});
+const scope=(path:string,device:Device)=>["desktop","mobile"].includes(device)&&classifyMarketingPath(path).placements.length>0;
+const mime=(r:Response)=>r.headers.get("content-type")?.split(";")[0].trim();
+async function bounded(r:Response,max:number,signal:AbortSignal):Promise<Uint8Array|null>{
+ if(!r.body||signal.aborted)return null;
+ const reader=r.body.getReader(),chunks:Uint8Array[]=[];let size=0;
+ try{
+  for(;;){const {done,value}=await reader.read();if(signal.aborted)return null;if(done)break;
+   size+=value.byteLength;if(size>max)return null;chunks.push(value);}
+  const bytes=new Uint8Array(size);let offset=0;
+  for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
+  return size?bytes:null;
+ }finally{void reader.cancel().catch(()=>{});reader.releaseLock();}
+}
+function parse(value:unknown,path:string,device:Device):PreviewProjection{
+ if(!record(value)||!keys(value,["pieces","validUntil","cacheControl","legacyFallback"])||
+ value.cacheControl!==CACHE||value.legacyFallback!==false||typeof value.validUntil!=="string"||
+ !Array.isArray(value.pieces))return empty();
+ const now=Date.now(),end=Date.parse(value.validUntil);
+ if(!Number.isFinite(end)||end<=now||end>now+15000)return empty();
+ const route=classifyMarketingPath(path),directory=route.family==="promotion_directory";
+ const cap=directory?MARKETING_V2_DIRECTORY_CARD_LIMIT:route.family==="home"||route.family==="article"?2:1;
+ if(value.pieces.length<1||value.pieces.length>cap)return empty();
+ const pieces:PreviewPiece[]=[],creativeIds=new Set<string>(),partners=new Set<string>(),campaigns=new Set<string>(),placements=new Set<string>();
+ for(const p of value.pieces){
+  if(!record(p)||!keys(p,["placement","campaignId","partnerId","creativeId","title","disclosure","image"])||
+   typeof p.placement!=="string"||!route.placements.includes(p.placement as PlacementKey)||
+   !id(p.campaignId)||!id(p.partnerId)||!id(p.creativeId)||creativeIds.has(p.creativeId)||
+   !text(p.title,300)||!text(p.disclosure,1000)||!record(p.image)||!keys(p.image,["src","width","height","alt"])||
+   !text(p.image.alt,500))return empty();
+  const placement=p.placement as PlacementKey,rule=PLACEMENTS[placement];
+  if(rule.desktopOnly&&device!=="desktop"||!directory&&placements.has(placement)||
+     directory&&(partners.has(p.partnerId)||campaigns.has(p.campaignId)))return empty();
+  // The server owns exact format validation. The client bounds dimensions and never
+  // accepts arbitrary image URLs; it does not make an eligibility decision.
+  const {width,height}=p.image;
+  if(typeof width!=="number"||typeof height!=="number"||!Number.isInteger(width)||!Number.isInteger(height)||
+     width<1||width>970||height<1||height>405)return empty();
+  const src=new URL(url("asset/"+p.creativeId,path,device));
+  if(p.image.src!==src.pathname+src.search)return empty();
+  creativeIds.add(p.creativeId);partners.add(p.partnerId);campaigns.add(p.campaignId);placements.add(placement);
+  pieces.push({placement,campaignId:p.campaignId,partnerId:p.partnerId,creativeId:p.creativeId,title:p.title,disclosure:p.disclosure,
+    image:{src:src.pathname+src.search,width,height,alt:p.image.alt}});
+ }
+ return {pieces,validUntil:value.validUntil,cacheControl:CACHE,legacyFallback:false};
+}
+/** Explicit injected transport only. No default fetch, runtime flag, token storage, or production mount. */
+export function createIsolatedProtectedPreviewClient(transport:(request:Request)=>Promise<Response>,getToken:()=>string|null){
+ const request=async(route:string,path:string,device:Device,signal:AbortSignal)=>{
+  if(signal.aborted||!scope(path,device))return null;
+  const token=getToken();if(!token||token.length>8185||!JWT.test(token))return null;
+  const r=await transport(new Request(url(route,path,device),{method:"GET",headers:{Authorization:"Bearer "+token},
+    cache:"no-store",redirect:"error",credentials:"omit",signal}));
+  if(signal.aborted||!r.ok||r.redirected||r.headers.get("cache-control")!==CACHE||
+     r.headers.get("cross-origin-resource-policy")!=="same-origin")return null;
+  return r;
+ };
+ return {
+  async loadPage(path:string,device:Device,signal:AbortSignal):Promise<PreviewProjection>{
+   try{const r=await request("page",path,device,signal);if(!r||mime(r)!=="application/json")return empty();
+    const bytes=await bounded(r,65536,signal);return bytes&&!signal.aborted?parse(JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes)),path,device):empty();
+   }catch{return empty();}
+  },
+  async loadAsset(path:string,device:Device,creativeId:string,signal:AbortSignal):Promise<Blob|null>{
+   try{if(!id(creativeId))return null;const r=await request("asset/"+creativeId,path,device,signal);
+    if(!r||mime(r)!=="image/png")return null;const bytes=await bounded(r,2097152,signal);
+    return bytes&&!signal.aborted?new Blob([new Uint8Array(bytes).buffer],{type:"image/png"}):null;
+   }catch{return null;}
+  },
+ };
+}
