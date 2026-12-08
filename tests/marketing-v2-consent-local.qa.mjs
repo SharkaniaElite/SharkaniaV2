@@ -96,7 +96,7 @@ try{
  assert.equal(gens.filter(Boolean).length,1,"nonce must be consumed once");
  const first=gens.find(Boolean);assert.notEqual(first,prepared.prepareNonce);
  assert.equal(ok(await grant(prepared)),null,"replay rejected");
- const record=await readConsent(subject,display);assert.equal(record?.generation,first);
+ const consentRecord=await readConsent(subject,display);assert.equal(consentRecord?.generation,first);
  assert.equal(await readConsent({userId:other.userId,sessionId:player.sessionId},display),null);
  assert.equal(await readConsent({userId:player.userId,sessionId:other.sessionId},display),null);
  assert.equal((await evidence.readAudience(handle))?.consentGeneration,first);
