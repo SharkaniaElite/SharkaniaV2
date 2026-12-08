@@ -5,9 +5,9 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {randomUUID} from "node:crypto";
 import {startLocalProjectionServer} from "../scripts/marketing-v2-local/projection-http.mjs";
-export async function runProjectionBrowserQA({resolve,gate,owner}){
+export async function runProjectionBrowserQA({resolve,gate,owner,protectedTransport}){
  const token=randomUUID(),handle=Object.freeze({synthetic:true});
- let pages=0,shortWindow=false,server,vite,chrome,socket;
+ let pages=0,protectedPages=0,shortWindow=false,server,vite,chrome,socket;
  const root=mkdtempSync(join(tmpdir(),"marketing-v2-page-browser-")),artifacts=process.env.QA_MARKETING_SCREENSHOTS??join(root,"screens");
  mkdirSync(artifacts,{recursive:true});
  const wait=ms=>new Promise(r=>setTimeout(r,ms));
@@ -20,7 +20,22 @@ export async function runProjectionBrowserQA({resolve,gate,owner}){
   assert.equal((await fetch(base+"/page"+query,{headers:{Authorization:"Bearer "+token,Origin:"https://evil.example"}})).status,403);
   assert.equal(pages,0);
   const {createServer}=await import("vite");
-  vite=await createServer({mode:"development",server:{host:"127.0.0.1",port:5173,strictPort:true,proxy:{"^/__marketing-v2-page/":{target:base,changeOrigin:true,rewrite:p=>p.replace(/^\/__marketing-v2-page/,"")}}}});await vite.listen();
+  vite=await createServer({mode:"development",plugins:[{name:"qa-protected-preview",configureServer(v){
+   v.middlewares.use("/__marketing-v2-protected",async(req,res)=>{
+    try{
+     if(process.env.GITHUB_ACTIONS!=="true"||process.env.QA_SUPABASE_URL!=="http://127.0.0.1:54321"||
+        req.socket.remoteAddress!=="127.0.0.1"||req.headers.host!=="127.0.0.1:5173"||
+        req.method!=="GET"||req.headers.authorization!=="Bearer qa."+token+".local"||
+        !/^\/(?:page|asset\/[a-f0-9-]{36})\?[^#]{1,1024}$/.test(req.url??"")||typeof protectedTransport!=="function"){
+      res.writeHead(404);res.end();return;
+     }
+     const url="https://sharkania.com/api/marketing-v2"+req.url;
+     if(req.url.startsWith("/page?"))protectedPages++;
+     const r=await protectedTransport(new Request(url,{headers:{Authorization:req.headers.authorization}}));
+     res.writeHead(r.status,Object.fromEntries(r.headers));res.end(Buffer.from(await r.arrayBuffer()));
+    }catch{if(!res.headersSent)res.writeHead(503);res.end();}
+   });
+  }}],server:{host:"127.0.0.1",port:5173,strictPort:true,proxy:{"^/__marketing-v2-page/":{target:base,changeOrigin:true,rewrite:p=>p.replace(/^\/__marketing-v2-page/,"")}}}});await vite.listen();
   chrome=spawn("google-chrome",["--headless=new","--no-sandbox","--disable-dev-shm-usage","--disable-background-networking","--no-first-run","--remote-debugging-address=127.0.0.1","--remote-debugging-port=9222","--user-data-dir="+join(root,"profile"),"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1","about:blank"],{stdio:"ignore"});
   const tab=await eventually(async()=>{const r=await fetch("http://127.0.0.1:9222/json/list");return (await r.json()).find(t=>t.type==="page");},"Chrome debugger");
   assert.equal(new URL(tab.webSocketDebuggerUrl).hostname,"127.0.0.1");socket=new WebSocket(tab.webSocketDebuggerUrl);
@@ -89,6 +104,22 @@ export async function runProjectionBrowserQA({resolve,gate,owner}){
   await click("Escritorio");await directoryImages();assert.equal(pages,10);await shot("directory-desktop",1440,1000,false);
   await click("OFF");await noImage();assert.equal(pages,10);
   console.log("PASS: isolated directory renders two eligible private cards in one shared page request on mobile and desktop; OFF, no active links");
+  // New delta: exact protected Pages handler + bounded client + existing React preview.
+  // Existing unredacted telemetry harness above is independent and unchanged.
+  assert.equal(typeof protectedTransport,"function");
+  await cdp("Page.navigate",{url:"http://127.0.0.1:5173/tests/fixtures/marketing-v2-page-browser.html?protected=1"});
+  await imageWidth(970);assert.equal(protectedPages,1);
+  await click("Móvil");await imageWidth(640);assert.equal(protectedPages,2);
+  await click("Directorio");await directoryImages();assert.equal(protectedPages,3);
+  assert.equal(await evaluate('document.querySelectorAll("[data-marketing-v2-slot] a").length'),0);
+  await click("Ruta excluida");await noImage();assert.equal(protectedPages,3);
+  owner(["-c","update marketing_v2_private.publication_control set emergency_off=true"]);
+  try{
+   await click("Directorio");await eventually(()=>protectedPages===4,"protected emergency request");
+   await wait(300);await noImage();
+   assert.equal(await evaluate('document.querySelectorAll("[data-legacy-surface]").length'),0);
+  }finally{owner(["-c","update marketing_v2_private.publication_control set emergency_off=false"]);}
+  console.log("PASS: B06 actual protected HTTP adapter in Chromium with local Auth/SQL/private PNG, desktop/mobile/directory, excluded path, emergency OFF and no active links");
  }finally{
   if(socket)socket.close();if(chrome){chrome.kill("SIGTERM");await wait(300);}if(vite)await vite.close();if(server)await new Promise(r=>server.close(()=>r()));rmSync(root,{recursive:true,force:true});
  }

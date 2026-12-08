@@ -316,7 +316,11 @@ try{
  owner(["-v","sha="+mh,"-v","bytes="+mb.length,"-f","tests/marketing-v2-page-browser-fixture.sql"]);
  // Keep fixture audience expiry short and fresh for this new isolated browser session.
  const liveProviders={...providers,readAudience:async()=>({countryCode:"XY",verifiedAgeThreshold:21,validUntil:new Date(Date.now()+60000).toISOString()}),readContent:async()=>({path,family:"article",contentId:"qa-post",category:"Noticias",sponsorship:{kind:"none"},articleLength:"long",validUntil:new Date(Date.now()+60000).toISOString()})};
- await runProjectionBrowserQA({resolve:createIsolatedPageProjection(config,liveProviders),gate:createIsolatedAssetGate(config,{...liveProviders,readProof,downloadPrivate}),owner});
+ await runProjectionBrowserQA({resolve:createIsolatedPageProjection(config,liveProviders),gate:createIsolatedAssetGate(config,{...liveProviders,readProof,downloadPrivate}),owner,
+  // The loopback Vite harness checks its own random capability. Keep the real
+  // disposable JWT inside Node; no actual Auth credential reaches Chromium.
+  protectedTransport:req=>publicHttp({request:new Request(req,{headers:{Authorization:"Bearer "+session.access_token}}),env:{}},()=>{throw Error("unexpected admin transport");},httpRuntime)
+ });
  // Removing only the synthetic fixture asset proves the SQL does not return absent creatives.
  ok(await svc.storage.from("marketing-v2-drafts").remove([asset]));await empty({});
  console.log("PASS: service-only SQL page projection, database OFF/emergency, audience/scope/sponsor, missing asset, private data and real PostgREST integration");

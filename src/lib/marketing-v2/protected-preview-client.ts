@@ -17,7 +17,7 @@ const text=(v:unknown,n:number):v is string=>typeof v==="string"&&!!v.trim()&&v.
 const id=(v:unknown):v is string=>typeof v==="string"&&ID.test(v);
 const url=(route:string,path:string,device:Device)=>BASE+route+"?"+new URLSearchParams({path,device});
 const scope=(path:string,device:Device)=>["desktop","mobile"].includes(device)&&classifyMarketingPath(path).placements.length>0;
-const mime=(r:Response)=>r.headers.get("content-type")?.split(";")[0].trim();
+const mime=(r:Response)=>r.headers.get("content-type")?.split(";")[0]?.trim();
 async function bounded(r:Response,max:number,signal:AbortSignal):Promise<Uint8Array|null>{
  if(!r.body||signal.aborted)return null;
  const reader=r.body.getReader(),chunks:Uint8Array[]=[];let size=0;
