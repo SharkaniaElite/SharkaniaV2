@@ -47,6 +47,10 @@ import { IGNITION_FECHA1 } from "../lib/ignition-liga-fecha1";
 
 type AdminTab = "overview" | "users" | "requests" | "missions" | "rooms" | "scoring" | "banners" | "glossary" | "analytics" | "shark_tv" | "blog" | "teleprompter";
 
+// UX07: source-only rollback switch. Never derive from runtime state or V2 availability.
+// The legacy writer and slot editor are retained solely for a separately authorized revert.
+const LEGACY_BANNER_ADMIN_ENABLED = false;
+
 // ── Descripción de cada slot de banner ───────────────────
 
 const SLOT_INFO = {
@@ -150,6 +154,7 @@ function BannerSlotEditor({
 
   // 🔥 NUEVO: Función para subir la imagen a Supabase Storage
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>, side: "desktop" | "mobile", field: "src" | "us_src") => {
+    if (!LEGACY_BANNER_ADMIN_ENABLED) return;
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -203,7 +208,7 @@ function BannerSlotEditor({
   // Al pegar una URL (en vez de subir un archivo) comprobar las dimensiones
   // reales antes de marcar la creatividad como nativa.
   const validateRemoteBanner = (side: "desktop" | "mobile", src: string) => {
-    if (!isArticleSlot || !src || value[side]?.src !== src) return;
+    if (!LEGACY_BANNER_ADMIN_ENABLED || !isArticleSlot || !src || value[side]?.src !== src) return;
     const expectedWidth = side === "desktop" ? 970 : 640;
     const expectedHeight = side === "desktop" ? 250 : 200;
     const image = new window.Image();
@@ -992,6 +997,7 @@ export function SuperAdminPage() {
   const [isSyncingViews, setIsSyncingViews] = useState(false); // 🔥 Estado para PostHog
 
   const handleLoadBanners = async () => {
+    if (!LEGACY_BANNER_ADMIN_ENABLED && !import.meta.env.DEV) return;
     if (bannersConfig) return; 
     setBannersLoading(true);
     try {
@@ -1003,7 +1009,7 @@ export function SuperAdminPage() {
   };
 
   const handleSaveBanners = async () => {
-    if (!bannersConfig) return;
+    if (!LEGACY_BANNER_ADMIN_ENABLED || !bannersConfig) return;
     setBannersSaving(true);
     try {
       await saveBannersConfig(bannersConfig);
@@ -1018,6 +1024,7 @@ export function SuperAdminPage() {
   };
 
   const handleReloadBanners = async () => {
+    if (!LEGACY_BANNER_ADMIN_ENABLED) return;
     setBannersLoading(true);
     try {
       const cfg = await getBannersConfig();
@@ -1197,7 +1204,7 @@ export function SuperAdminPage() {
                 onClick={() => {
                   if (tab === "banners" && t.key !== tab && CAN_USE_RELEASE_METADATA && !bannerExitGuard.current?.()) return;
                   setTab(t.key);
-                  if (t.key === "banners") handleLoadBanners();
+                  if (t.key === "banners" && (LEGACY_BANNER_ADMIN_ENABLED || import.meta.env.DEV)) handleLoadBanners();
                 }}
                 className={cn(
                   "text-sk-sm font-medium px-4 py-2 rounded-sm whitespace-nowrap transition-all duration-100 relative",
@@ -1931,7 +1938,14 @@ export function SuperAdminPage() {
             <div className="space-y-6">
               {/* V2 metadata does not depend on a successful legacy banner settings fetch. */}
               {CAN_USE_RELEASE_METADATA && <MarketingV2AdvancedEditor metadataOnly exitGuard={bannerExitGuard} />}
-              <details open={!CAN_USE_RELEASE_METADATA} className="rounded-xl border border-sk-border-2 p-4 space-y-4">
+              {!CAN_USE_RELEASE_METADATA && !import.meta.env.DEV && !LEGACY_BANNER_ADMIN_ENABLED && (
+                <p role="status" className="rounded-xl border border-sk-border-2 p-4 text-sm text-sk-text-2">
+                  El administrador de promociones no está disponible en este entorno. La configuración histórica se conserva; no se habilita el editor antiguo como alternativa.
+                </p>
+              )}
+              {import.meta.env.DEV && !bannersLoading && bannersConfig && <MarketingV2AdminPreview legacy={bannersConfig} />}
+              {import.meta.env.VITE_MARKETING_V2_ADMIN_READ === "true" && <MarketingV2ReleaseStatus />}
+              {LEGACY_BANNER_ADMIN_ENABLED && (<details open={!CAN_USE_RELEASE_METADATA} className="rounded-xl border border-sk-border-2 p-4 space-y-4">
                 <summary className="cursor-pointer font-bold text-sk-text-1">Administrador antiguo · configuración existente</summary>
               <div className="flex items-start justify-between gap-4 flex-wrap">
                 <div>
@@ -1966,8 +1980,6 @@ export function SuperAdminPage() {
 
               {!bannersLoading && bannersConfig && (
                 <>
-                  {import.meta.env.DEV && <MarketingV2AdminPreview legacy={bannersConfig} />}
-                  {import.meta.env.VITE_MARKETING_V2_ADMIN_READ === "true" && <MarketingV2ReleaseStatus />}
                   <div className="bg-sk-bg-2 border border-sk-border-2 rounded-xl p-5">
                     <div className="flex items-center gap-3 mb-3">
                       <span className="text-lg">🎁</span>
@@ -2133,7 +2145,7 @@ export function SuperAdminPage() {
                   </div>
                 </>
               )}
-              </details>
+              </details>)}
             </div>
           )}
 
