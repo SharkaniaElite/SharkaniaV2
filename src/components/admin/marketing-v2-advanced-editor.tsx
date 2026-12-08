@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { bannerExitDecision, allowBannerExit, type BannerExitGuard } from "../../lib/marketing-v2/banner-exit-guard";
 import { PLACEMENT_LABELS, chileLocal, chileInstants } from "../../lib/marketing-v2/admin-ux";
 import { supabase } from "../../lib/supabase";
 import { CREATIVE_SIZES, draftIssues, newDraft } from "../../lib/marketing-v2/admin-model";
@@ -20,7 +21,7 @@ type DateKey=typeof dateFields[number][0];
 const stateLabels={draft:"Borrador",paused:"Pausada",archived:"Archivada"};
 const formatLabels:Record<Format,string>={billboard:"Editorial horizontal",compact:"Compacto",rectangle:"Rectángulo lateral",card:"Tarjeta"};
 const deviceLabels:Record<Device,string>={desktop:"Escritorio",mobile:"Móvil"};
-export function MarketingV2AdvancedEditor({metadataOnly=false}:{metadataOnly?:boolean}={}){
+export function MarketingV2AdvancedEditor({metadataOnly=false,exitGuard}:{metadataOnly?:boolean;exitGuard?:BannerExitGuard}={}){
  const imagesEnabled=!metadataOnly||CAN_USE_RELEASE_IMAGES;
  const [draft,setDraft]=useState<EditorDraft>(fresh),[catalog,setCatalog]=useState<EditorDraft[]>([]),[partners,setPartners]=useState<Partner[]>([]);
  const [partnerCatalog,setPartnerCatalog]=useState<PartnerAdmin[]>([]),[partnerForm,setPartnerForm]=useState<{id?:string;revision?:number;slug:string;name:string}>({slug:"",name:""});
@@ -35,11 +36,27 @@ export function MarketingV2AdvancedEditor({metadataOnly=false}:{metadataOnly?:bo
  useEffect(()=>{
   mounted.current=true;
   const {data}=supabase.auth.onAuthStateChange((event)=>{
-   if(event==="SIGNED_OUT"){epoch.current++;setEditorialDirty(false);setDateEdits({});setPreview(null);setPending(null);setFile(null);setDraft(fresh());setPieces([]);setSelections([]);setCatalog([]);setPartners([]);setPartnerCatalog([]);setPartnerForm({slug:"",name:""});setDirty(false);setConflict(false);setMessage("Sesión cerrada.");}
+   if(event==="SIGNED_OUT"){epoch.current++;setEditorialDirty(false);setDateEdits({});setPreview(null);setPending(null);setFile(null);setDraft(fresh());setPieces([]);setSelections([]);setCatalog([]);setPartners([]);setPartnerCatalog([]);setPartnerForm({slug:"",name:""});setReason("");setAlt("");if(fileInput.current)fileInput.current.value="";setDirty(false);setConflict(false);setMessage("Sesión cerrada.");}
   });
   return ()=>{mounted.current=false;epoch.current++;data.subscription.unsubscribe();};
  },[]);
- useEffect(()=>{if(!editorialDirty)return;const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue="";};window.addEventListener("beforeunload",warn);return()=>window.removeEventListener("beforeunload",warn);},[editorialDirty]);
+ const partnerBaseline=partnerCatalog.find(p=>p.id===partnerForm.id);
+ const partnerDirty=partnerForm.id?(!partnerBaseline||partnerForm.slug!==partnerBaseline.slug||partnerForm.name!==partnerBaseline.name):!!(partnerForm.slug||partnerForm.name);
+ const hasLocalChanges=dirty||editorialDirty||partnerDirty||!!file||!!alt||!!reason||catalog.some(c=>!c.persistedId);
+ const exitDecision=bannerExitDecision({busy,pending:!!pending,dirty:hasLocalChanges});
+ // Parent tabs query the current decision, not a stale render of the parent.
+ useLayoutEffect(()=>{
+  if(!exitGuard)return;
+  const guard=()=>allowBannerExit(locked.current?"blocked":exitDecision,()=>window.confirm("Hay cambios privados sin guardar. ¿Salir y descartarlos? Para guardar, cancela y utiliza los controles del editor."),()=>window.alert("Hay una operación o reintento pendiente. Finalízalo o abandona el reintento explícitamente antes de cambiar de pestaña."));
+  exitGuard.current=guard;
+  return()=>{if(exitGuard.current===guard)exitGuard.current=null;};
+ },[exitGuard,exitDecision]);
+ useLayoutEffect(()=>{
+  if(exitDecision==="allow")return;
+  const warn=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue="";};
+  window.addEventListener("beforeunload",warn);
+  return()=>window.removeEventListener("beforeunload",warn);
+ },[exitDecision]);
  useEffect(()=>()=>{if(preview)URL.revokeObjectURL(preview.url);},[preview]);
  const run=useCallback(async(fn:(current:()=>boolean)=>Promise<void>)=>{
   if(locked.current||!mounted.current)return;locked.current=true;setBusy(true);setMessage("");
