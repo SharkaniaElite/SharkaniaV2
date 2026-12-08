@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {randomUUID} from "node:crypto";
-import {spawnSync} from "node:child_process";
+import {spawn,spawnSync} from "node:child_process";
 import {createClient} from "@supabase/supabase-js";
 import ts from "typescript";
 import {boundedRead} from "../scripts/marketing-v2-local/bounded-read.mjs";
@@ -115,6 +115,54 @@ try{
  const initial=await page(path,"desktop",handle);assert.equal(initial.pieces.length,2);
  assert.equal(JSON.stringify(initial).includes(current),false,"generation must not leak in projection");
  assert.ok(await asset(path,"desktop",handle,id));
+ // Delta only: real private PostgreSQL persistence on the already-established local Auth/projection.
+ const measurementGeneration=await give(measurement);
+ const selected=initial.pieces.find(p=>p.creativeId===id);assert.ok(selected?.telemetry);
+ const meta={campaignId:selected.campaignId,creativeId:selected.creativeId,campaignRevision:selected.telemetry.campaignRevision,
+  creativeRevision:selected.telemetry.creativeRevision,partner:selected.telemetry.partner,placement:selected.placement,family:"promotion_directory",
+  device:"desktop",affiliateHost:new URL(selected.destinationUrl).hostname,termsHost:new URL(selected.sourceUrl).hostname};
+ const quote=value=>"'"+String(value).replaceAll("'","''")+"'";
+ const admission=randomUUID(),issued=owner("select (clock_timestamp()-interval '2 seconds')::text");
+ const storageEpoch=()=>owner("select epoch from marketing_v2_private.measurement_storage_control");
+ const recordSql=(event,epoch=storageEpoch(),selection=meta,cap=admission)=>
+  "select marketing_v2_private.record_admitted_measurement("+[subject.userId,subject.sessionId,current,measurementGeneration,epoch,cap,issued].map(quote).join(",")+
+   ","+quote(issued)+"::timestamptz+interval '15 seconds','XY',"+quote(event)+","+quote(JSON.stringify(selection))+"::jsonb)";
+ const record=(...args)=>owner(recordSql(...args));
+ const parallelOwner=statement=>new Promise((resolve,reject)=>{
+  const child=spawn("psql",["-X","-qAt","-v","ON_ERROR_STOP=1","-c",statement],{stdio:["ignore","pipe","pipe"]});
+  let stdout="",stderr="";
+  child.stdout.on("data",b=>{stdout+=b;});child.stderr.on("data",b=>{stderr+=b;});
+  child.once("error",reject);child.once("close",status=>status===0?resolve(stdout.trim()):reject(Error(stderr.slice(0,1200))));
+ });
+ try{
+  assert.equal(owner("select count(*) from pg_roles r cross join pg_class c join pg_namespace n on n.oid=c.relnamespace where r.rolname in ('anon','authenticated','service_role') and n.nspname='marketing_v2_private' and c.relname in ('measurement_storage_control','measurement_admission_keys','measurement_events') and has_table_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,DELETE')"),"0");
+  assert.equal(owner("select count(*) from pg_roles r cross join pg_proc p join pg_namespace n on n.oid=p.pronamespace where r.rolname in ('anon','authenticated','service_role') and n.nspname='marketing_v2_private' and p.proname in ('record_admitted_measurement','purge_expired_measurement') and has_function_privilege(r.oid,p.oid,'EXECUTE')"),"0");
+  assert.equal(record("partner_promotion_impression"),"","storage OFF");
+  const oldEpoch=storageEpoch();
+  owner("update marketing_v2_private.measurement_storage_control set enabled=true,retain_seconds=600");
+  const epoch=storageEpoch();assert.notEqual(epoch,oldEpoch);
+  assert.equal(record("partner_promotion_impression",oldEpoch),"","stale policy epoch");
+  const statement=recordSql("partner_promotion_impression",epoch);
+  const raced=await Promise.all([parallelOwner(statement),parallelOwner(statement)]);
+  assert.equal(raced.filter(Boolean).length,1,"atomic concurrent duplicate rejection");
+  const impression=raced.find(Boolean);assert.match(impression,/^[a-f0-9-]{36}$/);
+  assert.equal(record("partner_promotion_impression",epoch),"","durable replay rejected on separate DB connection");
+  assert.equal(record("partner_promotion_click",epoch,{...meta,termsHost:"other.example"}),"","capability metadata mismatch");
+  const click=record("partner_promotion_click",epoch);assert.match(click,/^[a-f0-9-]{36}$/);
+  assert.equal(record("partner_promotion_click",epoch),"");
+  assert.equal(owner("select count(*) from marketing_v2_private.measurement_events where admission_id="+quote(admission)),"2");
+  assert.equal(owner("select impression_id from marketing_v2_private.measurement_events where event_id="+quote(click)),impression);
+  const stored=owner("select jsonb_agg(to_jsonb(e)) from marketing_v2_private.measurement_events e where admission_id="+quote(admission));
+  assert.ok(!stored.includes(subject.userId)&&!stored.includes(subject.sessionId)&&!stored.includes(measurementGeneration)&&!stored.includes("https://"));
+  assert.equal(ok(await withdraw(measurement)),true);
+  assert.equal(record("partner_promotion_terms_click",epoch),"","withdrawal denies storage");
+  owner("update marketing_v2_private.measurement_events set occurred_at=clock_timestamp()-interval '2 minutes',retain_until=clock_timestamp()-interval '1 minute' where admission_id="+quote(admission)+
+   "; update marketing_v2_private.measurement_admission_keys set issued_at=clock_timestamp()-interval '2 minutes',expires_at=clock_timestamp()-interval '2 minutes'+interval '10 seconds' where id="+quote(admission));
+  assert.deepEqual(JSON.parse(owner("select marketing_v2_private.purge_expired_measurement(500)")),{events:2,admissionKeys:1});
+  console.log("PASS: durable private measurement storage, role denials, policy epoch, replay across DB connections, binding, impression linkage, withdrawal and bounded retention");
+ }finally{
+  owner("update marketing_v2_private.measurement_storage_control set enabled=false,retain_seconds=null");
+ }
  const revokeAndRegrant=async()=>{assert.equal(ok(await withdraw()),true);const next=await give();assert.notEqual(next,current);current=next;};
  const changed=createBoundedEvidenceProjection(config,{...providers,readSnapshot:async(s,signal)=>{const value=await readSnapshot(s,signal);await revokeAndRegrant();return value;}});
  assert.equal((await changed(path,"desktop",handle)).pieces.length,0,"same age/country regrant cannot resume old projection");

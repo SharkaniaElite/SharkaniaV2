@@ -137,6 +137,7 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-device-selection-candidate.sql
           psql -X -v ON_ERROR_STOP=1 -c "NOTIFY pgrst, 'reload schema';"
           sleep 2
+          psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-measurement-storage-candidate.sql
           node --check tests/marketing-v2-consent-local.qa.mjs
           node tests/marketing-v2-consent-local.qa.mjs
           node --check tests/marketing-v2-partner-editor-local.qa.mjs
