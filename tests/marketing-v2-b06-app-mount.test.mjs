@@ -21,7 +21,11 @@ test("B06 App transport opt-in is independent; only exact origin and actually mo
 });
 test("B06 actual App mounts five existing slots and retains hard OFF Pages boundary and no links or telemetry",()=>{
  const app=read("src/App.tsx"),mount=read("src/components/marketing/marketing-v2-public-mount.tsx"),preview=read("src/components/marketing/marketing-v2-page-preview.tsx");
- assert.match(app,/<MarketingV2PublicMount mode=\{import\.meta\.env\.VITE_MARKETING_V2_SURFACE_MODE\} transportEnabled=\{import\.meta\.env\.VITE_MARKETING_V2_PUBLIC_TRANSPORT\}>/);
+ assert.match(app,/<PublicBannerMount mode=\{import\.meta\.env\.VITE_MARKETING_V2_SURFACE_MODE\} transportEnabled=\{import\.meta\.env\.VITE_MARKETING_V2_PUBLIC_TRANSPORT\}>/);
+ assert.match(app,/const PublicBannerMount = import\.meta\.env\.VITE_MARKETING_V2_PUBLIC_TRANSPORT === "true"\s*\? MarketingV2PublicMount\s*:/);
+ assert.match(preview,/createContext<\(placement:PlacementKey\)=>ReactNode>\(\(\)=>null\)/);
+ assert.match(preview,/value=\{placement=>renderPreviewSlot\(pieces,placement\)\}/);
+ assert.match(preview,/const render=useContext\(Slots\);\s*return <>\{render\(placement\)\}<\/>;/);
  assert.match(mount,/if\(!allowed\)/);assert.match(mount,/subscription\.unsubscribe\(\)/);
  assert.match(mount,/scopeKey=\{String\(identity\.revision\)\}/);
  assert.match(preview,/const key=path\+"\|"\+device\+"\|"\+mode\+"\|"\+scopeKey/);

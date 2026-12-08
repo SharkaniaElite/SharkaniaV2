@@ -8,7 +8,7 @@ import type {PublicationMode} from "../../lib/marketing-v2/surface-policy";
 type RenderPiece={piece:PreviewPiece;url:string};
 type View={key:string;deadline:number;pieces:RenderPiece[]};
 type Props={path:string;device:Device;mode:PublicationMode;scopeKey?:string;loadPage:(path:string,device:Device,signal:AbortSignal)=>Promise<PreviewProjection>;loadAsset:(path:string,device:Device,id:string,signal:AbortSignal)=>Promise<Blob|null>;children:ReactNode};
-const Slots=createContext<readonly RenderPiece[]>([]);
+const Slots=createContext<(placement:PlacementKey)=>ReactNode>(()=>null);
 const allowedMime=new Set(["image/png","image/jpeg","image/webp"]);
 /** Isolated preview only. One shared page request; no active links or direct Storage URLs. */
 export function MarketingV2PagePreview({path,device,mode,scopeKey="",loadPage,loadAsset,children}:Props){
@@ -51,10 +51,16 @@ export function MarketingV2PagePreview({path,device,mode,scopeKey="",loadPage,lo
   return ()=>{disposed=true;abort.abort();if(timer!==undefined)clearTimeout(timer);for(const url of urls)URL.revokeObjectURL(url);urls.clear();document.removeEventListener("visibilitychange",expired);};
  },[key,path,device,mode,loadPage,loadAsset]);
  const pieces=view?.key===key&&view.deadline>Date.now()&&mode==="v2"?view.pieces:[];
- return <Slots.Provider value={pieces}>{children}</Slots.Provider>;
+ return <Slots.Provider value={placement=>renderPreviewSlot(pieces,placement)}>{children}</Slots.Provider>;
 }
+// Public pages only consume the empty-by-default context. The preview renderer is
+// reachable exclusively through the opt-in provider, so it can be removed from OFF builds.
 export function MarketingV2PreviewSlot({placement}:{placement:PlacementKey}){
- const selected=useContext(Slots).filter(x=>x.piece.placement===placement);
+ const render=useContext(Slots);
+ return <>{render(placement)}</>;
+}
+function renderPreviewSlot(pieces:readonly RenderPiece[],placement:PlacementKey){
+ const selected=pieces.filter(x=>x.piece.placement===placement);
  if(!selected.length)return null;
  if(placement==="promotion_directory")return <section aria-label="Directorio comercial simulado" data-marketing-v2-directory className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">{selected.map(x=><PreviewFigure key={x.piece.creativeId} selected={x}/>)}</section>;
  const first=selected[0];return first?<PreviewFigure selected={first}/>:null;

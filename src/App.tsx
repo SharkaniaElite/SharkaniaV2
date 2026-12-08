@@ -130,6 +130,11 @@ function PreviewReadOnlyGate({children}: {children:React.ReactNode}) {
   );
 }
 
+// Build-time gate: a default build must not retain the protected preview implementation.
+const PublicBannerMount = import.meta.env.VITE_MARKETING_V2_PUBLIC_TRANSPORT === "true"
+  ? MarketingV2PublicMount
+  : ({children}: React.ComponentProps<typeof MarketingV2PublicMount>) => <>{children}</>;
+
 export function App() {
   return (
     <QueryClientProvider client={queryClient}>
@@ -143,7 +148,7 @@ export function App() {
           {/* 🔥 Modal de Verificación de Edad Global */}
           <AgeVerificationModal />
 
-          <MarketingV2PublicMount mode={import.meta.env.VITE_MARKETING_V2_SURFACE_MODE} transportEnabled={import.meta.env.VITE_MARKETING_V2_PUBLIC_TRANSPORT}>
+          <PublicBannerMount mode={import.meta.env.VITE_MARKETING_V2_SURFACE_MODE} transportEnabled={import.meta.env.VITE_MARKETING_V2_PUBLIC_TRANSPORT}>
           {/* 🔥 Suspense global */}
           <Suspense
             fallback={
@@ -305,7 +310,7 @@ export function App() {
 </Routes>
             </PreviewReadOnlyGate>
           </Suspense>
-          </MarketingV2PublicMount>
+          </PublicBannerMount>
 
           {!isArenaPreviewAuthBlocked() && <LegacySurfaceGate surface="floating_cta"><FloatingCTA /></LegacySurfaceGate>}
         </AuthInitializer>
