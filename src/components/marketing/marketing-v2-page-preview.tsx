@@ -7,12 +7,12 @@ import {isolatedSurfacePolicy} from "../../lib/marketing-v2/surface-policy";
 import type {PublicationMode} from "../../lib/marketing-v2/surface-policy";
 type RenderPiece={piece:PreviewPiece;url:string};
 type View={key:string;deadline:number;pieces:RenderPiece[]};
-type Props={path:string;device:Device;mode:PublicationMode;loadPage:(path:string,device:Device,signal:AbortSignal)=>Promise<PreviewProjection>;loadAsset:(path:string,device:Device,id:string,signal:AbortSignal)=>Promise<Blob|null>;children:ReactNode};
+type Props={path:string;device:Device;mode:PublicationMode;scopeKey?:string;loadPage:(path:string,device:Device,signal:AbortSignal)=>Promise<PreviewProjection>;loadAsset:(path:string,device:Device,id:string,signal:AbortSignal)=>Promise<Blob|null>;children:ReactNode};
 const Slots=createContext<readonly RenderPiece[]>([]);
 const allowedMime=new Set(["image/png","image/jpeg","image/webp"]);
 /** Isolated preview only. One shared page request; no active links or direct Storage URLs. */
-export function MarketingV2PagePreview({path,device,mode,loadPage,loadAsset,children}:Props){
- const key=path+"|"+device+"|"+mode;
+export function MarketingV2PagePreview({path,device,mode,scopeKey="",loadPage,loadAsset,children}:Props){
+ const key=path+"|"+device+"|"+mode+"|"+scopeKey;
  const [view,setView]=useState<View|null>(null);
  useEffect(()=>{
   const abort=new AbortController(),urls=new Set<string>();

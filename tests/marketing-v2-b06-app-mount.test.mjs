@@ -1,0 +1,34 @@
+import assert from "node:assert/strict";
+import {test} from "node:test";
+import {readFileSync} from "node:fs";
+import ts from "typescript";
+const read=path=>readFileSync(new URL("../"+path,import.meta.url),"utf8");
+function load(path,deps={}){
+ const code=ts.transpileModule(read(path),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
+ const m={exports:{}};
+ new Function("module","exports","require",code)(m,m.exports,name=>{if(!Object.hasOwn(deps,name))throw Error(name);return deps[name];});
+ return m.exports;
+}
+const routes=load("src/lib/marketing-v2/page-routes.ts");
+const {publicMountAllowed}=load("src/lib/marketing-v2/public-mount-policy.ts",{"./page-routes":routes});
+test("B06 App transport opt-in is independent; only exact origin and actually mounted route families",()=>{
+ for(const mode of [undefined,"legacy","off",null,"v2"])for(const flag of [undefined,false,true,"false","true"]){
+  assert.equal(publicMountAllowed(mode,flag,"https://sharkania.com","/"),mode==="v2"&&flag==="true");
+ }
+ for(const path of ["/","/blog/sample","/noticias/sample","/promociones"])assert.equal(publicMountAllowed("v2","true","https://sharkania.com",path),true);
+ for(const path of ["/admin","/ranking","/login","/tools","/promociones/sample","/blog/a?x=1","/blog/a/b"])assert.equal(publicMountAllowed("v2","true","https://sharkania.com",path),false);
+ for(const origin of ["http://sharkania.com","https://www.sharkania.com","https://preview.pages.dev",""])assert.equal(publicMountAllowed("v2","true",origin,"/"),false);
+});
+test("B06 actual App mounts five existing slots and retains hard OFF Pages boundary and no links or telemetry",()=>{
+ const app=read("src/App.tsx"),mount=read("src/components/marketing/marketing-v2-public-mount.tsx"),preview=read("src/components/marketing/marketing-v2-page-preview.tsx");
+ assert.match(app,/<MarketingV2PublicMount mode=\{import\.meta\.env\.VITE_MARKETING_V2_SURFACE_MODE\} transportEnabled=\{import\.meta\.env\.VITE_MARKETING_V2_PUBLIC_TRANSPORT\}>/);
+ assert.match(mount,/if\(!allowed\)/);assert.match(mount,/subscription\.unsubscribe\(\)/);
+ assert.match(mount,/scopeKey=\{String\(identity\.revision\)\}/);
+ assert.match(preview,/const key=path\+"\|"\+device\+"\|"\+mode\+"\|"\+scopeKey/);
+ for(const [path,slots] of [["src/pages/arena-home.tsx",["home_featured","home_directory"]],["src/pages/blog-post.tsx",["article_mid","article_end"]],["src/pages/promotions.tsx",["promotion_directory"]]]){
+  const source=read(path);
+  for(const slot of slots)assert.equal(source.split('<MarketingV2PreviewSlot placement="'+slot+'" />').length,2);
+ }
+ assert.doesNotMatch(preview,/<a\s|posthog|capture\(/i);
+ assert.match(read("functions/api/marketing-v2/[[path]].ts"),/export const onRequest = \(context: Context\) => handleMarketingV2Request\(context\);/);
+});

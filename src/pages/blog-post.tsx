@@ -1,3 +1,4 @@
+import { MarketingV2PreviewSlot } from "../components/marketing/marketing-v2-page-preview";
 import { LegacySurfaceGate } from "../components/marketing/marketing-v2-release-boundary";
 // src/pages/blog-post.tsx
 import { useArticleSchema, useBreadcrumbSchema } from "../components/seo/structured-data";
@@ -542,11 +543,13 @@ export default function BlogPostPage() {
                       && !isIgnitionSponsoredArticle(post) && !!post.custom_banner_mid_src;
                     return <Fragment key={i}>
                       <BlockRenderer block={block} inlineImage={post.image_inline} h2Index={h2Index} postTitle={post.title} glossaryTerms={glossaryTerms ?? []} alreadyLinked={alreadyLinked.current} post={post} />
+                      {((block.type === "h2" && h2Index === 3) || (post.body.filter(b => b.type === "h2").length < 3 && i === Math.floor((post.body.length - 1) / 2))) && <MarketingV2PreviewSlot placement="article_mid" />}
                       <LegacySurfaceGate surface="article_mid">{shortArticleMid && post.custom_banner_mid_src && <LegacySurfaceGate surface="article_override"><ArticleImageBanner src={post.custom_banner_mid_src} href={post.custom_banner_mid_href} label="Publicidad editorial intermedia" /></LegacySurfaceGate>}</LegacySurfaceGate>
                     </Fragment>;
                   })}
                 </div>
 
+                <MarketingV2PreviewSlot placement="article_end" />
                 <LegacySurfaceGate surface="article_end">
                 {isIgnitionBasesArticle(post) ? <LegacySurfaceGate surface="ignition_exclusive"><IgnitionBasesBanner slot="final" /></LegacySurfaceGate>
                  : isIgnitionLeagueArticle(post) ? <LegacySurfaceGate surface="ignition_exclusive"><IgnitionArticleBanner slot="final" /></LegacySurfaceGate>

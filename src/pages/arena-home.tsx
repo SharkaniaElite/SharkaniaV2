@@ -1,3 +1,4 @@
+import { MarketingV2PreviewSlot } from "../components/marketing/marketing-v2-page-preview";
 import { LegacySurfaceGate } from "../components/marketing/marketing-v2-release-boundary";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -331,6 +332,8 @@ export function ArenaHomePage() {
 
       {/* Publicidad secundaria tras ranking y torneos; nunca por encima de la competición. */}
       <LegacySurfaceGate surface="home_grid"><VerifiedSecondaryBannerStrip /></LegacySurfaceGate>
+      <MarketingV2PreviewSlot placement="home_featured" />
+      <MarketingV2PreviewSlot placement="home_directory" />
 
       <section className="arena-editorial arena-scene" ref={editorialRef} aria-labelledby="home-news-title">
         <img className="arena-scene-photo" src="/images/arena/home-editorial.webp" alt="" aria-hidden="true" width={720} height={240} loading="lazy" decoding="async" />
