@@ -3,7 +3,8 @@ import { CAN_USE_RELEASE_METADATA } from "../lib/marketing-v2/advanced-editor";
 import { MarketingV2ReleaseStatus } from "../components/admin/marketing-v2-release-status";
 import { MarketingV2AdminPreview } from "../components/admin/marketing-v2-admin-preview";
 // src/pages/super-admin.tsx
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
+import type { BannerExitGuard } from "../lib/marketing-v2/banner-exit-guard";
 import { Link } from "react-router-dom";
 import { PageShell } from "../components/layout/page-shell";
 import { StatCard } from "../components/ui/stat-card";
@@ -527,6 +528,7 @@ function BannerSlotEditor({
 
 export function SuperAdminPage() {
   const [tab, setTab] = useState<AdminTab>("overview");
+  const bannerExitGuard: BannerExitGuard = useRef(null);
   const [reqCategory, setReqCategory] = useState<"clubs" | "claims" | "wpt" | "latin" | "ignition">("clubs");
   const [reqView, setReqView] = useState<"pending" | "history">("pending");
   const [entityForm, setEntityForm] = useState<{
@@ -1193,6 +1195,7 @@ export function SuperAdminPage() {
               <button
                 key={t.key}
                 onClick={() => {
+                  if (tab === "banners" && t.key !== tab && CAN_USE_RELEASE_METADATA && !bannerExitGuard.current?.()) return;
                   setTab(t.key);
                   if (t.key === "banners") handleLoadBanners();
                 }}
@@ -1927,7 +1930,7 @@ export function SuperAdminPage() {
           {tab === "banners" && (
             <div className="space-y-6">
               {/* V2 metadata does not depend on a successful legacy banner settings fetch. */}
-              {CAN_USE_RELEASE_METADATA && <MarketingV2AdvancedEditor metadataOnly />}
+              {CAN_USE_RELEASE_METADATA && <MarketingV2AdvancedEditor metadataOnly exitGuard={bannerExitGuard} />}
               <details open={!CAN_USE_RELEASE_METADATA} className="rounded-xl border border-sk-border-2 p-4 space-y-4">
                 <summary className="cursor-pointer font-bold text-sk-text-1">Administrador antiguo · configuración existente</summary>
               <div className="flex items-start justify-between gap-4 flex-wrap">

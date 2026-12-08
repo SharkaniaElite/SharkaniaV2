@@ -27,7 +27,7 @@ test("metadata-only opt-in does not enable images; hosted and local transport st
  assert.ok(admin.includes('import { CAN_USE_RELEASE_METADATA } from "../lib/marketing-v2/advanced-editor";'));
  assert.ok(client.includes('window.location.origin==="https://sharkania.com"'));
  assert.ok(client.includes('==="https://nhpjzywfzljtlqaigzed.supabase.co"'));
- const mount='{CAN_USE_RELEASE_METADATA && <MarketingV2AdvancedEditor metadataOnly />}';
+ const mount='{CAN_USE_RELEASE_METADATA && <MarketingV2AdvancedEditor metadataOnly exitGuard={bannerExitGuard} />}';
  assert.equal(admin.split(mount).length,2);
  assert.ok(admin.indexOf(mount)<admin.indexOf('{!bannersLoading && bannersConfig && ('));
  assert.ok(admin.indexOf(mount)<admin.indexOf('{bannersLoading && (',admin.indexOf(mount)));
