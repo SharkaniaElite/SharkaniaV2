@@ -48,7 +48,7 @@ async function give(p=display){
  const gen=ok(await grant(prepared,p));assert.ok(gen);return gen;
 }
 const rpc=async(name,body,signal)=>{
- assert.ok(["marketing_read_consent","marketing_read_page_snapshot","marketing_read_asset_proof"].includes(name));
+ assert.ok(["marketing_read_consent","marketing_read_page_snapshot","marketing_read_asset_proof","marketing_read_declared_page_snapshot","marketing_read_declared_asset_proof"].includes(name));
  return {data:await boundedRead(origin,"/rest/v1/rpc/"+name,{headers:serviceHeaders,signal:signal??new AbortController().signal,body,limit:1048576}),error:null};
 };
 const {createPersistedConsentReader}=await import(load("persisted-consent"));
@@ -117,6 +117,45 @@ try{
  const initial=await page(path,"desktop",handle);assert.equal(initial.pieces.length,2);
  assert.equal(JSON.stringify(initial).includes(current),false,"generation must not leak in projection");
  assert.ok(await asset(path,"desktop",handle,id));
+ // Reuse the real local Auth, persisted consent, SQL snapshot and byte gate.
+ // Declaration is synthetic test input, NOT proof of age or an approved live issuer.
+ const cid=initial.pieces.find(p=>p.creativeId===id)?.campaignId;assert.ok(cid);
+ const declarationPolicy={...policy,territories:[{countryCode:"XY",scope:"location_and_residence",minAge:18,acceptPublisherDeclaration:true}],declarationIssuers:["qa-publisher-declaration"]};
+ let declarationSession=subject.sessionId,declaredRisk="clear",includeResidence=true;
+ const declarationSource={...source,read:async(h,signal)=>{
+  const b=await source.read(h,signal);if(!b)return null;
+  const {age,residence,...rest}=b;
+  return {...rest,ageDeclaration:{...age,issuer:"qa-publisher-declaration",threshold:18,sessionId:declarationSession},location:{...rest.location,networkRisk:declaredRisk},...(includeResidence?{residence}:{})};
+ }};
+ const declarationReader=createAudienceEvidenceReader(declarationSource,declarationPolicy);
+ const dp={...providers,readAudience:declarationReader.readAudience};
+ const declarationPage=createBoundedEvidenceProjection(config,dp),declarationAsset=createBoundedEvidenceAssetGate(config,{...dp,readProof,downloadPrivate});
+ const declarationArgs={p_country:"XY",p_declared_age:18,p_device:"desktop",p_placements:["promotion_directory"],p_content_id:null,p_category:null,p_sponsor_id:null,p_sponsor_slug:null};
+ const rawDeclaration=()=>svc.rpc("marketing_read_declared_page_snapshot",declarationArgs);
+ assert.equal(owner("select count(*) from public.marketing_market_permissions where age_control_method<>'verified'"),"0");
+ assert.ok((await player.client.rpc("marketing_read_declared_page_snapshot",declarationArgs)).error);
+ assert.ok((await anon.rpc("marketing_read_declared_asset_proof",{...declarationArgs,p_creative:id})).error);
+ const declared=await declarationReader.readAudience(handle);assert.equal(declared?.verifiedAgeThreshold,null);assert.equal(declared?.declaredAgeThreshold,18);
+ assert.equal((await declarationPage(path,"desktop",handle)).pieces.length,0);
+ const originalMin=owner("select min_age from public.marketing_campaigns where id='"+cid+"'");
+ try{
+  owner("update public.marketing_market_permissions set age_control_method='declared_18' where campaign_id='"+cid+"' and country_code='XY'");
+  assert.equal((await declarationPage(path,"desktop",handle)).pieces.length,0,"18 declaration must not satisfy 21");
+  owner("update public.marketing_campaigns set min_age=18 where id='"+cid+"'");
+  const ds=ok(await rawDeclaration());assert.equal(ds.campaigns.length,1);assert.equal(ds.campaigns[0].id,cid);assert.equal(ds.permissions[0].ageControlMethod,"declared_18");
+  assert.equal((await declarationPage(path,"desktop",handle)).pieces.length,1);
+  assert.ok(await declarationAsset(path,"desktop",handle,id));
+  assert.equal(ok(await svc.rpc("marketing_read_declared_page_snapshot",{...declarationArgs,p_declared_age:21})),null);
+  declarationSession=other.sessionId;assert.equal((await declarationPage(path,"desktop",handle)).pieces.length,0);declarationSession=subject.sessionId;
+  declaredRisk="unknown";assert.equal((await declarationPage(path,"desktop",handle)).pieces.length,0);declaredRisk="clear";
+  includeResidence=false;assert.equal((await declarationPage(path,"desktop",handle)).pieces.length,0);includeResidence=true;
+  owner("update public.marketing_market_permissions set age_control_method='verified' where campaign_id='"+cid+"' and country_code='XY'");
+  assert.equal(await declarationAsset(path,"desktop",handle,id),null);
+  assert.equal((await declarationPage(path,"desktop",handle)).pieces.length,0);
+ }finally{
+  owner("update public.marketing_campaigns set min_age="+Number(originalMin)+" where id='"+cid+"'; update public.marketing_market_permissions set age_control_method='verified' where campaign_id='"+cid+"' and country_code='XY'");
+ }
+ console.log("PASS: B06 explicit publisher declaration, strict default, per-market 18 threshold, live session/consent, risk/residence and asset recheck");
  // Delta only: real private PostgreSQL persistence on the already-established local Auth/projection.
  const measurementGeneration=await give(measurement);
  const selected=initial.pieces.find(p=>p.creativeId===id);assert.ok(selected?.telemetry);

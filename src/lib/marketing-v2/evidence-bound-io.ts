@@ -37,7 +37,7 @@ function scopeFor<H>(config:IsolatedConfig,p:Providers<H>,ms:number,closed:()=>b
  function bound(value:string){deadline=Math.min(deadline,time(value));guard();}
  const readAudience=async(h:H):Promise<Audience|null>=>{
   const a=await read(()=>p.readAudience(h,signal));if(!a)return null;
-  const key=JSON.stringify([a.countryCode,a.verifiedAgeThreshold,a.consentGeneration??null]);
+  const key=JSON.stringify([a.countryCode,a.verifiedAgeThreshold,a.declaredAgeThreshold??null,a.consentGeneration??null]);
   if(audienceKey!==null&&key!==audienceKey)throw Error("audience changed");
   audienceKey=key;bound(a.validUntil);return {...a};
  };

@@ -18,7 +18,9 @@ export function createIsolatedAssetProofReader(rpc:Rpc){
  return async(scope:QueryScope,id:string,signal?:AbortSignal):Promise<AssetProof|null>=>{
   if(typeof window!=="undefined"||!uuid(id))return null;
   try{
-   const {data,error}=await rpc("marketing_read_asset_proof",{p_country:scope.countryCode,p_age:scope.verifiedAgeThreshold,p_device:scope.device,p_placements:[...scope.placements],p_content_id:scope.contentId??null,p_category:scope.category??null,p_sponsor_id:scope.exclusivePartnerId??null,p_sponsor_slug:scope.exclusivePartnerSlug??null,p_creative:id},signal);
+   const declared=scope.declaredAgeThreshold!==undefined;
+   if(declared&&(scope.declaredAgeThreshold!==18||scope.verifiedAgeThreshold!==null))return null;
+   const {data,error}=await rpc(declared?"marketing_read_declared_asset_proof":"marketing_read_asset_proof",{p_country:scope.countryCode,...(declared?{p_declared_age:18}:{p_age:scope.verifiedAgeThreshold}),p_device:scope.device,p_placements:[...scope.placements],p_content_id:scope.contentId??null,p_category:scope.category??null,p_sponsor_id:scope.exclusivePartnerId??null,p_sponsor_slug:scope.exclusivePartnerSlug??null,p_creative:id},signal);
    return error?null:parseProof(data,id);
   }catch{return null;}
  };

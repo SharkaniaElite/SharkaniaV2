@@ -59,6 +59,8 @@ export interface Campaign {
 export interface MarketPermission {
   campaignId: string; countryCode: string; advertising: "pending" | "allowed" | "denied";
   operatorEligible: boolean; evidenceUrl: string; legalReviewedAt: string; legalReviewDueAt: string;
+  /** Missing means verified-only. Explicit per-campaign/country approval is required for a declaration. */
+  ageControlMethod?: "verified" | "declared_18";
 }
 export interface Creative {
   id: string; campaignId: string; device: Device; format: Format;
@@ -73,6 +75,8 @@ export interface Context {
   family: Family; device: Device; countryCode: string | null;
   /** Minimum age threshold already verified by a trusted eligibility mechanism; not DOB. */
   verifiedAgeThreshold: number | null;
+  /** A session-bound declaration is not verified age and proves no threshold above 18. */
+  declaredAgeThreshold?: 18;
   now: string; contentId?: string; category?: string; exclusivePartnerId?: string;
   articleLength?: "short" | "long"; editoriallyRelevant?: boolean;
 }
@@ -118,6 +122,12 @@ function unique<T>(items: readonly T[], predicate: (item: T) => boolean): T | un
   const matches = items.filter(predicate);
   return matches.length === 1 ? matches[0] : undefined;
 }
+function validVerifiedAge(age: number | null): boolean {
+  return Number.isInteger(age) && (age ?? 0) >= 18 && (age ?? 0) <= 120;
+}
+function declaredAdult(context: Context): boolean {
+  return context.verifiedAgeThreshold === null && context.declaredAgeThreshold === 18;
+}
 function campaignReason(input: Input, campaign: Campaign, now: number): BlockReason | null {
   const context = input.context;
   if (campaign.status !== "approved") return "campaign_not_approved";
@@ -127,7 +137,8 @@ function campaignReason(input: Input, campaign: Campaign, now: number): BlockRea
   if (!campaign.title.trim() || !campaign.disclosure.trim() || !https(campaign.sourceUrl) ||
       !allowedUrl(campaign.destinationUrl, partner.approvedDestinationHosts) ||
       !Number.isInteger(campaign.minAge) || campaign.minAge < 18) return "invalid_campaign";
-  if (context.verifiedAgeThreshold === null || context.verifiedAgeThreshold < campaign.minAge) return "ineligible_audience";
+  const age = context.verifiedAgeThreshold ?? (declaredAdult(context) ? 18 : 0);
+  if (age < campaign.minAge) return "ineligible_audience";
   const start = instant(campaign.startsAt);
   const end = instant(campaign.endsAt);
   if (start === null || (campaign.endsAt !== null && (end === null || end <= start)) ||
@@ -138,6 +149,9 @@ function campaignReason(input: Input, campaign: Campaign, now: number): BlockRea
   const permission = unique(input.permissions, p => p.campaignId === campaign.id && p.countryCode === context.countryCode);
   if (!permission || permission.advertising !== "allowed" || permission.operatorEligible !== true ||
       !https(permission.evidenceUrl) || !reviewed(permission.legalReviewedAt, permission.legalReviewDueAt, now)) return "market_blocked";
+  const method = permission.ageControlMethod ?? "verified";
+  if (method !== "verified" && method !== "declared_18") return "market_blocked";
+  if (declaredAdult(context) && (method !== "declared_18" || campaign.minAge !== 18)) return "ineligible_audience";
   return null;
 }
 function assignmentMatches(a: Assignment, context: Context, now: number): boolean {
@@ -168,7 +182,7 @@ export function resolveMarketingPage(input: Input): Decision[] {
   const limit = Object.prototype.hasOwnProperty.call(LIMITS, ctx.family) ? LIMITS[ctx.family] ?? 0 : 0;
   if (!limit) return all("route_excluded");
   if (now === null || !ctx.countryCode || !/^[A-Z]{2}$/.test(ctx.countryCode) ||
-      !Number.isInteger(ctx.verifiedAgeThreshold) || (ctx.verifiedAgeThreshold ?? 0) < 18 ||
+      !(ctx.declaredAgeThreshold === undefined ? validVerifiedAge(ctx.verifiedAgeThreshold) : declaredAdult(ctx)) ||
       (ctx.device !== "desktop" && ctx.device !== "mobile")) return all("ineligible_audience");
   if ((["article", "club", "league", "tournament", "promotion_detail"] as Family[]).includes(ctx.family) && !ctx.contentId?.trim()) return all("unresolved_context");
   if ((ctx.family === "promotion_detail" || ctx.family === "club" || ctx.family === "league") && !ctx.exclusivePartnerId?.trim()) return all("unresolved_context");

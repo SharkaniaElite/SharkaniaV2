@@ -2,19 +2,21 @@
  * A trusted adapter must authenticate and return a current, consistent snapshot.
  * No browser claim, network call, storage, SDK, or real issuer is implemented here.
  */
-export type AudienceEvidence={countryCode:string;verifiedAgeThreshold:number;validUntil:string;consentGeneration?:string};
+export type AudienceEvidence={countryCode:string;verifiedAgeThreshold:number|null;declaredAgeThreshold?:18;validUntil:string;consentGeneration?:string};
 export type MeasurementEvidence={allowed:true;validUntil:string;displayGeneration?:string;measurementGeneration?:string};
 type Bound={sessionId:string;issuer:string;issuedAt:string;expiresAt:string;revokedAt:null|string};
 export type EvidenceBundle={
  session:Bound&{active:boolean};
- age:Bound&{threshold:number};
+ age?:Bound&{threshold:number};
+ /** A publisher declaration observed for this session; never a verified-age assertion. */
+ ageDeclaration?:Bound&{threshold:18};
  location:Bound&{countryCode:string;networkRisk:"clear"|"unknown"|"suspected"};
  residence?:Bound&{countryCode:string};
  display:Bound&{purpose:"commercial_display";version:string;granted:boolean;generation?:string};
  measurement?:Bound&{purpose:"commercial_measurement";version:string;granted:boolean;generation?:string};
 };
-export type TerritoryRule={countryCode:string;scope:"location_only"|"location_and_residence";minAge:number};
-export type EvidencePolicy={territories:readonly TerritoryRule[];sessionIssuers:readonly string[];ageIssuers:readonly string[];locationIssuers:readonly string[];residenceIssuers:readonly string[];consentIssuers:readonly string[];displayVersion:string;measurementVersion:string;requireConsentGeneration?:boolean};
+export type TerritoryRule={countryCode:string;scope:"location_only"|"location_and_residence";minAge:number;acceptPublisherDeclaration?:boolean};
+export type EvidencePolicy={territories:readonly TerritoryRule[];sessionIssuers:readonly string[];ageIssuers:readonly string[];declarationIssuers?:readonly string[];locationIssuers:readonly string[];residenceIssuers:readonly string[];consentIssuers:readonly string[];displayVersion:string;measurementVersion:string;requireConsentGeneration?:boolean};
 export type EvidenceSource<H>={read:(handle:H,signal:AbortSignal)=>Promise<EvidenceBundle|null>;now:()=>string};
 const MAX_MS=15000;
 const token=(v:unknown):v is string=>typeof v==="string"&&v.length>0&&v.length<=256&&v===v.trim();
@@ -49,8 +51,12 @@ export function createAudienceEvidenceReader<H>(source:EvidenceSource<H>,policy:
    const rules=policy.territories.filter(r=>r.countryCode===code),rule=rules[0];
    if(rules.length!==1||!rule||!["location_only","location_and_residence"].includes(rule.scope)||!Number.isInteger(rule.minAge)||rule.minAge<18||rule.minAge>120)return null;
    const age=b.age?.threshold;
-   if(!Number.isInteger(age)||age<rule.minAge||age>120)return null;
-   const bounds=[start+timeoutMs,expiry(b.session,id,policy.sessionIssuers,now),expiry(b.age,id,policy.ageIssuers,now),expiry(b.location,id,policy.locationIssuers,now),consent(b.display,"commercial_display",policy.displayVersion,id,policy,now)];
+   // A failed verified assertion cannot silently fall back to a declaration. Both together are ambiguous.
+   const declared=b.age===undefined&&b.ageDeclaration?.threshold===18&&rule.minAge===18&&rule.acceptPublisherDeclaration===true;
+   if(b.age!==undefined&&b.ageDeclaration!==undefined)return null;
+   if(!declared&&(typeof age!=="number"||!Number.isInteger(age)||age<rule.minAge||age>120))return null;
+   const ageExpiry=declared?expiry(b.ageDeclaration,id,policy.declarationIssuers??[],now):expiry(b.age,id,policy.ageIssuers,now);
+   const bounds=[start+timeoutMs,expiry(b.session,id,policy.sessionIssuers,now),ageExpiry,expiry(b.location,id,policy.locationIssuers,now),consent(b.display,"commercial_display",policy.displayVersion,id,policy,now)];
    if(rule.scope==="location_and_residence"){
     if(b.residence?.countryCode!==code)return null;
     bounds.push(expiry(b.residence,id,policy.residenceIssuers,now));
@@ -58,7 +64,7 @@ export function createAudienceEvidenceReader<H>(source:EvidenceSource<H>,policy:
    if(bounds.some(x=>x===null))return null;
    const end=Math.min(...bounds.map(x=>x??0));
    if(end<=now)return null;
-   const audience={countryCode:code,verifiedAgeThreshold:age,validUntil:new Date(end).toISOString(),...(b.display.generation?{consentGeneration:b.display.generation}:{})};
+   const audience:AudienceEvidence={countryCode:code,verifiedAgeThreshold:declared?null:age??null,...(declared?{declaredAgeThreshold:18 as const}:{}),validUntil:new Date(end).toISOString(),...(b.display.generation?{consentGeneration:b.display.generation}:{})};
    const measurementEnd=measure?consent(b.measurement,"commercial_measurement",policy.measurementVersion,id,policy,now):null;
    return {audience,measurement:measurementEnd===null?null:{allowed:true,validUntil:new Date(Math.min(end,measurementEnd)).toISOString(),...(b.display.generation?{displayGeneration:b.display.generation}:{}),...(b.measurement?.generation?{measurementGeneration:b.measurement.generation}:{})}};
   }catch{return null;}finally{if(timer!==undefined)clearTimeout(timer);if(onAbort)signal.removeEventListener('abort',onAbort);controller.abort();}
