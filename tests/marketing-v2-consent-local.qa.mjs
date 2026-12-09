@@ -441,7 +441,7 @@ try{
  assert.equal(await readConsent(subject,display),null,"current session removed");
  // The scheduler body is tested directly; no pg_cron installation or scheduled job in CI.
  const expiredAdmission=randomUUID(),freshAdmission=randomUUID();
- owner("insert into marketing_v2_private.publisher_measurement_admissions(id,binding_sha256,scope_sha256,rate_bucket,rate_sha256,storage_epoch,issued_at,expires_at,retain_until) values ('"+expiredAdmission+"',repeat('a',64),repeat('b',64),0,repeat('c',64),gen_random_uuid(),clock_timestamp()-interval '2 minutes',clock_timestamp()-interval '2 minutes'+interval '10 seconds',clock_timestamp()-interval '1 minute'),('"+freshAdmission+"',repeat('d',64),repeat('e',64),0,repeat('f',64),gen_random_uuid(),clock_timestamp(),clock_timestamp()+interval '10 seconds',clock_timestamp()+interval '30 seconds')");
+ owner("insert into marketing_v2_private.publisher_measurement_admissions(id,binding_sha256,scope_sha256,rate_bucket,rate_sha256,storage_epoch,issued_at,expires_at,retain_until) values ('"+expiredAdmission+"',repeat('a',64),repeat('b',64),0,repeat('c',64),gen_random_uuid(),clock_timestamp()-interval '2 minutes',clock_timestamp()-interval '2 minutes'+interval '10 seconds',clock_timestamp()-interval '70 seconds'),('"+freshAdmission+"',repeat('d',64),repeat('e',64),0,repeat('f',64),gen_random_uuid(),clock_timestamp(),clock_timestamp()+interval '10 seconds',clock_timestamp()+interval '30 seconds')");
  try{
   const cleanup=JSON.parse(owner("select marketing_v2_private.run_publisher_retention()"));
   assert.ok(cleanup.publisherAdmissions>=1);

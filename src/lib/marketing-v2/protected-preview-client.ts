@@ -41,7 +41,7 @@ function parse(value:unknown,path:string,device:Device,publisher:boolean):Previe
  if(value.pieces.length<1||value.pieces.length>cap)return empty();
  const pieces:PreviewPiece[]=[],creativeIds=new Set<string>(),partners=new Set<string>(),campaigns=new Set<string>(),placements=new Set<string>();
  for(const p of value.pieces){
-  if(!record(p)||!keys(p,["placement","campaignId","partnerId","creativeId","title","disclosure","image",...(publisher?["commercial",...(Object.hasOwn(p,"measurement")?["measurement"]:[])]:[])])||
+  if(!record(p)||!keys(p,["placement","campaignId","partnerId","creativeId","title","disclosure","image",...(publisher?["commercial",...(Object.prototype.hasOwnProperty.call(p,"measurement")?["measurement"]:[])]:[])])||
    typeof p.placement!=="string"||!route.placements.includes(p.placement as PlacementKey)||
    !id(p.campaignId)||!id(p.partnerId)||!id(p.creativeId)||creativeIds.has(p.creativeId)||
    !text(p.title,300)||!text(p.disclosure,1000)||!record(p.image)||!keys(p.image,["src","width","height","alt"])||
@@ -64,7 +64,7 @@ function parse(value:unknown,path:string,device:Device,publisher:boolean):Previe
    commercial={destinationUrl:c.destinationUrl,sourceUrl:c.sourceUrl,description:c.description,customText:c.customText,customCode:c.customCode};
   }
   let measurement:PreviewPiece["measurement"];
-  if(publisher&&Object.hasOwn(p,"measurement")){
+  if(publisher&&Object.prototype.hasOwnProperty.call(p,"measurement")){
    const m=p.measurement;
    if(!record(m)||!keys(m,["capability","expiresAt"])||!id(m.capability)||typeof m.expiresAt!=="string"||!Number.isFinite(Date.parse(m.expiresAt))||Date.parse(m.expiresAt)>end)return empty();
    if(Date.parse(m.expiresAt)>now)measurement={capability:m.capability,expiresAt:m.expiresAt};
