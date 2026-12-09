@@ -5,6 +5,8 @@ import {randomUUID} from "node:crypto";
 import {spawn,spawnSync} from "node:child_process";
 import {createClient} from "@supabase/supabase-js";
 import ts from "typescript";
+import {build} from "esbuild";
+import {fileURLToPath} from "node:url";
 import {boundedRead} from "../scripts/marketing-v2-local/bounded-read.mjs";
 assert.equal(process.env.GITHUB_ACTIONS,"true");
 assert.equal(process.env.QA_SUPABASE_URL,"http://127.0.0.1:54321");
@@ -170,6 +172,66 @@ try{
    assert.equal(unknown.campaigns.length,1);assert.equal(unknown.permissions[0].networkRiskMethod,"wpt_location_only");
    assert.equal((await riskPage(path,"desktop",handle)).pieces.length,1);
    assert.ok(await riskAsset(path,"desktop",handle,id));
+   // Exercise the actual Pages -> signed Edge handler -> real local Auth/RPC/Storage,
+   // reusing this fixture. Only the Cloudflare cf property and hosted origin are
+   // substituted by QA; no hosted traffic or extra emulator.
+   const bundle=async relative=>{
+    const b=await build({entryPoints:[fileURLToPath(new URL(relative,import.meta.url))],bundle:true,platform:"browser",format:"esm",target:"es2022",write:false,logLevel:"silent"});
+    return import("data:text/javascript;base64,"+Buffer.from(b.outputFiles[0].text).toString("base64"));
+   };
+   const {createPublisherEdgeHandler}=await bundle("../scripts/marketing-v2-public-edge/runtime.ts");
+   const {handleMarketingV2Request}=await bundle("../functions/api/marketing-v2/[[path]].ts");
+   const {CONSENT_NOTICES,noticeDigest}=await bundle("../src/lib/marketing-v2/consent-client.ts");
+   await build({entryPoints:[fileURLToPath(new URL("../scripts/marketing-v2-public-edge/index.ts",import.meta.url))],bundle:true,platform:"browser",format:"esm",target:"es2022",write:false,logLevel:"silent"});
+   const host="https://nhpjzywfzljtlqaigzed.supabase.co",secret="7".repeat(64);
+   let live=true;
+   const actualEdge=createPublisherEdgeHandler({url:host,anonKey,serviceKey,relaySecret:secret,enabled:()=>live},async(input,init)=>{
+    const u=new URL(input);assert.equal(u.origin,host);
+    assert.match(u.pathname,/^\/(?:auth\/v1\/user|rest\/v1\/rpc\/marketing_read_(?:consent|declared_page_snapshot|declared_asset_proof)|storage\/v1\/object\/authenticated\/marketing-v2-drafts\/[a-f0-9-]{36}\/[a-f0-9-]{36}\.png)$/);
+    return fetch(origin+u.pathname,init);
+   });
+   let tamper=false,relayCalls=0;
+   const relay=async(input,init)=>{
+    assert.equal(input,host+"/functions/v1/marketing-v2-public");relayCalls++;
+    const outgoing=new Headers(init.headers);
+    assert.equal(outgoing.get("apikey"),anonKey);assert.equal(outgoing.get("authorization"),player.headers.Authorization);
+    if(tamper)outgoing.set("x-sharkania-relay-signature","0".repeat(64));
+    return actualEdge(new Request(input,{...init,headers:outgoing}));
+   };
+   const env={MARKETING_V2_PUBLIC_ENABLED:"true",MARKETING_V2_PUBLIC_RELAY_SECRET_HEX:secret,SUPABASE_URL:host,SUPABASE_ANON_KEY:anonKey};
+   const invoke=async(route="page",country="XY",declare=true,enabled=true,token=player.headers.Authorization,requestedPath=path)=>{
+    const request=new Request("https://sharkania.com/api/marketing-v2/"+route+"?"+new URLSearchParams({path:requestedPath,device:"desktop"}),{headers:{authorization:token,"cf-ipcountry":"XY",...(declare?{"x-sharkania-age-declaration":"18"}:{})}});
+    if(country!==null)Object.defineProperty(request,"cf",{value:{country}});
+    return handleMarketingV2Request({request,env:enabled?env:{}},relay);
+   };
+   const where=" where campaign_id='"+cid+"' and country_code='XY'";
+   try{
+    const digest=await noticeDigest(display);
+    owner("update marketing_v2_private.consent_policy set version='"+CONSENT_NOTICES[display].version+"',notice_sha256='"+digest+"' where purpose='commercial_display'");
+    await give();
+    assert.equal((await invoke()).status,404,"location+residence required by default");
+    owner("update public.marketing_market_permissions set publisher_territorial_scope='location_only'"+where);
+    const before=relayCalls;
+    assert.equal((await invoke("page",null)).status,404,"header country must not substitute cf");
+    assert.equal((await invoke("page","XY",false)).status,404,"declaration missing");
+    assert.equal((await invoke("page","XY",true,false)).status,404,"Pages OFF");
+    assert.equal(relayCalls,before);
+    assert.equal((await invoke("page","ZZ")).status,404);
+    assert.equal((await invoke("page","US")).status,404);
+    assert.equal((await invoke("page","XY",true,true,player.headers.Authorization,"/admin")).status,404);
+    tamper=true;assert.equal((await invoke()).status,404);tamper=false;
+    const real=await invoke();assert.equal(real.status,200);const dto=await real.json();
+    assert.equal(dto.pieces.length,1);assert.equal(dto.pieces[0].creativeId,id);
+    assert.equal(Object.hasOwn(dto.pieces[0],"destinationUrl"),false);
+    assert.equal(JSON.stringify(dto).includes(subject.sessionId),false);
+    const png=await invoke("asset/"+id);assert.equal(png.status,200);assert.equal(png.headers.get("content-type"),"image/png");assert.ok((await png.arrayBuffer()).byteLength>8);
+    live=false;assert.equal((await invoke()).status,404);live=true;
+    assert.equal(ok(await withdraw(display)),true);assert.equal((await invoke()).status,404);assert.equal((await invoke("asset/"+id)).status,404);
+   }finally{
+    owner("update public.marketing_market_permissions set publisher_territorial_scope='location_and_residence'"+where+"; update marketing_v2_private.consent_policy set version='d1',notice_sha256='"+notice+"' where purpose='commercial_display'");
+    current=await give();live=true;tamper=false;
+   }
+   console.log("PASS: B06 actual signed Pages-to-Edge publisher read, real Auth/consent/private PNG, scope, spoof/tamper and OFF");
    assert.equal((await declarationPage(path,"desktop",handle)).pieces.length,0,"strict territory unchanged");
    assert.equal(ok(await svc.rpc("marketing_read_declared_page_snapshot",{...unknownArgs,p_network_risk:"suspected"})),null);
    declaredRisk="suspected";assert.equal((await riskPage(path,"desktop",handle)).pieces.length,0);declaredRisk="unknown";

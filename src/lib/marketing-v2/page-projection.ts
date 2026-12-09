@@ -9,13 +9,13 @@ import {classifyMarketingPath} from "./page-routes";
 export type Audience={countryCode:string;verifiedAgeThreshold:number|null;declaredAgeThreshold?:18;networkRisk?:"clear"|"unknown";validUntil:string;consentGeneration?:string};
 export type Sponsorship={kind:"none"}|{kind:"exclusive";partnerId:string;partnerSlug:string};
 export type ContentContext={path:string;family:Family;contentId:string;category?:string;sponsorship:Sponsorship;validUntil:string;articleLength?:"short"|"long";editoriallyRelevant?:boolean};
-export type QueryScope={countryCode:string;verifiedAgeThreshold:number|null;declaredAgeThreshold?:18;networkRisk?:"clear"|"unknown";device:Device;placements:readonly PlacementKey[];contentId?:string;category?:string;exclusivePartnerId?:string;exclusivePartnerSlug?:string};
+export type QueryScope={locationOnly?:true;countryCode:string;verifiedAgeThreshold:number|null;declaredAgeThreshold?:18;networkRisk?:"clear"|"unknown";device:Device;placements:readonly PlacementKey[];contentId?:string;category?:string;exclusivePartnerId?:string;exclusivePartnerSlug?:string};
 export type Snapshot=Pick<Input,"permissions"|"assignments"|"enabledPlacements">&{partners:readonly (Input["partners"][number]&{slug?:string})[];campaigns:readonly (Input["campaigns"][number]&{revision?:number})[];creatives:readonly (Input["creatives"][number]&{revision?:number})[]};
 export type PieceTelemetry={partner:string;campaignRevision:number;creativeRevision:number};
 export type PublicPiece={placement:PlacementKey;campaignId:string;partnerId:string;creativeId:string;title:string;disclosure:string;sourceUrl:string;destinationUrl:string;image:{src:string;width:number;height:number;alt:string};telemetry?:PieceTelemetry};
 export type PageProjection={pieces:readonly PublicPiece[];validUntil:string|null;cacheControl:"private, no-store, max-age=0";legacyFallback:false};
 export type Providers<Handle>={readAudience:(handle:Handle,signal?:AbortSignal)=>Promise<Audience|null>;readContent:(path:string,signal?:AbortSignal)=>Promise<ContentContext|null>;readSnapshot:(scope:QueryScope,signal?:AbortSignal)=>Promise<Snapshot|null>;now:()=>string};
-export type IsolatedConfig={mode:"isolated";enabled?:boolean;emergencyOff:boolean;approvedAssetHosts:readonly string[]};
+export type IsolatedConfig={mode:"isolated"|"publisher";enabled?:boolean;emergencyOff:boolean;approvedAssetHosts:readonly string[]};
 const empty=():PageProjection=>({pieces:[],validUntil:null,cacheControl:"private, no-store, max-age=0",legacyFallback:false});
 function instant(s:unknown):number|null{
  if(typeof s!=="string"||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(s))return null;
@@ -25,7 +25,7 @@ const nonempty=(v:unknown):v is string=>typeof v==="string"&&!!v.trim();
 function one<T>(rows:readonly T[],predicate:(r:T)=>boolean):T|null{const matches=rows.filter(predicate);return matches.length===1?(matches[0]??null):null;}
 export function createIsolatedPageProjection<Handle>(config:IsolatedConfig,providers:Providers<Handle>){
  return async(path:string,device:Device,handle:Handle):Promise<PageProjection>=>{
-  if(typeof window!=="undefined"||config.mode!=="isolated"||config.enabled!==true||config.emergencyOff!==false)return empty();
+  if(typeof window!=="undefined"||(config.mode!=="isolated"&&config.mode!=="publisher")||config.enabled!==true||config.emergencyOff!==false)return empty();
   const route=classifyMarketingPath(path);
   if(!route.placements.length||!["desktop","mobile"].includes(device))return empty();
   try{

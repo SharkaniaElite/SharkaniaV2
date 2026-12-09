@@ -16,7 +16,7 @@ const contentKey=(c:ContentContext)=>JSON.stringify([c.path,c.family,c.contentId
  * Late results cannot authorize a response or initiate further guarded reads.
  */
 async function within<T,H>(config:IsolatedConfig,p:Providers<H>,ms:number,fallback:T,work:(scope:ReturnType<typeof scopeFor<H>>)=>Promise<T>,parent?:AbortSignal):Promise<T>{
- if(typeof window!=="undefined"||config.mode!=="isolated"||config.enabled!==true||config.emergencyOff!==false||!Number.isInteger(ms)||ms<1||ms>15000)return fallback;
+ if(typeof window!=="undefined"||(config.mode!=="isolated"&&config.mode!=="publisher")||config.enabled!==true||config.emergencyOff!==false||!Number.isInteger(ms)||ms<1||ms>15000)return fallback;
  let timer:ReturnType<typeof setTimeout>|undefined;let closed=false;const controller=new AbortController();const signal=parent?AbortSignal.any([parent,controller.signal]):controller.signal;let onAbort:(()=>void)|undefined;
  try{
   if(signal.aborted)return fallback;

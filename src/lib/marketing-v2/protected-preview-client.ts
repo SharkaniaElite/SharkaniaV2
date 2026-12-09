@@ -62,11 +62,11 @@ function parse(value:unknown,path:string,device:Device):PreviewProjection{
  return {pieces,validUntil:value.validUntil,cacheControl:CACHE,legacyFallback:false};
 }
 /** Explicit injected transport only. No default fetch, runtime flag, token storage, or production mount. */
-export function createIsolatedProtectedPreviewClient(transport:(request:Request)=>Promise<Response>,getToken:()=>string|null){
+export function createIsolatedProtectedPreviewClient(transport:(request:Request)=>Promise<Response>,getToken:()=>string|null,getDeclaration?:()=>boolean){
  const request=async(route:string,path:string,device:Device,signal:AbortSignal)=>{
   if(signal.aborted||!scope(path,device))return null;
   const token=getToken();if(!token||token.length>8185||!JWT.test(token))return null;
-  const r=await transport(new Request(url(route,path,device),{method:"GET",headers:{Authorization:"Bearer "+token},
+  const r=await transport(new Request(url(route,path,device),{method:"GET",headers:{Authorization:"Bearer "+token,...(getDeclaration?.()===true?{"x-sharkania-age-declaration":"18"}:{})},
     cache:"no-store",redirect:"error",credentials:"omit",signal}));
   if(signal.aborted||!r.ok||r.redirected||r.headers.get("cache-control")!==CACHE||
      r.headers.get("cross-origin-resource-policy")!=="same-origin")return null;

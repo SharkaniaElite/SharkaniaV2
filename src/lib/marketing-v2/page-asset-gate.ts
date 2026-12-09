@@ -19,9 +19,9 @@ export function createIsolatedAssetProofReader(rpc:Rpc){
   if(typeof window!=="undefined"||!uuid(id))return null;
   try{
    const declared=scope.declaredAgeThreshold!==undefined;
-   if(declared&&(scope.declaredAgeThreshold!==18||scope.verifiedAgeThreshold!==null))return null;
+   if(declared&&(scope.declaredAgeThreshold!==18||scope.verifiedAgeThreshold!==null)||scope.locationOnly===true&&!declared)return null;
    if(scope.networkRisk!==undefined&&scope.networkRisk!=="clear"&&scope.networkRisk!=="unknown"||scope.networkRisk==="unknown"&&!declared)return null;
-   const {data,error}=await rpc(declared?"marketing_read_declared_asset_proof":"marketing_read_asset_proof",{p_country:scope.countryCode,...(declared?{p_declared_age:18,...(scope.networkRisk==="unknown"?{p_network_risk:"unknown"}:{})}:{p_age:scope.verifiedAgeThreshold}),p_device:scope.device,p_placements:[...scope.placements],p_content_id:scope.contentId??null,p_category:scope.category??null,p_sponsor_id:scope.exclusivePartnerId??null,p_sponsor_slug:scope.exclusivePartnerSlug??null,p_creative:id},signal);
+   const {data,error}=await rpc(declared?"marketing_read_declared_asset_proof":"marketing_read_asset_proof",{p_country:scope.countryCode,...(declared?{p_declared_age:18,...(scope.networkRisk==="unknown"?{p_network_risk:"unknown"}:{}),...(scope.locationOnly===true?{p_location_only:true}:{})}:{p_age:scope.verifiedAgeThreshold}),p_device:scope.device,p_placements:[...scope.placements],p_content_id:scope.contentId??null,p_category:scope.category??null,p_sponsor_id:scope.exclusivePartnerId??null,p_sponsor_slug:scope.exclusivePartnerSlug??null,p_creative:id},signal);
    return error?null:parseProof(data,id);
   }catch{return null;}
  };
@@ -37,7 +37,7 @@ export type AssetResult={bytes:Uint8Array;mime:AssetProof["mime"];cacheControl:"
  */
 export function createIsolatedAssetGate<Handle>(config:IsolatedConfig,providers:AssetProviders<Handle>,projectionFactory:typeof createIsolatedPageProjection=createIsolatedPageProjection){
  return async(path:string,device:Device,handle:Handle,id:string):Promise<AssetResult|null>=>{
-  if(typeof window!=="undefined"||config.mode!=="isolated"||!uuid(id)||config.enabled!==true||config.emergencyOff!==false)return null;
+  if(typeof window!=="undefined"||(config.mode!=="isolated"&&config.mode!=="publisher")||!uuid(id)||config.enabled!==true||config.emergencyOff!==false)return null;
   async function authorize(){
    const state:{scope?:QueryScope}={};
    const projection=await projectionFactory(config,{...providers,readSnapshot:async scope=>{state.scope=scope;return providers.readSnapshot(scope);}})(path,device,handle);

@@ -3,7 +3,7 @@
  * No service role, public activation, uploads, commercial links or telemetry.
  * Deliberately separate from the loopback QA gateway. All public paths fail closed in onRequest.
  */
-type Env = { MARKETING_V2_ADMIN_READ_ENABLED?: string; SUPABASE_URL?: string; SUPABASE_ANON_KEY?: string };
+type Env = { MARKETING_V2_ADMIN_READ_ENABLED?: string; MARKETING_V2_PUBLIC_ENABLED?:string; MARKETING_V2_PUBLIC_RELAY_SECRET_HEX?:string; SUPABASE_URL?: string; SUPABASE_ANON_KEY?: string };
 type Context = { request: Request; env: Env };
 const ORIGIN = "https://sharkania.com";
 const BASE = "https://nhpjzywfzljtlqaigzed.supabase.co";
@@ -28,7 +28,7 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * Page DTO intentionally has no active commercial destinations, source URLs or telemetry.
  */
 type PublicRuntime<H> = {
-  mode: "isolated";
+  mode: "isolated" | "publisher";
   enabled: () => boolean;
   resolveSession: (jwt: string, signal: AbortSignal) => Promise<H | null>;
   page: (path: string, device: "desktop" | "mobile", handle: H, signal: AbortSignal) => Promise<{
@@ -49,7 +49,7 @@ const idPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}
 const safeText = (value: unknown, max: number): value is string => typeof value === "string" && value.trim().length > 0 && value.length <= max;
 export async function handleProtectedPublicRequest<H>(request: Request, runtime?: PublicRuntime<H>): Promise<Response> {
   // Default OFF precedes parsing credentials or invoking any provider.
-  if (!runtime || runtime.mode !== "isolated") return publicDenied();
+  if (!runtime || (runtime.mode !== "isolated" && runtime.mode !== "publisher")) return publicDenied();
   const u = new URL(request.url), start = Date.now(), deadline = start + 15000;
   const origin = request.headers.get("origin"), site = request.headers.get("sec-fetch-site");
   if (u.origin !== ORIGIN || u.username || u.password || u.hash || request.url.length > 1800 ||
@@ -113,7 +113,14 @@ export async function handleProtectedPublicRequest<H>(request: Request, runtime?
 
 export async function handleMarketingV2Request<H = never>({request, env}: Context, transport: typeof fetch = fetch, isolatedPublicRuntime?: PublicRuntime<H>): Promise<Response> {
   const url = new URL(request.url);
-  if (publicPath(url.pathname)) return handleProtectedPublicRequest(request,isolatedPublicRuntime);
+  if (publicPath(url.pathname)) {
+    if(isolatedPublicRuntime)return handleProtectedPublicRequest(request,isolatedPublicRuntime);
+    if(env.MARKETING_V2_PUBLIC_ENABLED!=="true")return publicDenied();
+    try{
+      const {createPublisherRelay}=await import("./publisher-relay");
+      return handleProtectedPublicRequest(request,createPublisherRelay(request,env,transport));
+    }catch{return publicDenied();}
+  }
   // Never activate on previews, aliases, unknown routes or methods, even with a flag.
   if (url.origin !== ORIGIN || url.pathname !== ADMIN || url.search ||
       request.method !== "GET" || env.MARKETING_V2_ADMIN_READ_ENABLED !== "true") return denied();
