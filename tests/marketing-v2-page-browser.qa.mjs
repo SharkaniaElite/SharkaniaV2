@@ -74,7 +74,7 @@ export async function runProjectionBrowserQA({resolve,gate,owner,protectedTransp
    assert.equal(await href(),"https://partner.example/piece-only");
    const until=Date.now()+16000;
    while(Date.now()<until){assert.equal(await href(),"https://partner.example/piece-only","contextual link must survive lease renewal");await wait(250);}
-   assert.ok(contextualPages>=2,"fresh authorization required");await imageWidth(720);
+   assert.ok(contextualPages>=2&&contextualPages<=6,"fresh authorization with bounded renewal frequency required");await imageWidth(720);
    await publisher.disable();await noImage();
    assert.equal(await evaluate('document.querySelector("article")?.textContent.includes("Contenido editorial sintético")'),true);
    console.log("PASS: B06 real Chromium contextual renewal beyond original lease, private PNG, same destination and emergency withdrawal without account");

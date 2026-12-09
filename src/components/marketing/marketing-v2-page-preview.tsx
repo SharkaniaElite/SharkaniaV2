@@ -18,7 +18,7 @@ export function MarketingV2PagePreview({path,device,mode,scopeKey="",loadPage,re
  const [view,setView]=useState<View|null>(null);
  useEffect(()=>{
   const abort=new AbortController(),urls=new Set<string>();
-  let timer:ReturnType<typeof setTimeout>|undefined,renewTimer:ReturnType<typeof setTimeout>|undefined,deadline=0,disposed=false,busy=false;
+  let timer:ReturnType<typeof setTimeout>|undefined,renewTimer:ReturnType<typeof setTimeout>|undefined,deadline=0,disposed=false,busy=false,nextRenewAt=0;
   const clearTimers=()=>{if(timer!==undefined)clearTimeout(timer);if(renewTimer!==undefined)clearTimeout(renewTimer);};
   const clear=()=>{clearTimers();for(const url of urls)URL.revokeObjectURL(url);urls.clear();deadline=0;if(!disposed)setView(null);};
   const expired=()=>{if(deadline&&Date.now()>=deadline){if(!renewPage)abort.abort();clear();}};
@@ -28,6 +28,11 @@ export function MarketingV2PagePreview({path,device,mode,scopeKey="",loadPage,re
   document.addEventListener("visibilitychange",visibility);
   async function load(renew=false){
    if(busy||disposed||abort.signal.aborted||renew&&(!renewPage||document.visibilityState!=="visible"))return;
+   // Apply the minimum interval to every renewal, including visibility-change bursts.
+   // A refused/expired projection is never kept alive while waiting for this interval.
+   const started=Date.now();
+   if(renew&&started<nextRenewAt){if(renewTimer!==undefined)clearTimeout(renewTimer);renewTimer=setTimeout(()=>void load(true),nextRenewAt-started);return;}
+   nextRenewAt=started+3000;
    busy=true;const nextUrls=new Set<string>();let adopted=false;
    try{
     const data=await (renew&&renewPage?renewPage:loadPage)(path,device,abort.signal);

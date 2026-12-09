@@ -222,7 +222,8 @@ try{
    const billboard="00000000-0000-4000-8000-000000004004";
    const assignmentWhere=" where campaign_id='"+cid+"' and placement_key='promotion_directory' and content_id is null and category is null";
    const restorePlacement=owner("select enabled from public.marketing_placements where key='article_end'")==="t";
-   const pieceWhere=" where id in ('"+id+"','"+billboard+"')";
+   const mobileCard="00000000-0000-4000-8000-000000004014";
+   const pieceWhere=" where id in ('"+id+"','"+billboard+"','"+mobileCard+"')";
    const setEditorial="update public.marketing_creatives set editorial_title='Exact piece',editorial_source_url='https://source.example/piece-terms',editorial_destination_url='https://partner.example/piece-only',editorial_verified_on=current_date-1,editorial_review_by=current_date+1,editorial_custom_code='PC-ONLY'"+pieceWhere;
    const clearEditorial="update public.marketing_creatives set editorial_title=null,editorial_source_url=null,editorial_destination_url=null,editorial_verified_on=null,editorial_review_by=null,editorial_custom_code=null"+pieceWhere;
    const newAssignment=randomUUID(),overrideAssignment=randomUUID();
@@ -369,6 +370,15 @@ try{
      const g=await guestInvoke();assert.equal(g.status,200);const gp=await g.json();
      assert.equal(gp.pieces.length,1);assert.equal(gp.pieces[0].creativeId,id);assert.equal(gp.pieces[0].commercial.destinationUrl,"https://partner.example/piece-only");assert.equal(gp.pieces[0].measurement,undefined);
      assert.equal((await guestInvoke("page","XY",true,"mobile")).status,404,"explicit empty mobile");
+     // Positive mobile case uses the real, separately approved synthetic mobile card.
+     owner("update public.marketing_assignments set mobile_creative_id='"+mobileCard+"'"+assignmentWhere);
+     try{
+      const gm=await guestInvoke("page","XY",true,"mobile");assert.equal(gm.status,200);const mobile=await gm.json();assert.equal(mobile.pieces.length,1);assert.equal(mobile.pieces[0].creativeId,mobileCard);assert.equal(mobile.pieces[0].measurement,undefined);
+      assert.equal((await guestInvoke("asset/"+id,"XY",true,"mobile")).status,404,"desktop cannot substitute mobile");
+      const ma=await guestInvoke("asset/"+mobileCard,"XY",true,"mobile");assert.equal(ma.status,200);assert.equal(ma.headers.get("content-type"),"image/png");assert.ok((await ma.arrayBuffer()).byteLength>8);
+      assert.equal((await guestInvoke("asset/"+mobileCard)).status,404,"mobile cannot substitute desktop");
+      console.log("PASS: B06 contextual positive mobile exact private PNG and bidirectional device exclusion");
+     }finally{owner("update public.marketing_assignments set mobile_creative_id=null"+assignmentWhere);}
      const ga=await guestInvoke("asset/"+id);assert.equal(ga.status,200);assert.equal(ga.headers.get("content-type"),"image/png");assert.ok((await ga.arrayBuffer()).byteLength>8);
      assert.equal((await guestInvoke("event/"+id,"XY",true,"desktop",true,false,{capability:randomUUID(),event:"partner_promotion_impression"})).status,404);
      owner("update marketing_v2_private.measurement_storage_control set enabled=true");
