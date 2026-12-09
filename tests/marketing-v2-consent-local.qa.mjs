@@ -160,6 +160,12 @@ try{
   const riskPage=createBoundedEvidenceProjection(config,rp),riskAsset=createBoundedEvidenceAssetGate(config,{...rp,readProof,downloadPrivate});
   const partnerWhere=" where id=(select partner_id from public.marketing_campaigns where id='"+cid+"')";
   const originalSlug=owner("select slug from public.marketing_partners"+partnerWhere);
+  // The disposable schema already seeds the canonical WPT slug. Temporarily
+  // reserve it for the synthetic campaign fixture, then restore both rows.
+  const seededWptId=owner("select id from public.marketing_partners where slug='wptglobal'");
+  assert.match(seededWptId,/^[a-f0-9-]{36}$/);assert.notEqual(originalSlug,"wptglobal");
+  const reservedSlug="qa-wpt-"+randomUUID();
+  const seededWptWhere=" where id='"+seededWptId+"'";
   const unknownArgs={...declarationArgs,p_network_risk:"unknown"};
   declaredRisk="unknown";
   assert.equal((await riskReader.readAudience(handle))?.networkRisk,"unknown");
@@ -168,7 +174,7 @@ try{
   try{
    owner("update public.marketing_market_permissions set network_risk_method='wpt_location_only' where campaign_id='"+cid+"' and country_code='XY'");
    assert.equal((await riskPage(path,"desktop",handle)).pieces.length,0,"non-WPT excluded despite opt-in");
-   owner("update public.marketing_partners set slug='wptglobal'"+partnerWhere);
+   owner("begin; update public.marketing_partners set slug='"+reservedSlug+"'"+seededWptWhere+" and slug='wptglobal'; update public.marketing_partners set slug='wptglobal'"+partnerWhere+"; commit;");
    const unknown=ok(await svc.rpc("marketing_read_declared_page_snapshot",unknownArgs));
    assert.equal(unknown.campaigns.length,1);assert.equal(unknown.permissions[0].networkRiskMethod,"wpt_location_only");
    assert.equal((await riskPage(path,"desktop",handle)).pieces.length,1);
@@ -359,7 +365,8 @@ try{
    owner("update public.marketing_market_permissions set advertising='allowed',network_risk_method='clear_required' where campaign_id='"+cid+"' and country_code='XY'");
    assert.equal(await riskAsset(path,"desktop",handle,id),null);
   }finally{
-   owner("update public.marketing_partners set slug='"+originalSlug.replaceAll("'","''")+"'"+partnerWhere+"; update public.marketing_market_permissions set advertising='allowed',network_risk_method='clear_required' where campaign_id='"+cid+"' and country_code='XY'");
+   owner("begin; update public.marketing_partners set slug='"+originalSlug.replaceAll("'","''")+"'"+partnerWhere+"; update public.marketing_partners set slug='wptglobal'"+seededWptWhere+" and slug='"+reservedSlug+"'; update public.marketing_market_permissions set advertising='allowed',network_risk_method='clear_required' where campaign_id='"+cid+"' and country_code='XY'; commit;");
+   assert.equal(owner("select slug from public.marketing_partners"+seededWptWhere),"wptglobal");
    declaredRisk="clear";includeResidence=true;
   }
   console.log("PASS: B06 WPT-only unknown network risk, strict defaults, explicit market permission, suspected/residence rejection and asset revocation");
