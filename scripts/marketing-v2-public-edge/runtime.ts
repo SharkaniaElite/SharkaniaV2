@@ -6,7 +6,7 @@ import {createPersistedConsentReader} from "../../src/lib/marketing-v2/persisted
 import {createIsolatedSnapshotReader} from "../../src/lib/marketing-v2/page-snapshot-reader.ts";
 import {createIsolatedAssetProofReader} from "../../src/lib/marketing-v2/page-asset-gate.ts";
 import {createBoundedEvidenceProjection,createBoundedEvidenceAssetGate} from "../../src/lib/marketing-v2/evidence-bound-io.ts";
-import type {ContentContext} from "../../src/lib/marketing-v2/page-projection.ts";
+import type {ContentContext,PublicPiece} from "../../src/lib/marketing-v2/page-projection.ts";
 import type {AssetProof} from "../../src/lib/marketing-v2/page-asset-gate.ts";
 import {CONSENT_NOTICES} from "../../src/lib/marketing-v2/consent-client.ts";
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
@@ -15,7 +15,7 @@ const deny=()=>new Response('{"error":"not_available"}',{status:404,headers:{...
 const record=(v:unknown):v is Record<string,unknown>=>typeof v==="object"&&v!==null&&!Array.isArray(v);
 const now=()=>new Date().toISOString();
 type Config={url:string;anonKey:string;serviceKey:string;relaySecret:string;enabled:()=>boolean};
-const RPC=new Set(["marketing_read_consent","marketing_read_publisher_content","marketing_read_publisher_snapshot","marketing_read_declared_asset_proof"]);
+const RPC=new Set(["marketing_read_consent","marketing_read_publisher_content","marketing_read_publisher_snapshot","marketing_read_declared_asset_proof","marketing_issue_publisher_measurement","marketing_record_publisher_measurement"]);
 async function bounded(res:Response,limit:number,signal:AbortSignal):Promise<Uint8Array|null>{
  if(!res.ok||res.redirected||signal.aborted||!res.body)return null;
  const reader=res.body.getReader(),chunks:Uint8Array[]=[];let n=0;
@@ -80,7 +80,7 @@ export function createPublisherEdgeHandler(config:Config,transport:typeof fetch=
    const res=await api("/rest/v1/rpc/"+name,config.serviceKey,config.serviceKey,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(args)},parent);
    return {data:await json(res,1048576,parent??signal),error:!res.ok};
   };
-  const consent=createPersistedConsentReader(rpc),handle={};
+  const consent=createPersistedConsentReader(rpc),handle={};let requestMeasurement=false,displayGeneration:string|undefined;
   const source={now,read:async(h:typeof handle,parent:AbortSignal):Promise<EvidenceBundle|null>=>{
    if(h!==handle||!current())return null;
    const auth=await api("/auth/v1/user",config.anonKey,token,{},parent);
@@ -88,15 +88,20 @@ export function createPublisherEdgeHandler(config:Config,transport:typeof fetch=
    if(!record(user)||user.id!==identity.userId||user.is_anonymous===true)return null;
    const display=await consent(identity,"commercial_display",parent);
    if(!display||!current())return null;
+   const measurement=requestMeasurement?await consent(identity,"commercial_measurement",parent):null;
    const bound={sessionId:identity.sessionId,issuedAt:new Date(issued).toISOString(),expiresAt:new Date(end).toISOString(),revokedAt:null};
    return {session:{...bound,issuer:"sharkania-auth",active:true},ageDeclaration:{...bound,issuer:"sharkania-publisher-declaration",threshold:18},
-    location:{...bound,issuer:"sharkania-cloudflare-location",countryCode:c.country,networkRisk:"unknown"},display};
+    location:{...bound,issuer:"sharkania-cloudflare-location",countryCode:c.country,networkRisk:"unknown"},display,...(measurement?{measurement}:{})};
   }};
   const evidence=createAudienceEvidenceReader(source,{territories:[{countryCode:c.country,scope:"location_only",minAge:18,acceptPublisherDeclaration:true,acceptUnknownNetworkRisk:true}],
    sessionIssuers:["sharkania-auth"],ageIssuers:[],declarationIssuers:["sharkania-publisher-declaration"],locationIssuers:["sharkania-cloudflare-location"],residenceIssuers:[],
    consentIssuers:["sharkania-consent-v2"],displayVersion:CONSENT_NOTICES.commercial_display.version,measurementVersion:CONSENT_NOTICES.commercial_measurement.version,requireConsentGeneration:true});
   const snapshot=createIsolatedSnapshotReader(rpc,"https://sharkania.com"),proof=createIsolatedAssetProofReader(rpc);
-  const providers={now,readAudience:evidence.readAudience,readContent:async(path:string,parent?:AbortSignal):Promise<ContentContext|null>=>{
+  const providers={now,readAudience:async(h:typeof handle,parent?:AbortSignal)=>{
+    const a=await evidence.readAudience(h,parent);
+    if(!a||displayGeneration!==undefined&&displayGeneration!==a.consentGeneration)return null;
+    displayGeneration=a.consentGeneration;return a;
+   },readContent:async(path:string,parent?:AbortSignal):Promise<ContentContext|null>=>{
     const {data,error}=await rpc("marketing_read_publisher_content",{p_path:path},parent);
     if(error||!record(data)||data.path!==path||data.family!=="article"||typeof data.contentId!=="string"||!UUID.test(data.contentId)||!record(data.sponsorship)||!(data.articleLength==="short"||data.articleLength==="long"))return null;
     const s=data.sponsorship;
@@ -116,11 +121,49 @@ export function createPublisherEdgeHandler(config:Config,transport:typeof fetch=
    if(!result||result.mime!=="image/png"||!current())return deny();
    return new Response(new Uint8Array(result.bytes).buffer,{headers:{...headers,"content-type":"image/png"}});
   }
-  if(c.action!=="page")return deny();
+  if(c.action!=="page"&&c.action!=="event")return deny();
   const result=await page(c.path,c.device,handle,signal);
   if(!current()||!result.pieces.length||!result.validUntil)return deny();
-  // Only validated per-piece editorial metadata and destinations; never raw evidence.
-  const pieces=result.pieces.map(p=>({placement:p.placement,campaignId:p.campaignId,partnerId:p.partnerId,creativeId:p.creativeId,title:p.title,disclosure:p.disclosure,commercial:{destinationUrl:p.destinationUrl,sourceUrl:p.sourceUrl,...p.editorial},image:{width:p.image.width,height:p.image.height,alt:p.image.alt}}));
+  const projectionEnd=Date.parse(result.validUntil);
+  const meta=(p:PublicPiece)=>{
+   if(!p.telemetry||!p.editorial)return null;
+   const family=c.path==="/"?"home":c.path==="/promociones"?"promotion_directory":"article";
+   return {campaignId:p.campaignId,creativeId:p.creativeId,campaignRevision:p.telemetry.campaignRevision,creativeRevision:p.telemetry.creativeRevision,
+    partner:p.telemetry.partner,placement:p.placement,family,device:c.device,destinationUrl:p.destinationUrl,sourceUrl:p.sourceUrl,affiliateHost:new URL(p.destinationUrl).hostname,termsHost:new URL(p.sourceUrl).hostname};
+  };
+  requestMeasurement=c.measurementAllowed;
+  const measured=requestMeasurement?await evidence.readMeasurement(handle,signal):null;
+  const eligible=measured&&measured.displayGeneration===displayGeneration&&UUID.test(measured.displayGeneration??"")&&UUID.test(measured.measurementGeneration??"")&&current()&&Date.now()<projectionEnd;
+  const args=(p:PublicPiece)=>{
+   const p_meta=meta(p);if(!eligible||!measured||!p_meta)return null;
+   return {p_subject:identity.userId,p_session:identity.sessionId,p_display:measured.displayGeneration,p_measurement:measured.measurementGeneration,p_country:c.country,p_path:c.path,p_meta};
+  };
+  if(c.action==="event"){
+   const chosen=result.pieces.filter(p=>p.creativeId===c.creative);
+   if(chosen.length!==1||!chosen[0])return deny();
+   const a=args(chosen[0]);if(!a||!current())return deny();
+   const {data,error}=await rpc("marketing_record_publisher_measurement",{...a,p_capability:c.capability,p_event:c.event},signal);
+   if(error||data!==true||!current())return deny();
+   return new Response('{"accepted":true}',{headers:{...headers,"content-type":"application/json"}});
+  }
+  const scope=crypto.randomUUID();
+  const pieces=[];
+  for(const p of result.pieces){
+   let measurement:{capability:string;expiresAt:string}|undefined;
+   const a=args(p);
+   if(a&&measured&&current()){
+    try{
+     const deadline=Math.min(projectionEnd,Date.parse(measured.validUntil));
+     const {data,error}=await rpc("marketing_issue_publisher_measurement",{...a,p_scope:scope,p_deadline:new Date(deadline).toISOString()},signal);
+     if(!error&&record(data)&&typeof data.capability==="string"&&UUID.test(data.capability)&&typeof data.expiresAt==="string"&&Date.parse(data.expiresAt)>Date.now()&&Date.parse(data.expiresAt)<=deadline)
+      measurement={capability:data.capability,expiresAt:data.expiresAt};
+    }catch{/* Measurement is optional; display remains independent. */}
+   }
+   pieces.push({placement:p.placement,campaignId:p.campaignId,partnerId:p.partnerId,creativeId:p.creativeId,title:p.title,disclosure:p.disclosure,
+    commercial:{destinationUrl:p.destinationUrl,sourceUrl:p.sourceUrl,...p.editorial},...(measurement?{measurement}:{}),image:{width:p.image.width,height:p.image.height,alt:p.image.alt}});
+  }
+  requestMeasurement=false;
+  if(!current()||Date.now()>=projectionEnd||!await providers.readAudience(handle,signal)||!current()||Date.now()>=projectionEnd)return deny();
   return new Response(JSON.stringify({pieces,validUntil:result.validUntil,legacyFallback:false}),{headers:{...headers,"content-type":"application/json"}});
  }
 }

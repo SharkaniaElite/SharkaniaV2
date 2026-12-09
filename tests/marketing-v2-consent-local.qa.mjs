@@ -187,7 +187,7 @@ try{
    let live=true;
    const actualEdge=createPublisherEdgeHandler({url:host,anonKey,serviceKey,relaySecret:secret,enabled:()=>live},async(input,init)=>{
     const u=new URL(input);assert.equal(u.origin,host);
-    assert.match(u.pathname,/^\/(?:auth\/v1\/user|rest\/v1\/rpc\/marketing_read_(?:consent|publisher_content|publisher_snapshot|declared_asset_proof)|storage\/v1\/object\/authenticated\/marketing-v2-drafts\/[a-f0-9-]{36}\/[a-f0-9-]{36}\.png)$/);
+    assert.match(u.pathname,/^\/(?:auth\/v1\/user|rest\/v1\/rpc\/marketing_(?:read_(?:consent|publisher_content|publisher_snapshot|declared_asset_proof)|issue_publisher_measurement|record_publisher_measurement)|storage\/v1\/object\/authenticated\/marketing-v2-drafts\/[a-f0-9-]{36}\/[a-f0-9-]{36}\.png)$/);
     return fetch(origin+u.pathname,init);
    });
    let tamper=false,relayCalls=0;
@@ -199,8 +199,8 @@ try{
     return actualEdge(new Request(input,{...init,headers:outgoing}));
    };
    const env={MARKETING_V2_PUBLIC_ENABLED:"true",MARKETING_V2_PUBLIC_RELAY_SECRET_HEX:secret,SUPABASE_URL:host,SUPABASE_ANON_KEY:anonKey};
-   const invoke=async(route="page",country="XY",declare=true,enabled=true,token=player.headers.Authorization,requestedPath=path)=>{
-    const request=new Request("https://sharkania.com/api/marketing-v2/"+route+"?"+new URLSearchParams({path:requestedPath,device:"desktop"}),{headers:{authorization:token,"cf-ipcountry":"XY",...(declare?{"x-sharkania-age-declaration":"18"}:{})}});
+   const invoke=async(route="page",country="XY",declare=true,enabled=true,token=player.headers.Authorization,requestedPath=path,eventBody,ua="Mozilla/5.0 QA Publisher")=>{
+    const request=new Request("https://sharkania.com/api/marketing-v2/"+route+"?"+new URLSearchParams({path:requestedPath,device:"desktop"}),{headers:{authorization:token,"cf-ipcountry":"XY","user-agent":ua,...(declare?{"x-sharkania-age-declaration":"18"}:{}),...(eventBody?{origin:"https://sharkania.com","content-type":"application/json"}:{})},...(eventBody?{method:"POST",body:JSON.stringify(eventBody)}:{})});
     if(country!==null)Object.defineProperty(request,"cf",{value:{country}});
     return handleMarketingV2Request({request,env:enabled?env:{}},relay);
    };
@@ -237,6 +237,53 @@ try{
     assert.equal(dto.pieces[0].commercial.sourceUrl,"https://source.example/piece-terms");
     assert.equal(dto.pieces[0].commercial.customCode,"PC-ONLY");
     assert.equal(dto.pieces[0].title,"Exact piece");
+    assert.equal(dto.pieces[0].measurement,undefined,"display does not require measurement");
+    const issue=async()=>{
+     const response=await invoke();assert.equal(response.status,200);return (await response.json()).pieces[0].measurement;
+    };
+    const sendEvent=(capability,event,route="event/"+id,ua="Mozilla/5.0 QA Publisher")=>invoke(route,"XY",true,true,player.headers.Authorization,path,{capability,event},ua);
+    const impression="partner_promotion_impression",click="partner_promotion_click",terms="partner_promotion_terms_click";
+    const issuedCaps=[];
+    try{
+     const md=await noticeDigest(measurement);
+     owner("update marketing_v2_private.consent_policy set version='"+CONSENT_NOTICES[measurement].version+"',notice_sha256='"+md+"' where purpose='commercial_measurement'");
+     await give(measurement);
+     assert.equal(await issue(),undefined,"storage OFF");
+     owner("update marketing_v2_private.measurement_storage_control set enabled=true,retain_seconds=600");
+     const bot=await invoke("page","XY",true,true,player.headers.Authorization,path,undefined,"HeadlessBot");
+     assert.equal(bot.status,200);assert.equal((await bot.json()).pieces[0].measurement,undefined);
+     const cap=await issue();assert.ok(cap?.capability);issuedCaps.push(cap.capability);
+     assert.ok(Date.parse(cap.expiresAt)<=Date.now()+15000);
+     assert.equal((await sendEvent(cap.capability,impression)).status,404,"too early");
+     await new Promise(resolve=>setTimeout(resolve,1100));
+     const accepted=await sendEvent(cap.capability,impression);assert.equal(accepted.status,200);assert.deepEqual(await accepted.json(),{accepted:true});
+     assert.equal((await sendEvent(cap.capability,impression)).status,404,"persistent duplicate");
+     assert.equal((await sendEvent(cap.capability,click,"event/"+id,"HeadlessBot")).status,404);
+     assert.equal((await sendEvent(cap.capability,click)).status,200);
+     assert.equal((await sendEvent(cap.capability,terms)).status,200);
+     const stored=JSON.parse(owner("select jsonb_agg(to_jsonb(e)) from marketing_v2_private.measurement_events e where admission_id='"+cap.capability+"'"));
+     assert.equal(stored.length,3);
+     const im=stored.find(e=>e.event_name===impression);assert.ok(im);
+     assert.ok(stored.every(e=>e.impression_id===im.event_id));
+     assert.ok(stored.every(e=>e.campaign_id===cid&&e.creative_id===id&&e.placement==="promotion_directory"));
+     assert.ok(!JSON.stringify(stored).includes(subject.userId)&&!JSON.stringify(stored).includes(subject.sessionId)&&!JSON.stringify(stored).includes("https://"));
+     const cap2=await issue();assert.ok(cap2?.capability);issuedCaps.push(cap2.capability);
+     owner("update public.marketing_creatives set editorial_destination_url='https://partner.example/changed' where id='"+id+"'");
+     assert.equal((await sendEvent(cap2.capability,click)).status,404,"exact URL change without host change invalidates capability");
+     owner(setEditorial);
+     assert.equal(ok(await withdraw(measurement)),true);
+     assert.equal((await sendEvent(cap2.capability,click)).status,404,"measurement withdrawal");
+     assert.equal(await issue(),undefined,"display stays on");
+     await give(measurement);
+     assert.equal((await sendEvent(cap2.capability,click)).status,404,"new consent generation cannot reuse old capability");
+     assert.ok((await player.client.rpc("marketing_record_publisher_measurement",{p_subject:subject.userId,p_session:subject.sessionId,p_display:randomUUID(),p_measurement:randomUUID(),p_country:"XY",p_path:path,p_meta:{},p_capability:cap.capability,p_event:click})).error);
+     assert.equal(owner("select has_table_privilege('service_role','marketing_v2_private.publisher_measurement_admissions','SELECT')::text"),"false");
+     console.log("PASS: B06 signed publisher measurement ingress, visible-event delay, durable dedup, click linkage, exact destination, dual consent and bot exclusion");
+    }finally{
+     if(issuedCaps.length){const ids=issuedCaps.map(x=>"'"+x+"'").join(",");owner("delete from marketing_v2_private.measurement_events where admission_id in ("+ids+");delete from marketing_v2_private.measurement_admission_keys where id in ("+ids+");delete from marketing_v2_private.publisher_measurement_admissions where id in ("+ids+")");}
+     owner("update marketing_v2_private.measurement_storage_control set enabled=false,retain_seconds=2592000;update marketing_v2_private.consent_policy set version='m1',notice_sha256='"+notice+"' where purpose='commercial_measurement'");
+     ok(await withdraw(measurement));owner(setEditorial);
+    }
     owner("update public.marketing_creatives set editorial_destination_url=null where id='"+id+"'");
     assert.equal((await invoke()).status,404,"empty per-piece destination cannot inherit campaign URL");
     owner("update public.marketing_creatives set editorial_destination_url='https://unapproved.example/forbidden' where id='"+id+"'");
@@ -392,6 +439,17 @@ try{
  current=await give();assert.ok(await readConsent(subject,display));
  ok(await player.client.auth.signOut());
  assert.equal(await readConsent(subject,display),null,"current session removed");
+ // The scheduler body is tested directly; no pg_cron installation or scheduled job in CI.
+ const expiredAdmission=randomUUID(),freshAdmission=randomUUID();
+ owner("insert into marketing_v2_private.publisher_measurement_admissions(id,binding_sha256,scope_sha256,rate_bucket,rate_sha256,storage_epoch,issued_at,expires_at,retain_until) values ('"+expiredAdmission+"',repeat('a',64),repeat('b',64),0,repeat('c',64),gen_random_uuid(),clock_timestamp()-interval '2 minutes',clock_timestamp()-interval '2 minutes'+interval '10 seconds',clock_timestamp()-interval '1 minute'),('"+freshAdmission+"',repeat('d',64),repeat('e',64),0,repeat('f',64),gen_random_uuid(),clock_timestamp(),clock_timestamp()+interval '10 seconds',clock_timestamp()+interval '30 seconds')");
+ try{
+  const cleanup=JSON.parse(owner("select marketing_v2_private.run_publisher_retention()"));
+  assert.ok(cleanup.publisherAdmissions>=1);
+  assert.equal(owner("select count(*) from marketing_v2_private.publisher_measurement_admissions where id='"+expiredAdmission+"'"),"0");
+  assert.equal(owner("select count(*) from marketing_v2_private.publisher_measurement_admissions where id='"+freshAdmission+"'"),"1");
+  assert.equal(owner("select has_function_privilege('service_role','marketing_v2_private.run_publisher_retention()','EXECUTE')::text"),"false");
+  console.log("PASS: B06 bounded unified retention while OFF, expired admission removed, fresh retained, API roles denied");
+ }finally{owner("delete from marketing_v2_private.publisher_measurement_admissions where id in ('"+expiredAdmission+"','"+freshAdmission+"')");}
  console.log("PASS: persistent per-purpose consent, live Auth session, single-use nonce, epoch/replay, withdrawal, generation rechecks on page/private PNG, expiry/retention and non-destructive OFF");
 }finally{
  owner("update marketing_v2_private.publication_control set enabled=false,emergency_off=true; update marketing_v2_private.consent_policy set enabled=false");

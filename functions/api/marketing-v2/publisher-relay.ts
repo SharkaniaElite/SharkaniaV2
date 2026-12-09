@@ -1,7 +1,7 @@
 import {PUBLISHER_EDGE_PATH,PUBLISHER_ORIGIN,publisherCommand,publisherCountry,publisherToken,signPublisherRelay} from "../../../src/lib/marketing-v2/publisher-relay-protocol";
-import type {PublisherCommand} from "../../../src/lib/marketing-v2/publisher-relay-protocol";
+import type {PublisherCommand,PublisherEvent} from "../../../src/lib/marketing-v2/publisher-relay-protocol";
 type Env={MARKETING_V2_PUBLIC_ENABLED?:string;MARKETING_V2_PUBLIC_RELAY_SECRET_HEX?:string;SUPABASE_URL?:string;SUPABASE_ANON_KEY?:string};
-type EdgeRequest=Request&{cf?:{country?:unknown}};
+type EdgeRequest=Request&{cf?:{country?:unknown;botManagement?:{verifiedBot?:unknown}}};
 /** Actual Pages-to-Edge adapter. All browser-shaped values are untrusted declarations.
  * Only request.cf supplies location, never HTTP headers. No service_role or owner credential.
  * A separate deployment/configuration authorization is required; OFF by default.
@@ -11,9 +11,12 @@ export function createPublisherRelay(request:EdgeRequest,env:Env,transport:typeo
  const enabled=()=>env.MARKETING_V2_PUBLIC_ENABLED==="true"&&env.SUPABASE_URL?.replace(/\/$/,"")===PUBLISHER_ORIGIN&&
   /^[a-f0-9]{64}$/.test(secret)&&apiKey.length>0&&apiKey.length<=8192;
  if(!enabled()||!publisherCountry(country)||request.headers.get("x-sharkania-age-declaration")!=="18")return undefined;
- const send=async(action:"page"|"asset",path:string,device:"desktop"|"mobile",token:string,creative:string|null,signal:AbortSignal)=>{
+ const ua=request.headers.get("user-agent")??"";
+ // Only exclude positively observed automation indicators; this is not verified human identity.
+ const measurementAllowed=ua.length>0&&ua.length<=512&&!/bot|crawl|spider|headless|phantomjs|curl|wget|python-requests/i.test(ua)&&request.cf?.botManagement?.verifiedBot!==true;
+ const send=async(action:"page"|"asset"|"event",path:string,device:"desktop"|"mobile",token:string,creative:string|null,signal:AbortSignal,event?:{capability:string;event:PublisherEvent})=>{
   if(!enabled()||signal.aborted||!publisherToken(token))return null;
-  const command={issued:Date.now(),country,path,device,action,creative,declaredAge:18,networkRisk:"unknown"};
+  const command={issued:Date.now(),country,path,device,action,creative,declaredAge:18,networkRisk:"unknown",measurementAllowed,...(event??{})};
   if(!publisherCommand(command))return null;
   const body=JSON.stringify(command satisfies PublisherCommand),signature=await signPublisherRelay(secret,body,token);
   const res=await transport(PUBLISHER_ORIGIN+PUBLISHER_EDGE_PATH,{method:"POST",headers:{apikey:apiKey,Authorization:"Bearer "+token,"Content-Type":"application/json","x-sharkania-relay-signature":signature},body,signal,redirect:"error",cache:"no-store"});
@@ -36,6 +39,9 @@ export function createPublisherRelay(request:EdgeRequest,env:Env,transport:typeo
   page:async(path:string,device:"desktop"|"mobile",token:string,signal:AbortSignal)=>{
    const data=await send("page",path,device,token,null,signal);
    return data??{pieces:[],validUntil:null,legacyFallback:false as const};
+  },
+  event:async(path:string,device:"desktop"|"mobile",token:string,id:string,capability:string,event:PublisherEvent,signal:AbortSignal)=>{
+   const value=await send("event",path,device,token,id,signal,{capability,event});return value?.accepted===true;
   },
   asset:async(path:string,device:"desktop"|"mobile",token:string,id:string,signal:AbortSignal)=>{
    const bytes=await send("asset",path,device,token,id,signal);

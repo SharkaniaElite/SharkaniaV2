@@ -141,6 +141,7 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-publisher-age-candidate.sql
           psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-editorial-private-candidate.sql
           psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-publisher-editorial-candidate.sql
+          psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-publisher-measurement-candidate.sql
           psql -X -v ON_ERROR_STOP=1 -c "NOTIFY pgrst, 'reload schema';"
           sleep 2
           node --check tests/marketing-v2-consent-local.qa.mjs

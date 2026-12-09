@@ -19,7 +19,7 @@ test("B06 App transport opt-in is independent; only exact origin and actually mo
  for(const path of ["/admin","/ranking","/login","/tools","/promociones/sample","/blog/a?x=1","/blog/a/b"])assert.equal(publicMountAllowed("v2","true","https://sharkania.com",path),false);
  for(const origin of ["http://sharkania.com","https://www.sharkania.com","https://preview.pages.dev",""])assert.equal(publicMountAllowed("v2","true",origin,"/"),false);
 });
-test("B06 actual App mounts five existing slots and retains OFF default and publisher-only links without telemetry",()=>{
+test("B06 actual App mounts five existing slots and retains OFF default and publisher-only links with bounded opt-in telemetry",()=>{
  const app=read("src/App.tsx"),mount=read("src/components/marketing/marketing-v2-public-mount.tsx"),preview=read("src/components/marketing/marketing-v2-page-preview.tsx");
  assert.match(app,/<PublicBannerMount mode=\{import\.meta\.env\.VITE_MARKETING_V2_SURFACE_MODE\} transportEnabled=\{import\.meta\.env\.VITE_MARKETING_V2_PUBLIC_TRANSPORT\}>/);
  assert.match(app,/const PublicBannerMount = import\.meta\.env\.VITE_MARKETING_V2_PUBLIC_TRANSPORT === "true"\s*\? MarketingV2PublicMount\s*:/);
@@ -36,5 +36,6 @@ test("B06 actual App mounts five existing slots and retains OFF default and publ
  assert.match(preview,/piece\.commercial\?<CommercialDetails/);
  assert.match(preview,/rel="sponsored noopener noreferrer"/);
  assert.doesNotMatch(preview,/posthog|capture\(/i);
+ assert.match(preview,/e\.intersectionRatio>=0\.5/);assert.match(preview,/e\.nativeEvent\.isTrusted/);assert.match(preview,/recordEvent\(path,device,piece\.creativeId,m\.capability,event,abort\.signal\)/);
  assert.match(read("functions/api/marketing-v2/[[path]].ts"),/export const onRequest = \(context: Context\) => handleMarketingV2Request\(context\);/);
 });

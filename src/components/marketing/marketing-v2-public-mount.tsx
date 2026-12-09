@@ -36,5 +36,5 @@ export function MarketingV2PublicMount({mode,transportEnabled,children}:{mode:un
  // Invalidate projection immediately on session changes without remounting routes.
  // The provider owns cancellation, expiry and object URL cleanup.
  return <MarketingV2PagePreview scopeKey={String(identity.revision)} path={pathname} device={device}
-  mode={allowed&&identity.token&&declared?"v2":"off"} loadPage={client.loadPage} loadAsset={client.loadAsset}>{children}</MarketingV2PagePreview>;
+  mode={allowed&&identity.token&&declared?"v2":"off"} loadPage={client.loadPage} loadAsset={client.loadAsset} recordEvent={client.recordEvent}>{children}</MarketingV2PagePreview>;
 }
