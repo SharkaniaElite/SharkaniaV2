@@ -37,14 +37,17 @@ const VERIFIED_CUTOVER_SOURCE_BLOBS={
     "5881e56dbac47ea7d5eb1dcefc5260c4bb459d1d"
   ],
   "src/pages/arena-home.tsx": [
-    "7c74c6113daabe40a453f299c9a0d4613fbc042a"
+    "7c74c6113daabe40a453f299c9a0d4613fbc042a",
+    "ed9c8a5645a4c1a46a790113e06af120472ca04d"
   ],
   "src/pages/blog-post.tsx": [
     "83c0c82986b5b0b0076dbaa3da36304c354645cd",
-    "29fa446cb29b390fec908d1927e9ffa3ba422c0a"
+    "29fa446cb29b390fec908d1927e9ffa3ba422c0a",
+    "e8de9209abbcd5579f77ad6badfab0a88032205f"
   ],
   "src/pages/promotions.tsx": [
-    "40fa13c58ff7cc0214a5b80989ecbe306b25d3ea"
+    "40fa13c58ff7cc0214a5b80989ecbe306b25d3ea",
+    "f87ac3116ade3f3b090fdfdb0f706b1adafc31ac"
   ]
 };
 test("static legacy sources exactly match immutable recorded blobs or separately verified compatible revision",()=>{

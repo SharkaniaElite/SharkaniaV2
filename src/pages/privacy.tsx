@@ -1,5 +1,6 @@
 // src/pages/privacy.tsx
 import { PageShell } from "../components/layout/page-shell";
+import { MarketingV2ConsentPanel } from "../components/marketing/marketing-v2-consent-panel";
 
 export function PrivacyPage() {
   const lastUpdated = "2024-03-20";
@@ -42,6 +43,7 @@ export function PrivacyPage() {
               Si desea que su nickname sea anonimizado en las tablas históricas o eliminar su cuenta de usuario, puede solicitarlo a través de las herramientas de su perfil o contactando al soporte. Tenga en cuenta que los resultados matemáticos de los torneos pasados (las posiciones) se mantendrán para no corromper el ecosistema ELO global, pero se desvincularán de su identidad.
             </p>
           </section>
+          {import.meta.env.VITE_MARKETING_V2_PUBLIC_TRANSPORT === "true" && typeof window !== "undefined" && window.location.origin === "https://sharkania.com" && <MarketingV2ConsentPanel />}
         </article>
       </div>
     </PageShell>

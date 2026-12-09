@@ -1,11 +1,14 @@
 // Disposable Supabase only; no real users, notices, markets, events or production access.
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {randomUUID} from "node:crypto";
-import {spawnSync} from "node:child_process";
+import {randomUUID,createHash} from "node:crypto";
+import {spawn,spawnSync} from "node:child_process";
 import {createClient} from "@supabase/supabase-js";
 import ts from "typescript";
+import {build} from "esbuild";
+import {fileURLToPath} from "node:url";
 import {boundedRead} from "../scripts/marketing-v2-local/bounded-read.mjs";
+import {runProjectionBrowserQA} from "./marketing-v2-page-browser.qa.mjs";
 assert.equal(process.env.GITHUB_ACTIONS,"true");
 assert.equal(process.env.QA_SUPABASE_URL,"http://127.0.0.1:54321");
 assert.equal(process.env.PGHOST,"127.0.0.1");assert.equal(process.env.PGPORT,"55432");assert.equal(process.env.PGDATABASE,"postgres");
@@ -48,7 +51,7 @@ async function give(p=display){
  const gen=ok(await grant(prepared,p));assert.ok(gen);return gen;
 }
 const rpc=async(name,body,signal)=>{
- assert.ok(["marketing_read_consent","marketing_read_page_snapshot","marketing_read_asset_proof"].includes(name));
+ assert.ok(["marketing_read_consent","marketing_read_page_snapshot","marketing_read_asset_proof","marketing_read_declared_page_snapshot","marketing_read_declared_asset_proof"].includes(name));
  return {data:await boundedRead(origin,"/rest/v1/rpc/"+name,{headers:serviceHeaders,signal:signal??new AbortController().signal,body,limit:1048576}),error:null};
 };
 const {createPersistedConsentReader}=await import(load("persisted-consent"));
@@ -81,6 +84,8 @@ const page=createBoundedEvidenceProjection(config,providers),asset=createBounded
 try{
  assert.equal(owner("select count(*) from marketing_v2_private.consent_policy where enabled"),"0");
  assert.equal(owner("select count(*) from marketing_v2_private.consent_state"),"0");
+ assert.equal(owner("select count(*) from marketing_v2_private.consent_policy where not enabled and ttl_seconds=86400 and retain_seconds=2592000 and version is null and notice_sha256 is null"),"2");
+ assert.equal(owner("select count(*) from marketing_v2_private.measurement_storage_control where not enabled and retain_seconds=2592000"),"1");
  assert.equal(owner("select (has_table_privilege('authenticated','marketing_v2_private.consent_state','SELECT') or has_table_privilege('service_role','marketing_v2_private.consent_state','UPDATE') or has_table_privilege('anon','marketing_v2_private.consent_policy','SELECT'))::text"),"false");
  assert.equal(ok(await prep()),null);assert.equal(ok(await raw()),null);
  assert.ok((await prep(display,anon)).error);assert.ok((await player.client.rpc("marketing_read_consent",args())).error);
@@ -96,7 +101,7 @@ try{
  assert.equal(gens.filter(Boolean).length,1,"nonce must be consumed once");
  const first=gens.find(Boolean);assert.notEqual(first,prepared.prepareNonce);
  assert.equal(ok(await grant(prepared)),null,"replay rejected");
- const record=await readConsent(subject,display);assert.equal(record?.generation,first);
+ const consentRecord=await readConsent(subject,display);assert.equal(consentRecord?.generation,first);
  assert.equal(await readConsent({userId:other.userId,sessionId:player.sessionId},display),null);
  assert.equal(await readConsent({userId:player.userId,sessionId:other.sessionId},display),null);
  assert.equal((await evidence.readAudience(handle))?.consentGeneration,first);
@@ -115,6 +120,333 @@ try{
  const initial=await page(path,"desktop",handle);assert.equal(initial.pieces.length,2);
  assert.equal(JSON.stringify(initial).includes(current),false,"generation must not leak in projection");
  assert.ok(await asset(path,"desktop",handle,id));
+ // Reuse the real local Auth, persisted consent, SQL snapshot and byte gate.
+ // Declaration is synthetic test input, NOT proof of age or an approved live issuer.
+ const cid=initial.pieces.find(p=>p.creativeId===id)?.campaignId;assert.ok(cid);
+ const declarationPolicy={...policy,territories:[{countryCode:"XY",scope:"location_and_residence",minAge:18,acceptPublisherDeclaration:true}],declarationIssuers:["qa-publisher-declaration"]};
+ let declarationSession=subject.sessionId,declaredRisk="clear",includeResidence=true;
+ const declarationSource={...source,read:async(h,signal)=>{
+  const b=await source.read(h,signal);if(!b)return null;
+  const {age,residence,...rest}=b;
+  return {...rest,ageDeclaration:{...age,issuer:"qa-publisher-declaration",threshold:18,sessionId:declarationSession},location:{...rest.location,networkRisk:declaredRisk},...(includeResidence?{residence}:{})};
+ }};
+ const declarationReader=createAudienceEvidenceReader(declarationSource,declarationPolicy);
+ const dp={...providers,readAudience:declarationReader.readAudience};
+ const declarationPage=createBoundedEvidenceProjection(config,dp),declarationAsset=createBoundedEvidenceAssetGate(config,{...dp,readProof,downloadPrivate});
+ const declarationArgs={p_country:"XY",p_declared_age:18,p_device:"desktop",p_placements:["promotion_directory"],p_content_id:null,p_category:null,p_sponsor_id:null,p_sponsor_slug:null};
+ const rawDeclaration=()=>svc.rpc("marketing_read_declared_page_snapshot",declarationArgs);
+ assert.equal(owner("select count(*) from public.marketing_market_permissions where age_control_method<>'verified'"),"0");
+ assert.ok((await player.client.rpc("marketing_read_declared_page_snapshot",declarationArgs)).error);
+ assert.ok((await anon.rpc("marketing_read_declared_asset_proof",{...declarationArgs,p_creative:id})).error);
+ const declared=await declarationReader.readAudience(handle);assert.equal(declared?.verifiedAgeThreshold,null);assert.equal(declared?.declaredAgeThreshold,18);
+ assert.equal((await declarationPage(path,"desktop",handle)).pieces.length,0);
+ const originalMin=owner("select min_age from public.marketing_campaigns where id='"+cid+"'");
+ try{
+  owner("update public.marketing_market_permissions set age_control_method='declared_18' where campaign_id='"+cid+"' and country_code='XY'");
+  assert.equal((await declarationPage(path,"desktop",handle)).pieces.length,0,"18 declaration must not satisfy 21");
+  owner("update public.marketing_campaigns set min_age=18 where id='"+cid+"'");
+  const ds=ok(await rawDeclaration());assert.equal(ds.campaigns.length,1);assert.equal(ds.campaigns[0].id,cid);assert.equal(ds.permissions[0].ageControlMethod,"declared_18");
+  assert.equal((await declarationPage(path,"desktop",handle)).pieces.length,1);
+  assert.ok(await declarationAsset(path,"desktop",handle,id));
+  assert.equal(ok(await svc.rpc("marketing_read_declared_page_snapshot",{...declarationArgs,p_declared_age:21})),null);
+  declarationSession=other.sessionId;assert.equal((await declarationPage(path,"desktop",handle)).pieces.length,0);declarationSession=subject.sessionId;
+  declaredRisk="unknown";assert.equal((await declarationPage(path,"desktop",handle)).pieces.length,0);declaredRisk="clear";
+  includeResidence=false;assert.equal((await declarationPage(path,"desktop",handle)).pieces.length,0);includeResidence=true;
+  // Explicit narrow pilot exception. The renamed partner is an isolated synthetic row,
+  // not a real partner, approval, VPN signal or live market.
+  const riskPolicy={...declarationPolicy,territories:[{...declarationPolicy.territories[0],acceptUnknownNetworkRisk:true}]};
+  const riskReader=createAudienceEvidenceReader(declarationSource,riskPolicy);
+  const rp={...dp,readAudience:riskReader.readAudience};
+  const riskPage=createBoundedEvidenceProjection(config,rp),riskAsset=createBoundedEvidenceAssetGate(config,{...rp,readProof,downloadPrivate});
+  const partnerWhere=" where id=(select partner_id from public.marketing_campaigns where id='"+cid+"')";
+  const originalSlug=owner("select slug from public.marketing_partners"+partnerWhere);
+  // The disposable schema already seeds the canonical WPT slug. Temporarily
+  // reserve it for the synthetic campaign fixture, then restore both rows.
+  const seededWptId=owner("select id from public.marketing_partners where slug='wptglobal'");
+  assert.match(seededWptId,/^[a-f0-9-]{36}$/);assert.notEqual(originalSlug,"wptglobal");
+  const reservedSlug="qa-wpt-"+randomUUID();
+  const seededWptWhere=" where id='"+seededWptId+"'";
+  const unknownArgs={...declarationArgs,p_network_risk:"unknown"};
+  declaredRisk="unknown";
+  assert.equal((await riskReader.readAudience(handle))?.networkRisk,"unknown");
+  assert.equal((await riskPage(path,"desktop",handle)).pieces.length,0,"strict market default");
+  assert.equal(ok(await svc.rpc("marketing_read_declared_page_snapshot",unknownArgs)).campaigns.length,0);
+  try{
+   owner("update public.marketing_market_permissions set network_risk_method='wpt_location_only' where campaign_id='"+cid+"' and country_code='XY'");
+   assert.equal((await riskPage(path,"desktop",handle)).pieces.length,0,"non-WPT excluded despite opt-in");
+   owner("begin; update public.marketing_partners set slug='"+reservedSlug+"'"+seededWptWhere+" and slug='wptglobal'; update public.marketing_partners set slug='wptglobal'"+partnerWhere+"; commit;");
+   const unknown=ok(await svc.rpc("marketing_read_declared_page_snapshot",unknownArgs));
+   assert.equal(unknown.campaigns.length,1);assert.equal(unknown.permissions[0].networkRiskMethod,"wpt_location_only");
+   assert.equal((await riskPage(path,"desktop",handle)).pieces.length,1);
+   assert.ok(await riskAsset(path,"desktop",handle,id));
+   // Exercise the actual Pages -> signed Edge handler -> real local Auth/RPC/Storage,
+   // reusing this fixture. Only the Cloudflare cf property and hosted origin are
+   // substituted by QA; no hosted traffic or extra emulator.
+   const bundle=async relative=>{
+    const b=await build({entryPoints:[fileURLToPath(new URL(relative,import.meta.url))],bundle:true,platform:"browser",format:"esm",target:"es2022",write:false,logLevel:"silent"});
+    return import("data:text/javascript;base64,"+Buffer.from(b.outputFiles[0].text).toString("base64"));
+   };
+   const {createPublisherEdgeHandler}=await bundle("../scripts/marketing-v2-public-edge/runtime.ts");
+   const {handleMarketingV2Request}=await bundle("../functions/api/marketing-v2/[[path]].ts");
+   const {CONSENT_NOTICES,noticeDigest}=await bundle("../src/lib/marketing-v2/consent-client.ts");
+   await build({entryPoints:[fileURLToPath(new URL("../scripts/marketing-v2-public-edge/index.ts",import.meta.url))],bundle:true,platform:"browser",format:"esm",target:"es2022",write:false,logLevel:"silent"});
+   const host="https://nhpjzywfzljtlqaigzed.supabase.co",secret="7".repeat(64);
+   let live=true,lastIssueArgs;
+   const actualEdge=createPublisherEdgeHandler({url:host,anonKey,serviceKey,relaySecret:secret,enabled:()=>live},async(input,init)=>{
+    const u=new URL(input);assert.equal(u.origin,host);
+    assert.match(u.pathname,/^\/(?:auth\/v1\/user|rest\/v1\/rpc\/marketing_(?:read_(?:consent|publisher_content|publisher_snapshot|declared_asset_proof)|issue_publisher_measurement|record_publisher_measurement)|storage\/v1\/object\/authenticated\/marketing-v2-drafts\/[a-f0-9-]{36}\/[a-f0-9-]{36}\.png)$/);
+    if(u.pathname==="/rest/v1/rpc/marketing_issue_publisher_measurement")lastIssueArgs=JSON.parse(init.body);
+    return fetch(origin+u.pathname,init);
+   });
+   let tamper=false,relayCalls=0;
+   const relay=async(input,init)=>{
+    assert.equal(input,host+"/functions/v1/marketing-v2-public");relayCalls++;
+    const outgoing=new Headers(init.headers);
+    assert.equal(outgoing.get("apikey"),anonKey);assert.equal(outgoing.get("authorization"),player.headers.Authorization);
+    if(tamper)outgoing.set("x-sharkania-relay-signature","0".repeat(64));
+    return actualEdge(new Request(input,{...init,headers:outgoing}));
+   };
+   const env={MARKETING_V2_PUBLIC_ENABLED:"true",MARKETING_V2_PUBLIC_RELAY_SECRET_HEX:secret,SUPABASE_URL:host,SUPABASE_ANON_KEY:anonKey};
+   const invoke=async(route="page",country="XY",declare=true,enabled=true,token=player.headers.Authorization,requestedPath=path,eventBody,ua="Mozilla/5.0 QA Publisher")=>{
+    const request=new Request("https://sharkania.com/api/marketing-v2/"+route+"?"+new URLSearchParams({path:requestedPath,device:"desktop"}),{headers:{authorization:token,"cf-ipcountry":"XY","user-agent":ua,...(declare?{"x-sharkania-age-declaration":"18"}:{}),...(eventBody?{origin:"https://sharkania.com","content-type":"application/json"}:{})},...(eventBody?{method:"POST",body:JSON.stringify(eventBody)}:{})});
+    if(country!==null)Object.defineProperty(request,"cf",{value:{country}});
+    return handleMarketingV2Request({request,env:enabled?env:{}},relay);
+   };
+   const where=" where campaign_id='"+cid+"' and country_code='XY'";
+   const articleId=randomUUID(),articleSlug="qa-publisher-"+articleId,articlePath="/noticias/"+articleSlug;
+   const billboard="00000000-0000-4000-8000-000000004004";
+   const assignmentWhere=" where campaign_id='"+cid+"' and placement_key='promotion_directory' and content_id is null and category is null";
+   const restorePlacement=owner("select enabled from public.marketing_placements where key='article_end'")==="t";
+   const pieceWhere=" where id in ('"+id+"','"+billboard+"')";
+   const setEditorial="update public.marketing_creatives set editorial_title='Exact piece',editorial_source_url='https://source.example/piece-terms',editorial_destination_url='https://partner.example/piece-only',editorial_verified_on=current_date-1,editorial_review_by=current_date+1,editorial_custom_code='PC-ONLY'"+pieceWhere;
+   const clearEditorial="update public.marketing_creatives set editorial_title=null,editorial_source_url=null,editorial_destination_url=null,editorial_verified_on=null,editorial_review_by=null,editorial_custom_code=null"+pieceWhere;
+   const newAssignment=randomUUID(),overrideAssignment=randomUUID();
+   const restoredPath=cid+"/"+billboard+".png";let restoredAsset=false;
+   try{
+    const digest=await noticeDigest(display);
+    owner("update marketing_v2_private.consent_policy set version='"+CONSENT_NOTICES[display].version+"',notice_sha256='"+digest+"' where purpose='commercial_display'");
+    await give();
+    owner(setEditorial+"; update public.marketing_assignments set explicit_device_selection=true,creative_id=null,desktop_creative_id='"+id+"'"+assignmentWhere);
+    assert.equal((await invoke()).status,404,"location+residence required by default");
+    owner("update public.marketing_market_permissions set publisher_territorial_scope='location_only'"+where);
+    const before=relayCalls;
+    assert.equal((await invoke("page",null)).status,404,"header country must not substitute cf");
+    assert.equal((await invoke("page","XY",false)).status,404,"declaration missing");
+    assert.equal((await invoke("page","XY",true,false)).status,404,"Pages OFF");
+    assert.equal(relayCalls,before);
+    assert.equal((await invoke("page","ZZ")).status,404);
+    assert.equal((await invoke("page","US")).status,404);
+    assert.equal((await invoke("page","XY",true,true,player.headers.Authorization,"/admin")).status,404);
+    tamper=true;assert.equal((await invoke()).status,404);tamper=false;
+    const real=await invoke();assert.equal(real.status,200);const dto=await real.json();
+    assert.equal(dto.pieces.length,1);assert.equal(dto.pieces[0].creativeId,id);
+    assert.equal(Object.hasOwn(dto.pieces[0],"destinationUrl"),false);
+    assert.equal(dto.pieces[0].commercial.destinationUrl,"https://partner.example/piece-only");
+    assert.equal(dto.pieces[0].commercial.sourceUrl,"https://source.example/piece-terms");
+    assert.equal(dto.pieces[0].commercial.customCode,"PC-ONLY");
+    assert.equal(dto.pieces[0].title,"Exact piece");
+    assert.equal(dto.pieces[0].measurement,undefined,"display does not require measurement");
+    const issue=async()=>{
+     const response=await invoke();assert.equal(response.status,200);return (await response.json()).pieces[0].measurement;
+    };
+    const sendEvent=(capability,event,route="event/"+id,ua="Mozilla/5.0 QA Publisher")=>invoke(route,"XY",true,true,player.headers.Authorization,path,{capability,event},ua);
+    const impression="partner_promotion_impression",click="partner_promotion_click",terms="partner_promotion_terms_click";
+    const issuedCaps=[];
+    try{
+     const md=await noticeDigest(measurement);
+     owner("update marketing_v2_private.consent_policy set version='"+CONSENT_NOTICES[measurement].version+"',notice_sha256='"+md+"' where purpose='commercial_measurement'");
+     await give(measurement);
+     assert.equal(await issue(),undefined,"storage OFF");
+     owner("update marketing_v2_private.measurement_storage_control set enabled=true,retain_seconds=600");
+     const bot=await invoke("page","XY",true,true,player.headers.Authorization,path,undefined,"HeadlessBot");
+     assert.equal(bot.status,200);assert.equal((await bot.json()).pieces[0].measurement,undefined);
+     const cap=await issue();assert.ok(cap?.capability);issuedCaps.push(cap.capability);
+     assert.ok(Date.parse(cap.expiresAt)<=Date.now()+15000);
+     assert.equal((await sendEvent(cap.capability,impression)).status,404,"too early");
+     await new Promise(resolve=>setTimeout(resolve,1100));
+     const accepted=await sendEvent(cap.capability,impression);assert.equal(accepted.status,200);assert.deepEqual(await accepted.json(),{accepted:true});
+     assert.equal((await sendEvent(cap.capability,impression)).status,404,"persistent duplicate");
+     assert.equal((await sendEvent(cap.capability,click,"event/"+id,"HeadlessBot")).status,404);
+     assert.equal((await sendEvent(cap.capability,click)).status,200);
+     assert.equal((await sendEvent(cap.capability,terms)).status,200);
+     const stored=JSON.parse(owner("select jsonb_agg(to_jsonb(e)) from marketing_v2_private.measurement_events e where admission_id='"+cap.capability+"'"));
+     assert.equal(stored.length,3);
+     const im=stored.find(e=>e.event_name===impression);assert.ok(im);
+     assert.ok(stored.every(e=>e.impression_id===im.event_id));
+     assert.ok(stored.every(e=>e.campaign_id===cid&&e.creative_id===id&&e.placement==="promotion_directory"));
+     assert.ok(!JSON.stringify(stored).includes(subject.userId)&&!JSON.stringify(stored).includes(subject.sessionId)&&!JSON.stringify(stored).includes("https://"));
+     const cap2=await issue();assert.ok(cap2?.capability);issuedCaps.push(cap2.capability);
+     assert.ok(lastIssueArgs?.p_scope);
+     assert.equal(ok(await svc.rpc("marketing_issue_publisher_measurement",{...lastIssueArgs,p_deadline:new Date(Date.now()+10000).toISOString()})),null,"same session/navigation/placement/campaign scope cannot issue again");
+     // Deterministic pressure fixture, not a throughput benchmark. Fill the
+     // current and next minute in a rollback-only transaction; no minute rollover race.
+     const q=v=>"'"+String(v).replaceAll("'","''")+"'";
+     const issueSql="marketing_v2_private.issue_publisher_measurement("+[lastIssueArgs.p_subject,lastIssueArgs.p_session,lastIssueArgs.p_display,lastIssueArgs.p_measurement,lastIssueArgs.p_country,lastIssueArgs.p_path].map(q).join(",")+","+q(JSON.stringify(lastIssueArgs.p_meta))+"::jsonb,gen_random_uuid(),clock_timestamp()+interval '15 seconds')";
+     const pressure=(count,actor)=>{
+      const rate=actor?"encode(sha256(convert_to(jsonb_build_array("+q(subject.sessionId)+"::uuid,bucket)::text,'UTF8')),'hex')":"encode(sha256(convert_to(gen_random_uuid()::text,'UTF8')),'hex')";
+      return owner("begin;with instant as (select clock_timestamp() ts),buckets as (select ts,floor(extract(epoch from ts)/60)::bigint+delta bucket from instant cross join generate_series(0,1) delta) insert into marketing_v2_private.publisher_measurement_admissions(id,binding_sha256,scope_sha256,rate_bucket,rate_sha256,storage_epoch,issued_at,expires_at,retain_until) select gen_random_uuid(),repeat('a',64),encode(sha256(convert_to(gen_random_uuid()::text,'UTF8')),'hex'),bucket,"+rate+",gen_random_uuid(),ts,ts+interval '10 seconds',ts+interval '30 seconds' from buckets cross join generate_series(1,"+count+");select ("+issueSql+" is null)::text;rollback;");
+     };
+     assert.equal(pressure(24,true),"true","per-session rate threshold");
+     assert.equal(pressure(120,false),"true","global rate threshold");
+     console.log("PASS: B06 persistent navigation scope dedup and transactional per-session/global rate ceilings");
+     owner("update public.marketing_creatives set editorial_destination_url='https://partner.example/changed' where id='"+id+"'");
+     assert.equal((await sendEvent(cap2.capability,click)).status,404,"exact URL change without host change invalidates capability");
+     owner(setEditorial);
+     assert.equal(ok(await withdraw(measurement)),true);
+     assert.equal((await sendEvent(cap2.capability,click)).status,404,"measurement withdrawal");
+     assert.equal(await issue(),undefined,"display stays on");
+     await give(measurement);
+     assert.equal((await sendEvent(cap2.capability,click)).status,404,"new consent generation cannot reuse old capability");
+     assert.ok((await player.client.rpc("marketing_record_publisher_measurement",{p_subject:subject.userId,p_session:subject.sessionId,p_display:randomUUID(),p_measurement:randomUUID(),p_country:"XY",p_path:path,p_meta:{},p_capability:cap.capability,p_event:click})).error);
+     assert.equal(owner("select has_table_privilege('service_role','marketing_v2_private.publisher_measurement_admissions','SELECT')::text"),"false");
+     console.log("PASS: B06 signed publisher measurement ingress, visible-event delay, durable dedup, click linkage, exact destination, dual consent and bot exclusion");
+     const browserCaps=[];
+     await runProjectionBrowserQA({publisher:{
+      events:()=>browserCaps.length?JSON.parse(owner("select coalesce(jsonb_agg(event_name order by occurred_at),'[]'::jsonb) from marketing_v2_private.measurement_events where admission_id in ("+browserCaps.map(q).join(",")+")")):[],
+      withdraw:async()=>assert.equal(ok(await withdraw(measurement)),true)
+     },protectedTransport:async req=>{
+      const u=new URL(req.url),route=u.pathname.slice("/api/marketing-v2/".length);
+      assert.equal(u.origin,"https://sharkania.com");assert.equal(u.searchParams.get("device"),"desktop");
+      const requestedPath=u.searchParams.get("path");assert.equal(requestedPath,path);
+      const body=req.method==="POST"?await req.json():undefined;
+      const response=await invoke(route,"XY",true,true,player.headers.Authorization,requestedPath,body,req.headers.get("user-agent")??"");
+      if(route==="page"&&response.ok){const dto=await response.clone().json();for(const piece of dto.pieces){if(piece.measurement?.capability){const cap=piece.measurement.capability;assert.match(cap,/^[a-f0-9-]{36}$/);browserCaps.push(cap);issuedCaps.push(cap);}}}
+      return response;
+     }});
+     await give(measurement);
+    }finally{
+     if(issuedCaps.length){const ids=issuedCaps.map(x=>"'"+x+"'").join(",");owner("delete from marketing_v2_private.measurement_events where admission_id in ("+ids+");delete from marketing_v2_private.measurement_admission_keys where id in ("+ids+");delete from marketing_v2_private.publisher_measurement_admissions where id in ("+ids+")");}
+     owner("update marketing_v2_private.measurement_storage_control set enabled=false,retain_seconds=2592000;update marketing_v2_private.consent_policy set version='m1',notice_sha256='"+notice+"' where purpose='commercial_measurement'");
+     ok(await withdraw(measurement));owner(setEditorial);
+    }
+    owner("update public.marketing_creatives set editorial_destination_url=null where id='"+id+"'");
+    assert.equal((await invoke()).status,404,"empty per-piece destination cannot inherit campaign URL");
+    owner("update public.marketing_creatives set editorial_destination_url='https://unapproved.example/forbidden' where id='"+id+"'");
+    assert.equal((await invoke()).status,404,"unapproved destination host");
+    owner(setEditorial);
+    // The preceding projection QA intentionally removed this desktop fixture.
+    // Recreate its exact PNG and verify against the unchanged registered digest.
+    const recreated=spawnSync(process.env.QA_MARKETING_PYTHON,["-c","from PIL import Image;import sys;Image.new('RGB',(970,250),(28,120,140)).save(sys.stdout.buffer,format='PNG')"],{maxBuffer:2097152});
+    assert.equal(recreated.status,0);
+    assert.equal(createHash("sha256").update(recreated.stdout).digest("hex"),owner("select checksum from public.marketing_creatives where id='"+billboard+"'"));
+    assert.equal(recreated.stdout.length,Number(owner("select verified_bytes from public.marketing_creatives where id='"+billboard+"'")));
+    assert.equal(owner("select count(*) from storage.objects where bucket_id='marketing-v2-drafts' and name='"+restoredPath+"'"),"0");
+    ok(await svc.storage.from("marketing-v2-drafts").upload(restoredPath,recreated.stdout,{contentType:"image/png",upsert:false}));restoredAsset=true;
+    owner("insert into public.blog_posts(id,slug,title,category,published,body) values ('"+articleId+"','"+articleSlug+"','Publisher synthetic','Noticias',true,'[]'); update public.marketing_placements set enabled=true where key='article_end'; insert into public.marketing_assignments(id,campaign_id,placement_key,enabled,priority,explicit_device_selection,desktop_creative_id) values ('"+newAssignment+"','"+cid+"','article_end',true,100,true,'"+billboard+"')");
+    const articlePage=()=>invoke("page","XY",true,true,player.headers.Authorization,articlePath);
+    const article=await articlePage();assert.equal(article.status,200);const articleDto=await article.json();assert.equal(articleDto.pieces[0].creativeId,billboard);assert.equal(articleDto.pieces[0].placement,"article_end");
+    owner("insert into public.marketing_assignments(id,campaign_id,placement_key,enabled,priority,explicit_device_selection,content_id) values ('"+overrideAssignment+"','"+cid+"','article_end',true,8,true,'"+articleId+"')");
+    assert.equal((await articlePage()).status,404,"explicit empty overrides general");
+    owner("update public.marketing_assignments set desktop_creative_id='"+billboard+"' where id='"+overrideAssignment+"'");
+    assert.equal((await articlePage()).status,200);
+    owner("insert into marketing_v2_private.article_editorial_rules(article_id,partner_id,revision) values ('"+articleId+"',(select partner_id from public.marketing_campaigns where id='00000000-0000-4000-8000-000000004011'),1)");
+    assert.equal((await articlePage()).status,404,"exclusive other partner must not inherit WPT");
+    owner("delete from marketing_v2_private.article_editorial_rules where article_id='"+articleId+"'; update public.blog_posts set published=false where id='"+articleId+"'");
+    assert.equal((await articlePage()).status,404);
+    assert.ok((await anon.rpc("marketing_read_publisher_content",{p_path:articlePath})).error);
+    console.log("PASS: B06 persisted exact editorial selection, per-piece links/code, explicit empty, exclusive partner and unpublished denial");
+    assert.equal(JSON.stringify(dto).includes(subject.sessionId),false);
+    const png=await invoke("asset/"+id);assert.equal(png.status,200);assert.equal(png.headers.get("content-type"),"image/png");assert.ok((await png.arrayBuffer()).byteLength>8);
+    live=false;assert.equal((await invoke()).status,404);live=true;
+    assert.equal(ok(await withdraw(display)),true);assert.equal((await invoke()).status,404);assert.equal((await invoke("asset/"+id)).status,404);
+   }finally{
+    if(restoredAsset)ok(await svc.storage.from("marketing-v2-drafts").remove([restoredPath]));
+    owner("delete from marketing_v2_private.article_editorial_rules where article_id='"+articleId+"'; delete from public.marketing_assignments where id in ('"+newAssignment+"','"+overrideAssignment+"'); delete from public.blog_posts where id='"+articleId+"'; update public.marketing_placements set enabled="+restorePlacement+" where key='article_end'; update public.marketing_assignments set explicit_device_selection=false,desktop_creative_id=null,mobile_creative_id=null"+assignmentWhere+"; "+clearEditorial);
+    owner("update public.marketing_market_permissions set publisher_territorial_scope='location_and_residence'"+where+"; update marketing_v2_private.consent_policy set version='d1',notice_sha256='"+notice+"' where purpose='commercial_display'");
+    current=await give();live=true;tamper=false;
+   }
+   console.log("PASS: B06 actual signed Pages-to-Edge publisher read, real Auth/consent/private PNG, scope, spoof/tamper and OFF");
+   assert.equal((await declarationPage(path,"desktop",handle)).pieces.length,0,"strict territory unchanged");
+   assert.equal(ok(await svc.rpc("marketing_read_declared_page_snapshot",{...unknownArgs,p_network_risk:"suspected"})),null);
+   declaredRisk="suspected";assert.equal((await riskPage(path,"desktop",handle)).pieces.length,0);declaredRisk="unknown";
+   includeResidence=false;assert.equal((await riskPage(path,"desktop",handle)).pieces.length,0);includeResidence=true;
+   owner("update public.marketing_market_permissions set advertising='denied' where campaign_id='"+cid+"' and country_code='XY'");
+   assert.equal(await riskAsset(path,"desktop",handle,id),null);assert.equal((await riskPage(path,"desktop",handle)).pieces.length,0);
+   owner("update public.marketing_market_permissions set advertising='allowed',network_risk_method='clear_required' where campaign_id='"+cid+"' and country_code='XY'");
+   assert.equal(await riskAsset(path,"desktop",handle,id),null);
+  }finally{
+   owner("begin; update public.marketing_partners set slug='"+originalSlug.replaceAll("'","''")+"'"+partnerWhere+"; update public.marketing_partners set slug='wptglobal'"+seededWptWhere+" and slug='"+reservedSlug+"'; update public.marketing_market_permissions set advertising='allowed',network_risk_method='clear_required' where campaign_id='"+cid+"' and country_code='XY'; commit;");
+   assert.equal(owner("select slug from public.marketing_partners"+seededWptWhere),"wptglobal");
+   declaredRisk="clear";includeResidence=true;
+  }
+  console.log("PASS: B06 WPT-only unknown network risk, strict defaults, explicit market permission, suspected/residence rejection and asset revocation");
+  owner("update public.marketing_market_permissions set age_control_method='verified' where campaign_id='"+cid+"' and country_code='XY'");
+  assert.equal(await declarationAsset(path,"desktop",handle,id),null);
+  assert.equal((await declarationPage(path,"desktop",handle)).pieces.length,0);
+ }finally{
+  owner("update public.marketing_campaigns set min_age="+Number(originalMin)+" where id='"+cid+"'; update public.marketing_market_permissions set age_control_method='verified' where campaign_id='"+cid+"' and country_code='XY'");
+ }
+ console.log("PASS: B06 explicit publisher declaration, strict default, per-market 18 threshold, live session/consent, risk/residence and asset recheck");
+ // Delta only: real private PostgreSQL persistence on the already-established local Auth/projection.
+ const measurementGeneration=await give(measurement);
+ const selected=initial.pieces.find(p=>p.creativeId===id);assert.ok(selected?.telemetry);
+ const meta={campaignId:selected.campaignId,creativeId:selected.creativeId,campaignRevision:selected.telemetry.campaignRevision,
+  creativeRevision:selected.telemetry.creativeRevision,partner:selected.telemetry.partner,placement:selected.placement,family:"promotion_directory",
+  device:"desktop",affiliateHost:new URL(selected.destinationUrl).hostname,termsHost:new URL(selected.sourceUrl).hostname};
+ const quote=value=>"'"+String(value).replaceAll("'","''")+"'";
+ const admission=randomUUID(),issued=owner("select (clock_timestamp()-interval '2 seconds')::text");
+ const storageEpoch=()=>owner("select epoch from marketing_v2_private.measurement_storage_control");
+ const recordSql=(event,epoch=storageEpoch(),selection=meta,cap=admission)=>
+  "select marketing_v2_private.record_admitted_measurement("+[subject.userId,subject.sessionId,current,measurementGeneration,epoch,cap,issued].map(quote).join(",")+
+   ","+quote(issued)+"::timestamptz+interval '15 seconds','XY',"+quote(event)+","+quote(JSON.stringify(selection))+"::jsonb)";
+ const record=(...args)=>owner(recordSql(...args));
+ const parallelOwner=statement=>new Promise((resolve,reject)=>{
+  const child=spawn("psql",["-X","-qAt","-v","ON_ERROR_STOP=1","-c",statement],{stdio:["ignore","pipe","pipe"]});
+  let stdout="",stderr="";
+  child.stdout.on("data",b=>{stdout+=b;});child.stderr.on("data",b=>{stderr+=b;});
+  child.once("error",reject);child.once("close",status=>status===0?resolve(stdout.trim()):reject(Error(stderr.slice(0,1200))));
+ });
+ try{
+  assert.equal(owner("select count(*) from pg_roles r cross join pg_class c join pg_namespace n on n.oid=c.relnamespace where r.rolname in ('anon','authenticated','service_role') and n.nspname='marketing_v2_private' and c.relname in ('measurement_storage_control','measurement_admission_keys','measurement_events') and has_table_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,DELETE')"),"0");
+  assert.equal(owner("select count(*) from pg_roles r cross join pg_proc p join pg_namespace n on n.oid=p.pronamespace where r.rolname in ('anon','authenticated','service_role') and n.nspname='marketing_v2_private' and p.proname in ('record_admitted_measurement','purge_expired_measurement','report_measurement') and has_function_privilege(r.oid,p.oid,'EXECUTE')"),"0");
+  assert.equal(record("partner_promotion_impression"),"","storage OFF");
+  const oldEpoch=storageEpoch();
+  owner("update marketing_v2_private.measurement_storage_control set enabled=true,retain_seconds=600");
+  const epoch=storageEpoch();assert.notEqual(epoch,oldEpoch);
+  assert.equal(record("partner_promotion_impression",oldEpoch),"","stale policy epoch");
+  const statement=recordSql("partner_promotion_impression",epoch);
+  const raced=await Promise.all([parallelOwner(statement),parallelOwner(statement)]);
+  assert.equal(raced.filter(Boolean).length,1,"atomic concurrent duplicate rejection");
+  const impression=raced.find(Boolean);assert.match(impression,/^[a-f0-9-]{36}$/);
+  assert.equal(record("partner_promotion_impression",epoch),"","durable replay rejected on separate DB connection");
+  assert.equal(record("partner_promotion_click",epoch,{...meta,termsHost:"other.example"}),"","capability metadata mismatch");
+  const click=record("partner_promotion_click",epoch);assert.match(click,/^[a-f0-9-]{36}$/);
+  assert.equal(record("partner_promotion_click",epoch),"");
+  assert.equal(owner("select count(*) from marketing_v2_private.measurement_events where admission_id="+quote(admission)),"2");
+  assert.equal(owner("select impression_id from marketing_v2_private.measurement_events where event_id="+quote(click)),impression);
+  const report="select coalesce(jsonb_agg(to_jsonb(r)),'[]'::jsonb) from marketing_v2_private.report_measurement(statement_timestamp()-interval '1 hour',statement_timestamp()+interval '1 second') r";
+  const rows=JSON.parse(owner(report));
+  assert.deepEqual(rows,[{campaign_id:meta.campaignId,placement:meta.placement,impressions:1,qualified_clicks:1,other_clicks:0,terms_clicks:0,ctr:1}]);
+  const admin=await identity();
+  ok(await svc.from("profiles").insert({id:admin.userId,role:"super_admin"}));
+  const reportArgs={p_days:7};
+  try{
+   assert.ok((await anon.rpc("marketing_admin_measurement_report",reportArgs)).error);
+   assert.ok((await svc.rpc("marketing_admin_measurement_report",reportArgs)).error);
+   assert.ok((await player.client.rpc("marketing_admin_measurement_report",reportArgs)).error);
+   assert.deepEqual(ok(await admin.client.rpc("marketing_admin_measurement_report",reportArgs)),{days:7,rows});
+   assert.deepEqual(ok(await admin.client.rpc("marketing_admin_measurement_report",{p_days:30})),{days:30,rows});
+   assert.ok((await admin.client.rpc("marketing_admin_measurement_report",{p_days:31})).error);
+   assert.equal(owner("select has_function_privilege('authenticated','marketing_v2_private.report_measurement(timestamptz,timestamptz)','EXECUTE')::text"),"false");
+   const headers={...admin.headers};
+   ok(await admin.client.auth.signOut());
+   const denied=await fetch(origin+"/rest/v1/rpc/marketing_admin_measurement_report",{method:"POST",headers:{...headers,"Content-Type":"application/json"},body:JSON.stringify(reportArgs)});
+   assert.ok(!denied.ok,"revoked session must not read report");
+   console.log("PASS: B06 administrator report RPC, live role/session, aggregate-only response and denied roles");
+  }finally{await svc.auth.admin.deleteUser(admin.userId);}
+  const stored=owner("select jsonb_agg(to_jsonb(e)) from marketing_v2_private.measurement_events e where admission_id="+quote(admission));
+  assert.ok(!stored.includes(subject.userId)&&!stored.includes(subject.sessionId)&&!stored.includes(measurementGeneration)&&!stored.includes("https://"));
+  assert.equal(ok(await withdraw(measurement)),true);
+  assert.equal(record("partner_promotion_terms_click",epoch),"","withdrawal denies storage");
+  owner("update marketing_v2_private.measurement_events set occurred_at=clock_timestamp()-interval '2 minutes',retain_until=clock_timestamp()-interval '1 minute' where admission_id="+quote(admission)+
+   "; update marketing_v2_private.measurement_admission_keys set issued_at=clock_timestamp()-interval '2 minutes',expires_at=clock_timestamp()-interval '2 minutes'+interval '10 seconds' where id="+quote(admission));
+  assert.deepEqual(JSON.parse(owner(report)),[],"expired events excluded before purge");
+  console.log("PASS: B06 approved policy defaults OFF, private cohort report and expired exclusion");
+  assert.deepEqual(JSON.parse(owner("select marketing_v2_private.purge_expired_measurement(500)")),{events:2,admissionKeys:1});
+  console.log("PASS: durable private measurement storage, role denials, policy epoch, replay across DB connections, binding, impression linkage, withdrawal and bounded retention");
+ }finally{
+  owner("update marketing_v2_private.measurement_storage_control set enabled=false,retain_seconds=null");
+ }
  const revokeAndRegrant=async()=>{assert.equal(ok(await withdraw()),true);const next=await give();assert.notEqual(next,current);current=next;};
  const changed=createBoundedEvidenceProjection(config,{...providers,readSnapshot:async(s,signal)=>{const value=await readSnapshot(s,signal);await revokeAndRegrant();return value;}});
  assert.equal((await changed(path,"desktop",handle)).pieces.length,0,"same age/country regrant cannot resume old projection");
@@ -143,6 +475,17 @@ try{
  current=await give();assert.ok(await readConsent(subject,display));
  ok(await player.client.auth.signOut());
  assert.equal(await readConsent(subject,display),null,"current session removed");
+ // The scheduler body is tested directly; no pg_cron installation or scheduled job in CI.
+ const expiredAdmission=randomUUID(),freshAdmission=randomUUID();
+ owner("insert into marketing_v2_private.publisher_measurement_admissions(id,binding_sha256,scope_sha256,rate_bucket,rate_sha256,storage_epoch,issued_at,expires_at,retain_until) values ('"+expiredAdmission+"',repeat('a',64),repeat('b',64),0,repeat('c',64),gen_random_uuid(),clock_timestamp()-interval '2 minutes',clock_timestamp()-interval '2 minutes'+interval '10 seconds',clock_timestamp()-interval '70 seconds'),('"+freshAdmission+"',repeat('d',64),repeat('e',64),0,repeat('f',64),gen_random_uuid(),clock_timestamp(),clock_timestamp()+interval '10 seconds',clock_timestamp()+interval '30 seconds')");
+ try{
+  const cleanup=JSON.parse(owner("select marketing_v2_private.run_publisher_retention()"));
+  assert.ok(cleanup.publisherAdmissions>=1);
+  assert.equal(owner("select count(*) from marketing_v2_private.publisher_measurement_admissions where id='"+expiredAdmission+"'"),"0");
+  assert.equal(owner("select count(*) from marketing_v2_private.publisher_measurement_admissions where id='"+freshAdmission+"'"),"1");
+  assert.equal(owner("select has_function_privilege('service_role','marketing_v2_private.run_publisher_retention()','EXECUTE')::text"),"false");
+  console.log("PASS: B06 bounded unified retention while OFF, expired admission removed, fresh retained, API roles denied");
+ }finally{owner("delete from marketing_v2_private.publisher_measurement_admissions where id in ('"+expiredAdmission+"','"+freshAdmission+"')");}
  console.log("PASS: persistent per-purpose consent, live Auth session, single-use nonce, epoch/replay, withdrawal, generation rechecks on page/private PNG, expiry/retention and non-destructive OFF");
 }finally{
  owner("update marketing_v2_private.publication_control set enabled=false,emergency_off=true; update marketing_v2_private.consent_policy set enabled=false");

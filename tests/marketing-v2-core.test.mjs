@@ -94,3 +94,30 @@ test("content scope wins over generic priority and ordering is deterministic",()
   i.assignments.push({id:"b",campaignId:"b",placement:"article_mid",enabled:true,priority:0,contentId:"synthetic-article"});
   assert.equal(result(i).selection.campaignId,"b");i.assignments.reverse();assert.equal(result(i).selection.campaignId,"b");
 });
+
+test("publisher declaration requires exact campaign-market approval and never asserts verified age",()=>{
+ const i=fixture();i.context.verifiedAgeThreshold=null;i.context.declaredAgeThreshold=18;
+ assert.equal(result(i).selection,null);
+ i.permissions[0].ageControlMethod="declared_18";assert.ok(result(i).selection);
+ i.campaigns[0].minAge=21;assert.equal(result(i).selection,null);
+ i.campaigns[0].minAge=18;i.permissions[0].advertising="pending";assert.equal(result(i).selection,null);
+ i.permissions[0].advertising="allowed";i.context.countryCode="US";assert.equal(result(i).selection,null);
+ i.context.countryCode="XY";i.context.verifiedAgeThreshold=18;assert.equal(result(i).selection,null,"ambiguous evidence");
+ i.context.verifiedAgeThreshold=null;i.context.declaredAgeThreshold=21;assert.equal(result(i).selection,null);
+ i.context.declaredAgeThreshold=18;i.permissions[0].ageControlMethod="unknown";assert.equal(result(i).selection,null);
+ delete i.context.declaredAgeThreshold;i.context.verifiedAgeThreshold=21;delete i.permissions[0].ageControlMethod;assert.ok(result(i).selection,"strict baseline retained");
+});
+
+test("unknown network risk is a WPT-only declared-age per-market exception, not a site access decision",()=>{
+ const i=fixture();i.context.verifiedAgeThreshold=null;i.context.declaredAgeThreshold=18;i.context.networkRisk="unknown";
+ i.permissions[0].ageControlMethod="declared_18";i.partners[0].slug="wptglobal";
+ // Only the exact existing persisted WPT partner slug is eligible; no aliases.
+ assert.equal(result(i).selection,null);
+ i.permissions[0].networkRiskMethod="wpt_location_only";assert.ok(result(i).selection);
+ i.partners[0].slug="another-room";assert.equal(result(i).selection,null);
+ i.partners[0].slug="wptglobal";i.context.networkRisk="suspected";assert.equal(result(i).selection,null);
+ i.context.networkRisk="unknown";i.permissions[0].advertising="denied";assert.equal(result(i).selection,null);
+ i.permissions[0].advertising="allowed";i.context.countryCode=null;assert.equal(result(i).selection,null);
+ i.context.countryCode="XY";delete i.context.declaredAgeThreshold;i.context.verifiedAgeThreshold=21;assert.equal(result(i).selection,null);
+ i.context.networkRisk="clear";assert.ok(result(i).selection);
+});

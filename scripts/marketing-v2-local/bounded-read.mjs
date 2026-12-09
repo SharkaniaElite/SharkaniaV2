@@ -1,7 +1,7 @@
 /** QA-only loopback transport. Never import from production. */
 export async function boundedRead(origin,path,{headers,signal,body,limit,timeoutMs=3000}){
  const u=new URL(origin);
- if(u.protocol!=="http:"||u.hostname!=="127.0.0.1"||u.origin!==origin||!u.port||!/^\/(?:auth\/v1\/user|rest\/v1\/rpc\/marketing_read_page_snapshot|rest\/v1\/rpc\/marketing_read_asset_proof|rest\/v1\/rpc\/marketing_read_consent|storage\/v1\/object\/authenticated\/marketing-v2-drafts\/[a-f0-9-]{36}\/[a-f0-9-]{36}\.png)$/.test(path))throw Error("invalid isolated target");
+ if(u.protocol!=="http:"||u.hostname!=="127.0.0.1"||u.origin!==origin||!u.port||!/^\/(?:auth\/v1\/user|rest\/v1\/rpc\/marketing_read_page_snapshot|rest\/v1\/rpc\/marketing_read_asset_proof|rest\/v1\/rpc\/marketing_read_declared_page_snapshot|rest\/v1\/rpc\/marketing_read_declared_asset_proof|rest\/v1\/rpc\/marketing_read_consent|storage\/v1\/object\/authenticated\/marketing-v2-drafts\/[a-f0-9-]{36}\/[a-f0-9-]{36}\.png)$/.test(path))throw Error("invalid isolated target");
  if(!Number.isInteger(limit)||limit<1||limit>2097152||!Number.isInteger(timeoutMs)||timeoutMs<1||timeoutMs>3000)throw Error("invalid read budget");
  const deadline=AbortSignal.any([signal,AbortSignal.timeout(timeoutMs)]);
  deadline.throwIfAborted();

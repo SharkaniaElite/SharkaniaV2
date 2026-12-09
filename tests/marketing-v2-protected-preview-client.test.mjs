@@ -1,0 +1,49 @@
+import assert from "node:assert/strict";
+import {test} from "node:test";
+import {readFileSync} from "node:fs";
+import ts from "typescript";
+const load=async(path,imports={})=>{
+ let js=ts.transpileModule(readFileSync(new URL("../"+path,import.meta.url),"utf8"),{compilerOptions:{target:ts.ScriptTarget.ES2023,module:ts.ModuleKind.ESNext}}).outputText;
+ for(const [from,to] of Object.entries(imports))js=js.replaceAll('"./'+from+'"','"'+to+'"');
+ return "data:text/javascript;base64,"+Buffer.from(js).toString("base64");
+};
+const root="src/lib/marketing-v2/";
+const core=await load(root+"core.ts"),routes=await load(root+"page-routes.ts");
+const {createIsolatedProtectedPreviewClient}=await import(await load(root+"protected-preview-client.ts",{core,"page-routes":routes}));
+const {handleProtectedPublicRequest,onRequest}=await import(await load("functions/api/marketing-v2/[[path]].ts"));
+const ids=["00000000-0000-4000-8000-000000000001","00000000-0000-4000-8000-000000000002","00000000-0000-4000-8000-000000000003"];
+const token="fixture.only.token",signal=()=>new AbortController().signal;
+function fixture(){
+ let enabled=true,requests=[];
+ const runtime={mode:"isolated",enabled:()=>enabled,resolveSession:async t=>t===token?{}:null,
+ page:async()=>({pieces:[{placement:"home_featured",campaignId:ids[0],partnerId:ids[1],creativeId:ids[2],title:"Synthetic",disclosure:"Synthetic disclosure",image:{width:728,height:90,alt:"Synthetic image"}}],validUntil:new Date(Date.now()+5000).toISOString(),legacyFallback:false}),
+ asset:async(_path,_device,_handle,id)=>id===ids[2]?{bytes:Uint8Array.from([137,80,78,71,13,10,26,10]),mime:"image/png"}:null};
+ const transport=async req=>{requests.push(req);return handleProtectedPublicRequest(req,runtime);};
+ return {runtime,requests,disable:()=>enabled=false,transport};
+}
+test("B06 isolated client consumes actual protected HTTP DTO and private asset, without URL or telemetry fields",async()=>{
+ const f=fixture(),client=createIsolatedProtectedPreviewClient(f.transport,()=>token);
+ const page=await client.loadPage("/","desktop",signal());
+ assert.equal(page.pieces.length,1);assert.equal(page.pieces[0].creativeId,ids[2]);
+ assert.equal("destinationUrl" in page.pieces[0],false);assert.equal("sourceUrl" in page.pieces[0],false);assert.equal("telemetry" in page.pieces[0],false);
+ assert.equal(f.requests.length,1);assert.equal(f.requests[0].redirect,"error");assert.equal(f.requests[0].credentials,"omit");
+ const asset=await client.loadAsset("/","desktop",ids[2],signal());
+ assert.equal(asset?.type,"image/png");assert.equal(asset?.size,8);
+ f.disable();assert.equal((await client.loadPage("/","desktop",signal())).pieces.length,0);
+ assert.equal(await client.loadAsset("/","desktop",ids[2],signal()),null);
+});
+test("B06 rejects excluded route and absent token locally; production handler remains unavailable",async()=>{
+ const f=fixture(),client=createIsolatedProtectedPreviewClient(f.transport,()=>token);
+ assert.equal((await client.loadPage("/admin","desktop",signal())).pieces.length,0);assert.equal(f.requests.length,0);
+ const absent=createIsolatedProtectedPreviewClient(f.transport,()=>null);
+ assert.equal((await absent.loadPage("/","desktop",signal())).pieces.length,0);assert.equal(f.requests.length,0);
+ const prod=createIsolatedProtectedPreviewClient(req=>onRequest({request:req,env:{}}),()=>token);
+ assert.equal((await prod.loadPage("/","desktop",signal())).pieces.length,0);
+ assert.equal(await prod.loadAsset("/","desktop",ids[2],signal()),null);
+});
+test("B06 rejects a modified DTO with destination, wrong asset URL, stale expiry or excessive slots",async()=>{
+ for(const mutate of [p=>p.pieces[0].destinationUrl="https://example.invalid",p=>p.pieces[0].image.src="https://example.invalid/x",p=>p.validUntil=new Date(0).toISOString(),p=>p.pieces.push(p.pieces[0],p.pieces[0])]){
+  const f=fixture(),client=createIsolatedProtectedPreviewClient(async req=>{const r=await f.transport(req),p=await r.json();mutate(p);return new Response(JSON.stringify(p),{headers:r.headers});},()=>token);
+  assert.equal((await client.loadPage("/","desktop",signal())).pieces.length,0);
+ }
+});

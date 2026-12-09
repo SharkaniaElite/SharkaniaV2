@@ -27,6 +27,10 @@ function loadTs(path, dependencies = {}) {
 const surfacePolicy = loadTs("src/lib/marketing-v2/surface-policy.ts");
 const releaseBoundary = loadTs("src/components/marketing/marketing-v2-release-boundary.tsx", { "../../lib/marketing-v2/surface-policy": surfacePolicy });
 
+const previewCore = loadTs("src/lib/marketing-v2/core.ts");
+const visibilitySensor = loadTs("src/lib/marketing-v2/analytics-visibility.ts");
+const publicPreview = loadTs("src/components/marketing/marketing-v2-page-preview.tsx", {"../../lib/marketing-v2/core":previewCore,"../../lib/marketing-v2/surface-policy":surfacePolicy,"../../lib/marketing-v2/analytics-visibility":visibilitySensor});
+
 function renderHome(responses = {}, now = "2026-11-22T12:00:00Z", postsByCategory = {}, configuredMode = undefined) {
   const exports = {};
   const queries = new Map();
@@ -40,6 +44,7 @@ function renderHome(responses = {}, now = "2026-11-22T12:00:00Z", postsByCategor
           return responses[key] ?? { isPending: true };
         }};
       case "../components/marketing/marketing-v2-release-boundary": return releaseBoundary;
+      case "../components/marketing/marketing-v2-page-preview": return publicPreview;
       case "../components/layout/page-shell":
         return { PageShell: ({ children }) => createElement("main", null, children) };
       case "../components/marketing/verified-banner-strip":

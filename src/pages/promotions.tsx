@@ -1,3 +1,4 @@
+import { MarketingV2PreviewSlot } from "../components/marketing/marketing-v2-page-preview";
 import { LegacySurfaceGate } from "../components/marketing/marketing-v2-release-boundary";
 import { useEffect, useState } from "react";
 import { PageShell } from "../components/layout/page-shell";
@@ -111,6 +112,7 @@ export function PromotionsPage() {
           <p className="arena-bridge-disclosure">
             Algunas publicaciones corresponden a campañas anteriores; su fecha de publicación no acredita que la oferta siga vigente. Los enlaces comerciales pueden generar una comisión para Sharkania.
           </p>
+          <MarketingV2PreviewSlot placement="promotion_directory" />
           <LegacySurfaceGate surface="promotion_directory">
           <LegacySurfaceGate surface="arena_featured">
           <div className="arena-bridge-section-intro"><div><span className="arena-bridge-kicker">PROMOCIONES / CONDICIONES</span><h2>Promociones destacadas de SHARKANIA</h2><p>Ignition Poker y Latin Allin Póker encabezan nuestras alianzas; CoinPoker y WPT Global siguen con revisión editorial.</p></div></div>

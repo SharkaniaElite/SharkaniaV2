@@ -18,7 +18,10 @@ export function createIsolatedAssetProofReader(rpc:Rpc){
  return async(scope:QueryScope,id:string,signal?:AbortSignal):Promise<AssetProof|null>=>{
   if(typeof window!=="undefined"||!uuid(id))return null;
   try{
-   const {data,error}=await rpc("marketing_read_asset_proof",{p_country:scope.countryCode,p_age:scope.verifiedAgeThreshold,p_device:scope.device,p_placements:[...scope.placements],p_content_id:scope.contentId??null,p_category:scope.category??null,p_sponsor_id:scope.exclusivePartnerId??null,p_sponsor_slug:scope.exclusivePartnerSlug??null,p_creative:id},signal);
+   const declared=scope.declaredAgeThreshold!==undefined;
+   if(declared&&(scope.declaredAgeThreshold!==18||scope.verifiedAgeThreshold!==null)||scope.locationOnly===true&&!declared)return null;
+   if(scope.networkRisk!==undefined&&scope.networkRisk!=="clear"&&scope.networkRisk!=="unknown"||scope.networkRisk==="unknown"&&!declared)return null;
+   const {data,error}=await rpc(declared?"marketing_read_declared_asset_proof":"marketing_read_asset_proof",{p_country:scope.countryCode,...(declared?{p_declared_age:18,...(scope.networkRisk==="unknown"?{p_network_risk:"unknown"}:{}),...(scope.locationOnly===true?{p_location_only:true}:{})}:{p_age:scope.verifiedAgeThreshold}),p_device:scope.device,p_placements:[...scope.placements],p_content_id:scope.contentId??null,p_category:scope.category??null,p_sponsor_id:scope.exclusivePartnerId??null,p_sponsor_slug:scope.exclusivePartnerSlug??null,p_creative:id},signal);
    return error?null:parseProof(data,id);
   }catch{return null;}
  };
@@ -34,7 +37,7 @@ export type AssetResult={bytes:Uint8Array;mime:AssetProof["mime"];cacheControl:"
  */
 export function createIsolatedAssetGate<Handle>(config:IsolatedConfig,providers:AssetProviders<Handle>,projectionFactory:typeof createIsolatedPageProjection=createIsolatedPageProjection){
  return async(path:string,device:Device,handle:Handle,id:string):Promise<AssetResult|null>=>{
-  if(typeof window!=="undefined"||config.mode!=="isolated"||!uuid(id)||config.enabled!==true||config.emergencyOff!==false)return null;
+  if(typeof window!=="undefined"||(config.mode!=="isolated"&&config.mode!=="publisher")||!uuid(id)||config.enabled!==true||config.emergencyOff!==false)return null;
   async function authorize(){
    const state:{scope?:QueryScope}={};
    const projection=await projectionFactory(config,{...providers,readSnapshot:async scope=>{state.scope=scope;return providers.readSnapshot(scope);}})(path,device,handle);
@@ -44,7 +47,7 @@ export function createIsolatedAssetGate<Handle>(config:IsolatedConfig,providers:
    if(!proof||proof.campaignId!==selected[0].campaignId)return null;
    const deadline=Date.parse(projection.validUntil),now=Date.parse(providers.now());
    if(!Number.isFinite(deadline)||!Number.isFinite(now)||now>=deadline)return null;
-   return {proof,deadline};
+   return {proof,deadline,selection:selected[0]};
   }
   try{
    const before=await authorize();if(!before)return null;
@@ -54,7 +57,7 @@ export function createIsolatedAssetGate<Handle>(config:IsolatedConfig,providers:
    const digest=await crypto.subtle.digest("SHA-256",bytes.buffer);
    const hash=Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,"0")).join("");
    if(hash!==before.proof.sha256)return null;
-   const after=await authorize();if(!after||JSON.stringify(after.proof)!==JSON.stringify(before.proof))return null;
+   const after=await authorize();if(!after||JSON.stringify(after.proof)!==JSON.stringify(before.proof)||JSON.stringify(after.selection)!==JSON.stringify(before.selection))return null;
    const now=Date.parse(providers.now());
    if(!Number.isFinite(now)||now>=Math.min(before.deadline,after.deadline)||config.enabled!==true||config.emergencyOff!==false)return null;
    return {bytes,mime:after.proof.mime,cacheControl:"private, no-store, max-age=0",nosniff:"nosniff"};

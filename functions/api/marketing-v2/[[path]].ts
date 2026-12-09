@@ -3,7 +3,7 @@
  * No service role, public activation, uploads, commercial links or telemetry.
  * Deliberately separate from the loopback QA gateway. All public paths fail closed in onRequest.
  */
-type Env = { MARKETING_V2_ADMIN_READ_ENABLED?: string; SUPABASE_URL?: string; SUPABASE_ANON_KEY?: string };
+type Env = { MARKETING_V2_ADMIN_READ_ENABLED?: string; MARKETING_V2_PUBLIC_ENABLED?:string; MARKETING_V2_PUBLIC_RELAY_SECRET_HEX?:string; SUPABASE_URL?: string; SUPABASE_ANON_KEY?: string };
 type Context = { request: Request; env: Env };
 const ORIGIN = "https://sharkania.com";
 const BASE = "https://nhpjzywfzljtlqaigzed.supabase.co";
@@ -27,36 +27,42 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * A browser flag, URL, JWT claim or environment flag cannot construct a runtime.
  * Page DTO intentionally has no active commercial destinations, source URLs or telemetry.
  */
+type PublicEvent="partner_promotion_impression"|"partner_promotion_click"|"partner_promotion_terms_click";
 type PublicRuntime<H> = {
-  mode: "isolated";
+  mode: "isolated" | "publisher";
   enabled: () => boolean;
   resolveSession: (jwt: string, signal: AbortSignal) => Promise<H | null>;
   page: (path: string, device: "desktop" | "mobile", handle: H, signal: AbortSignal) => Promise<{
     pieces: readonly { placement: string; campaignId: string; partnerId: string; creativeId: string;
-      title: string; disclosure: string; image: { width: number; height: number; alt: string } }[];
+      title: string; disclosure: string; commercial?:{destinationUrl:string;sourceUrl:string;description:string;customText:string;customCode:string}; measurement?:{capability:string;expiresAt:string}; image: { width: number; height: number; alt: string } }[];
     validUntil: string | null; legacyFallback: false;
   }>;
+  event?: (path:string,device:"desktop"|"mobile",handle:H,id:string,capability:string,event:PublicEvent,signal:AbortSignal)=>Promise<boolean>;
   asset: (path: string, device: "desktop" | "mobile", handle: H, id: string, signal: AbortSignal) => Promise<{
     bytes: Uint8Array; mime: string;
   } | null>;
 };
 const PUBLIC_PAGE = "/api/marketing-v2/page";
 const PUBLIC_ASSET = "/api/marketing-v2/asset/";
-const publicPath = (path: string) => path === PUBLIC_PAGE || path.startsWith(PUBLIC_ASSET);
+const PUBLIC_EVENT="/api/marketing-v2/event/";
+const publicPath = (path: string) => path === PUBLIC_PAGE || path.startsWith(PUBLIC_ASSET)||path.startsWith(PUBLIC_EVENT);
 const publicHeaders = { ...headers, vary: "Authorization", "cross-origin-resource-policy": "same-origin" };
 const publicDenied = () => new Response(JSON.stringify({error:"not_available"}), {status:404,headers:publicHeaders});
 const idPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const safeText = (value: unknown, max: number): value is string => typeof value === "string" && value.trim().length > 0 && value.length <= max;
 export async function handleProtectedPublicRequest<H>(request: Request, runtime?: PublicRuntime<H>): Promise<Response> {
   // Default OFF precedes parsing credentials or invoking any provider.
-  if (!runtime || runtime.mode !== "isolated") return publicDenied();
+  if (!runtime || (runtime.mode !== "isolated" && runtime.mode !== "publisher")) return publicDenied();
   const u = new URL(request.url), start = Date.now(), deadline = start + 15000;
+  const eventRoute=u.pathname.startsWith(PUBLIC_EVENT);
   const origin = request.headers.get("origin"), site = request.headers.get("sec-fetch-site");
   if (u.origin !== ORIGIN || u.username || u.password || u.hash || request.url.length > 1800 ||
-      request.method !== "GET" || !publicPath(u.pathname) || request.body !== null ||
-      request.headers.has("transfer-encoding") || (request.headers.has("content-length") && request.headers.get("content-length") !== "0") ||
+      !publicPath(u.pathname) || (eventRoute ?
+       (runtime.mode!=="publisher"||!runtime.event||request.method!=="POST"||origin!==ORIGIN||request.headers.get("content-type")!=="application/json"||request.body===null||
+        (request.headers.has("content-length")&&!/^(?:[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-6])$/.test(request.headers.get("content-length")??""))) :
+       (request.method!=="GET"||request.body!==null||request.headers.has("transfer-encoding")||(request.headers.has("content-length")&&request.headers.get("content-length")!=="0"))) ||
       (origin !== null && origin !== ORIGIN) || (site !== null && site !== "same-origin")) return publicDenied();
-  const id = u.pathname === PUBLIC_PAGE ? null : u.pathname.slice(PUBLIC_ASSET.length);
+  const id = u.pathname === PUBLIC_PAGE ? null : u.pathname.slice(eventRoute?PUBLIC_EVENT.length:PUBLIC_ASSET.length);
   if (id !== null && !idPattern.test(id)) return publicDenied();
   const keys = [...u.searchParams.keys()];
   const path = u.searchParams.get("path"), device = u.searchParams.get("device");
@@ -81,6 +87,16 @@ export async function handleProtectedPublicRequest<H>(request: Request, runtime?
       if (!current()) return publicDenied();
       const handle = await runtime.resolveSession(auth.slice(7),signal);
       if (handle === null || !current()) return publicDenied();
+      if(eventRoute){
+        if(id===null||!runtime.event||!request.body)return publicDenied();
+        const reader=request.body.getReader(),bytes=new Uint8Array(256);let size=0;
+        try{for(;;){const {done,value}=await reader.read();if(!current())return publicDenied();if(done)break;if(size+value.length>256)return publicDenied();bytes.set(value,size);size+=value.length;}}
+        finally{void reader.cancel().catch(()=>{});reader.releaseLock();}
+        const value=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes.subarray(0,size)));
+        if(!value||typeof value!=="object"||Array.isArray(value)||Object.keys(value).sort().join(",")!=="capability,event"||typeof value.capability!=="string"||!idPattern.test(value.capability)||!["partner_promotion_impression","partner_promotion_click","partner_promotion_terms_click"].includes(value.event))return publicDenied();
+        const accepted=await runtime.event(path,device,handle,id,value.capability,value.event,signal);
+        return accepted===true&&current()?new Response('{"accepted":true}',{headers:publicHeaders}):publicDenied();
+      }
       if (id !== null) {
         const asset = await runtime.asset(path,device,handle,id,signal);
         if (!asset || !current() || asset.mime !== "image/png" || !(asset.bytes instanceof Uint8Array) ||
@@ -99,9 +115,18 @@ export async function handleProtectedPublicRequest<H>(request: Request, runtime?
             !safeText(p.title,300) || !safeText(p.disclosure,1000) || !safeText(p.image?.alt,500) ||
             !Number.isInteger(p.image.width) || !Number.isInteger(p.image.height) ||
             p.image.width < 1 || p.image.width > 970 || p.image.height < 1 || p.image.height > 405) return publicDenied();
+        let commercial:typeof p.commercial;
+        if(runtime.mode==="publisher"){
+          const c=p.commercial;
+          const https=(v:unknown)=>{try{if(typeof v!=="string"||v.length>2000||!/^https:\/\//.test(v)||/[\s\\]/.test(v))return false;const u=new URL(v);return u.protocol==="https:"&&!u.username&&!u.password&&!u.port;}catch{return false;}};
+          if(!c||!https(c.destinationUrl)||!https(c.sourceUrl)||typeof c.description!=="string"||c.description.length>4000||typeof c.customText!=="string"||c.customText.length>500||typeof c.customCode!=="string"||c.customCode.length>120)return publicDenied();
+          commercial={destinationUrl:c.destinationUrl,sourceUrl:c.sourceUrl,description:c.description,customText:c.customText,customCode:c.customCode};
+        }
+        const m=p.measurement;
+        const measurement=runtime.mode==="publisher"&&m&&typeof m.capability==="string"&&idPattern.test(m.capability)&&typeof m.expiresAt==="string"&&Date.parse(m.expiresAt)>Date.now()&&Date.parse(m.expiresAt)<=end?{capability:m.capability,expiresAt:m.expiresAt}:undefined;
         seen.add(p.creativeId);
         pieces.push({placement:p.placement,campaignId:p.campaignId,partnerId:p.partnerId,creativeId:p.creativeId,
-          title:p.title,disclosure:p.disclosure,image:{src:PUBLIC_ASSET+p.creativeId+"?"+new URLSearchParams({path,device}),width:p.image.width,height:p.image.height,alt:p.image.alt}});
+          title:p.title,disclosure:p.disclosure,...(commercial?{commercial}:{}),...(measurement?{measurement}:{}),image:{src:PUBLIC_ASSET+p.creativeId+"?"+new URLSearchParams({path,device}),width:p.image.width,height:p.image.height,alt:p.image.alt}});
       }
       if (!current() || end <= Date.now()) return publicDenied();
       return new Response(JSON.stringify({pieces,validUntil:new Date(end).toISOString(),legacyFallback:false,cacheControl:"private, no-store, max-age=0"}),{headers:publicHeaders});
@@ -113,7 +138,14 @@ export async function handleProtectedPublicRequest<H>(request: Request, runtime?
 
 export async function handleMarketingV2Request<H = never>({request, env}: Context, transport: typeof fetch = fetch, isolatedPublicRuntime?: PublicRuntime<H>): Promise<Response> {
   const url = new URL(request.url);
-  if (publicPath(url.pathname)) return handleProtectedPublicRequest(request,isolatedPublicRuntime);
+  if (publicPath(url.pathname)) {
+    if(isolatedPublicRuntime)return handleProtectedPublicRequest(request,isolatedPublicRuntime);
+    if(env.MARKETING_V2_PUBLIC_ENABLED!=="true")return publicDenied();
+    try{
+      const {createPublisherRelay}=await import("./publisher-relay");
+      return handleProtectedPublicRequest(request,createPublisherRelay(request,env,transport));
+    }catch{return publicDenied();}
+  }
   // Never activate on previews, aliases, unknown routes or methods, even with a flag.
   if (url.origin !== ORIGIN || url.pathname !== ADMIN || url.search ||
       request.method !== "GET" || env.MARKETING_V2_ADMIN_READ_ENABLED !== "true") return denied();

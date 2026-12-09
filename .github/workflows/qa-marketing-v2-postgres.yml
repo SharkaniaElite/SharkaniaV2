@@ -15,6 +15,8 @@ on:
       - 'scripts/marketing-v2-local/**'
       - 'scripts/marketing-v2-edge-decoder/**'
       - 'scripts/marketing-v2-edge-function/**'
+      - 'scripts/marketing-v2-public-edge/**'
+      - 'functions/api/marketing-v2/**'
       - 'tests/marketing-v2-*.qa.mjs'
       - '.github/workflows/qa-marketing-v2-postgres.yml'
   workflow_dispatch:
@@ -137,6 +139,13 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-device-selection-candidate.sql
           psql -X -v ON_ERROR_STOP=1 -c "NOTIFY pgrst, 'reload schema';"
           sleep 2
+          psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-measurement-storage-candidate.sql
+          psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-publisher-age-candidate.sql
+          psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-editorial-private-candidate.sql
+          psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-publisher-editorial-candidate.sql
+          psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-publisher-measurement-candidate.sql
+          psql -X -v ON_ERROR_STOP=1 -c "NOTIFY pgrst, 'reload schema';"
+          sleep 2
           node --check tests/marketing-v2-consent-local.qa.mjs
           node tests/marketing-v2-consent-local.qa.mjs
           node --check tests/marketing-v2-partner-editor-local.qa.mjs
@@ -178,7 +187,6 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$GITHUB_ACTIONS" == true && "$QA_SUPABASE_URL" == http://127.0.0.1:54321 && "$PGHOST" == 127.0.0.1 && "$PGPORT" == 55432 ]]
-          psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-editorial-private-candidate.sql
           psql -X -v ON_ERROR_STOP=1 -c "NOTIFY pgrst, 'reload schema';"
           sleep 2
           node --check tests/marketing-v2-editorial-private-local.qa.mjs
@@ -238,7 +246,7 @@ jobs:
         run: |
           set -euo pipefail
           VITE_MARKETING_V2_DRAFTS=true VITE_MARKETING_V2_ADVANCED=true VITE_SUPABASE_URL=http://127.0.0.1:54321 VITE_SUPABASE_ANON_KEY="$QA_SUPABASE_ANON_KEY" npx vite build --outDir "$RUNNER_TEMP/marketing-v2-prod-build" >"$RUNNER_TEMP/marketing-v2-prod-build.log" 2>&1
-          if grep -R -l -F -e "Centro de promociones V2 · Editor persistente" -e "/__marketing-v2" -e "marketing_register_creative" -e "marketing_read_page_snapshot" -e "marketing_read_asset_proof" -e "/__marketing-v2-page" -e "Vista previa sin enlaces activos." -e "partner_promotion_impression" -e "partner_promotion_terms_click" "$RUNNER_TEMP/marketing-v2-prod-build/assets" --include='*.js'; then
+          if grep -R -l -F -e "Centro de promociones V2 · Editor persistente" -e "/__marketing-v2" -e "marketing_register_creative" -e "marketing_read_page_snapshot" -e "marketing_read_asset_proof" -e "marketing_read_declared_page_snapshot" -e "marketing_read_declared_asset_proof" -e "/__marketing-v2-page" -e "Vista previa sin enlaces activos." -e "partner_promotion_impression" -e "partner_promotion_terms_click" "$RUNNER_TEMP/marketing-v2-prod-build/assets" --include='*.js'; then
             echo "DEV marketing code leaked to production JS"; exit 1
           fi
           echo "PASS: production JS excludes DEV marketing editor and gateway"
@@ -277,6 +285,49 @@ jobs:
         with:
           name: marketing-v2-hosted-edge-package
           path: ${{ runner.temp }}/marketing-v2-edge-release-proof
+          if-no-files-found: error
+          retention-days: 7
+      - name: Stage self-contained publisher Edge package (no deploy)
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_ACTIONS" == true && "$QA_SUPABASE_URL" == http://127.0.0.1:54321 ]]
+          unset SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD
+          image=$(cat "$RUNNER_TEMP/marketing-v2-edge-image-id")
+          [[ "$image" =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ "$(docker image inspect --format '{{.Id}}' "$image")" == "$image" ]]
+          src="$RUNNER_TEMP/marketing-v2-publisher-src"
+          out="$RUNNER_TEMP/marketing-v2-publisher-release-proof"
+          mkdir "$src" "$out"
+          export QA_PUBLISHER_STAGE="$src"
+          node --input-type=module - <<'NODE'
+          import assert from "node:assert/strict";
+          import {writeFileSync} from "node:fs";
+          import {join} from "node:path";
+          import {build} from "esbuild";
+          const options={entryPoints:["scripts/marketing-v2-public-edge/index.ts"],bundle:true,platform:"browser",format:"esm",target:"es2022",write:false,metafile:true,logLevel:"silent",legalComments:"none"};
+          const one=await build(options),two=await build(options);
+          assert.equal(one.outputFiles.length,1);
+          assert.equal(two.outputFiles.length,1);
+          assert.deepEqual(one.outputFiles[0].contents,two.outputFiles[0].contents);
+          assert.ok(Object.values(one.metafile.outputs).every(o=>o.imports.length===0),"self-contained package only");
+          assert.ok(one.outputFiles[0].text.includes("Deno.serve"));
+          writeFileSync(join(process.env.QA_PUBLISHER_STAGE,"index.ts"),one.outputFiles[0].contents);
+          NODE
+          printf '%s\n' '{"imports":{}}' > "$src/deno.json"
+          docker run --rm --network none -v "$src:/stage:ro" -v "$out:/out" -w /stage "$image" bundle --entrypoint /stage/index.ts --import-map /stage/deno.json --output /out/marketing-v2-public.eszip
+          test -s "$out/marketing-v2-public.eszip"
+          cp "$src/index.ts" "$src/deno.json" "$out/"
+          printf '%s\n' '[functions.marketing-v2-public]' 'verify_jwt = true' > "$out/config.toml"
+          printf '%s\n' "$image" > "$out/runtime-image-id.txt"
+          git rev-parse HEAD > "$out/git-commit.txt"
+          (cd "$out"; sha256sum index.ts deno.json config.toml marketing-v2-public.eszip runtime-image-id.txt git-commit.txt > SHA256SUMS; sha256sum -c SHA256SUMS)
+          echo "PASS: B06 reproducible self-contained publisher source and actual offline Edge Runtime bundle, JWT config candidate and checksums; no deploy"
+      - name: Retain publisher Edge packaging proof
+        uses: actions/upload-artifact@v4
+        with:
+          name: marketing-v2-publisher-edge-package
+          path: ${{ runner.temp }}/marketing-v2-publisher-release-proof
           if-no-files-found: error
           retention-days: 7
       - name: Retain synthetic desktop and mobile screenshots
