@@ -76,30 +76,46 @@ function parse(value:unknown,path:string,device:Device,publisher:boolean):Previe
  return {pieces,validUntil:value.validUntil,cacheControl:CACHE,legacyFallback:false};
 }
 /** Explicit injected transport only. No default fetch, runtime flag, token storage, or production mount. */
-export function createIsolatedProtectedPreviewClient(transport:(request:Request)=>Promise<Response>,getToken:()=>string|null,getDeclaration?:()=>boolean,publisher=false){
- const request=async(route:string,path:string,device:Device,signal:AbortSignal,body?:string)=>{
+export function createIsolatedProtectedPreviewClient(transport:(request:Request)=>Promise<Response>,getToken:()=>string|null,getDeclaration?:()=>boolean,publisher=false,contextual=false){
+ let selection:{key:string;guest:boolean}|null=null;
+ const selectionKey=(path:string,device:Device)=>path+"|"+device;
+ const request=async(route:string,path:string,device:Device,signal:AbortSignal,body?:string,guest=false)=>{
   if(signal.aborted||!scope(path,device))return null;
-  const token=getToken();if(!token||token.length>8185||!JWT.test(token))return null;
-  const r=await transport(new Request(url(route,path,device),{method:body?"POST":"GET",headers:{Authorization:"Bearer "+token,...(getDeclaration?.()===true?{"x-sharkania-age-declaration":"18"}:{}),...(body?{"Content-Type":"application/json"}:{})},...(body?{body}:{}),
+  const token=guest?null:getToken();
+  if(guest?(!publisher||!contextual||body!==undefined||getDeclaration?.()!==true):(!token||token.length>8185||!JWT.test(token)))return null;
+  const r=await transport(new Request(url(route,path,device),{method:body?"POST":"GET",headers:{...(guest?{"x-sharkania-contextual":"1"}:{Authorization:"Bearer "+token}),...(getDeclaration?.()===true?{"x-sharkania-age-declaration":"18"}:{}),...(body?{"Content-Type":"application/json"}:{})},...(body?{body}:{}),
     cache:"no-store",redirect:"error",credentials:"omit",signal}));
   if(signal.aborted||!r.ok||r.redirected||r.headers.get("cache-control")!==CACHE||
      r.headers.get("cross-origin-resource-policy")!=="same-origin")return null;
   return r;
  };
+ const readPage=async(path:string,device:Device,signal:AbortSignal,guest:boolean):Promise<PreviewProjection>=>{
+  try{const r=await request("page",path,device,signal,undefined,guest);if(!r||mime(r)!=="application/json")return empty();
+   const bytes=await bounded(r,65536,signal);if(!bytes||signal.aborted)return empty();
+   const raw=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));
+   if(guest&&Array.isArray(raw?.pieces)&&raw.pieces.some((p:unknown)=>record(p)&&Object.prototype.hasOwnProperty.call(p,"measurement")))return empty();
+   return parse(raw,path,device,publisher);
+  }catch{return empty();}
+ };
+ const project=async(path:string,device:Device,signal:AbortSignal,renew=false):Promise<PreviewProjection>=>{
+  let guest=contextual&&(renew||!getToken());
+  let result=await readPage(path,device,signal,guest);
+  if(!guest&&contextual&&!result.pieces.length&&!signal.aborted){guest=true;result=await readPage(path,device,signal,true);}
+  if(!signal.aborted)selection={key:selectionKey(path,device),guest};
+  return result;
+ };
  return {
-  async loadPage(path:string,device:Device,signal:AbortSignal):Promise<PreviewProjection>{
-   try{const r=await request("page",path,device,signal);if(!r||mime(r)!=="application/json")return empty();
-    const bytes=await bounded(r,65536,signal);return bytes&&!signal.aborted?parse(JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes)),path,device,publisher):empty();
-   }catch{return empty();}
-  },
+  loadPage:(path:string,device:Device,signal:AbortSignal)=>project(path,device,signal),
+  // A renewal extends display through fresh eligibility checks only; never issues another measurement admission.
+  renewPage:(path:string,device:Device,signal:AbortSignal)=>contextual?project(path,device,signal,true):Promise.resolve(empty()),
   async recordEvent(path:string,device:Device,creativeId:string,capability:string,event:EventName,signal:AbortSignal):Promise<boolean>{
-   try{if(!publisher||!id(creativeId)||!id(capability)||!["partner_promotion_impression","partner_promotion_click","partner_promotion_terms_click"].includes(event))return false;
+   try{if(!publisher||contextual&&(selection?.key!==selectionKey(path,device)||selection.guest)||!id(creativeId)||!id(capability)||!["partner_promotion_impression","partner_promotion_click","partner_promotion_terms_click"].includes(event))return false;
     const r=await request("event/"+creativeId,path,device,signal,JSON.stringify({capability,event}));if(!r||mime(r)!=="application/json")return false;
     const bytes=await bounded(r,128,signal);return !!bytes&&!signal.aborted&&JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes))?.accepted===true;
    }catch{return false;}
   },
   async loadAsset(path:string,device:Device,creativeId:string,signal:AbortSignal):Promise<Blob|null>{
-   try{if(!id(creativeId))return null;const r=await request("asset/"+creativeId,path,device,signal);
+   try{if(!id(creativeId))return null;const r=await request("asset/"+creativeId,path,device,signal,undefined,contextual&&selection?.key===selectionKey(path,device)&&selection.guest===true);
     if(!r||mime(r)!=="image/png")return null;const bytes=await bounded(r,2097152,signal);
     return bytes&&!signal.aborted?new Blob([new Uint8Array(bytes).buffer],{type:"image/png"}):null;
    }catch{return null;}

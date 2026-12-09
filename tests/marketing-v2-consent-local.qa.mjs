@@ -191,9 +191,9 @@ try{
    const {CONSENT_NOTICES,noticeDigest}=await bundle("../src/lib/marketing-v2/consent-client.ts");
    await build({entryPoints:[fileURLToPath(new URL("../scripts/marketing-v2-public-edge/index.ts",import.meta.url))],bundle:true,platform:"browser",format:"esm",target:"es2022",write:false,logLevel:"silent"});
    const host="https://nhpjzywfzljtlqaigzed.supabase.co",secret="7".repeat(64);
-   let live=true,lastIssueArgs;
-   const actualEdge=createPublisherEdgeHandler({url:host,anonKey,serviceKey,relaySecret:secret,enabled:()=>live},async(input,init)=>{
-    const u=new URL(input);assert.equal(u.origin,host);
+   let live=true,lastIssueArgs,contextualLive=false,guestProbe=false;const guestReads=[];
+   const actualEdge=createPublisherEdgeHandler({url:host,anonKey,serviceKey,relaySecret:secret,enabled:()=>live,contextualEnabled:()=>contextualLive},async(input,init)=>{
+    const u=new URL(input);assert.equal(u.origin,host);if(guestProbe)guestReads.push(u.pathname);
     assert.match(u.pathname,/^\/(?:auth\/v1\/user|rest\/v1\/rpc\/marketing_(?:read_(?:consent|publisher_content|publisher_snapshot|declared_asset_proof)|issue_publisher_measurement|record_publisher_measurement)|storage\/v1\/object\/authenticated\/marketing-v2-drafts\/[a-f0-9-]{36}\/[a-f0-9-]{36}\.png)$/);
     if(u.pathname==="/rest/v1/rpc/marketing_issue_publisher_measurement")lastIssueArgs=JSON.parse(init.body);
     return fetch(origin+u.pathname,init);
@@ -202,7 +202,7 @@ try{
    const relay=async(input,init)=>{
     assert.equal(input,host+"/functions/v1/marketing-v2-public");relayCalls++;
     const outgoing=new Headers(init.headers);
-    assert.equal(outgoing.get("apikey"),anonKey);assert.equal(outgoing.get("authorization"),player.headers.Authorization);
+    const command=JSON.parse(init.body);assert.equal(outgoing.get("apikey"),anonKey);assert.equal(outgoing.get("authorization"),command.contextual===true?"Bearer "+anonKey:player.headers.Authorization);
     if(tamper)outgoing.set("x-sharkania-relay-signature","0".repeat(64));
     return actualEdge(new Request(input,{...init,headers:outgoing}));
    };
@@ -211,6 +211,11 @@ try{
     const request=new Request("https://sharkania.com/api/marketing-v2/"+route+"?"+new URLSearchParams({path:requestedPath,device:"desktop"}),{headers:{authorization:token,"cf-ipcountry":"XY","user-agent":ua,...(declare?{"x-sharkania-age-declaration":"18"}:{}),...(eventBody?{origin:"https://sharkania.com","content-type":"application/json"}:{})},...(eventBody?{method:"POST",body:JSON.stringify(eventBody)}:{})});
     if(country!==null)Object.defineProperty(request,"cf",{value:{country}});
     return handleMarketingV2Request({request,env:enabled?env:{}},relay);
+   };
+   const guestInvoke=async(route="page",country="XY",declare=true,device="desktop",pagesEnabled=true,withAuth=false,eventBody)=>{
+    const request=new Request("https://sharkania.com/api/marketing-v2/"+route+"?"+new URLSearchParams({path,device}),{headers:{"x-sharkania-contextual":"1","cf-ipcountry":"XY","user-agent":"Mozilla/5.0 QA Guest",...(declare?{"x-sharkania-age-declaration":"18"}:{}),...(withAuth?{authorization:player.headers.Authorization}:{}),...(eventBody?{origin:"https://sharkania.com","content-type":"application/json"}:{})},...(eventBody?{method:"POST",body:JSON.stringify(eventBody)}:{})});
+    if(country!==null)Object.defineProperty(request,"cf",{value:{country}});
+    return handleMarketingV2Request({request,env:{...env,MARKETING_V2_CONTEXTUAL_ENABLED:pagesEnabled?"true":"false"}},relay);
    };
    const where=" where campaign_id='"+cid+"' and country_code='XY'";
    const articleId=randomUUID(),articleSlug="qa-publisher-"+articleId,articlePath="/noticias/"+articleSlug;
@@ -349,6 +354,35 @@ try{
     const png=await invoke("asset/"+id);assert.equal(png.status,200);assert.equal(png.headers.get("content-type"),"image/png");assert.ok((await png.arrayBuffer()).byteLength>8);
     live=false;assert.equal((await invoke()).status,404);live=true;
     assert.equal(ok(await withdraw(display)),true);assert.equal((await invoke()).status,404);assert.equal((await invoke("asset/"+id)).status,404);
+    // Contextual mode has no account, consent, pseudonymous admission or event.
+    const guestCounts="select (select count(*) from auth.users)||'|'||(select count(*) from auth.sessions)||'|'||(select count(*) from marketing_v2_private.consent_state)||'|'||(select count(*) from marketing_v2_private.publisher_measurement_admissions)||'|'||(select count(*) from marketing_v2_private.measurement_events)";
+    const beforeGuest=owner(guestCounts);
+    guestProbe=true;
+    try{
+     assert.equal((await guestInvoke()).status,404,"Edge contextual OFF");contextualLive=true;
+     assert.equal((await guestInvoke("page","XY",true,"desktop",false)).status,404,"Pages contextual OFF");
+     assert.equal((await guestInvoke("page",null)).status,404,"spoofed country");
+     assert.equal((await guestInvoke("page","ZZ")).status,404);assert.equal((await guestInvoke("page","US")).status,404);
+     assert.equal((await guestInvoke("page","XY",false)).status,404,"age declaration missing");
+     assert.equal((await guestInvoke("page","XY",true,"desktop",true,true)).status,404,"mixed credential mode");
+     tamper=true;assert.equal((await guestInvoke()).status,404);tamper=false;
+     const g=await guestInvoke();assert.equal(g.status,200);const gp=await g.json();
+     assert.equal(gp.pieces.length,1);assert.equal(gp.pieces[0].creativeId,id);assert.equal(gp.pieces[0].commercial.destinationUrl,"https://partner.example/piece-only");assert.equal(gp.pieces[0].measurement,undefined);
+     assert.equal((await guestInvoke("page","XY",true,"mobile")).status,404,"explicit empty mobile");
+     const ga=await guestInvoke("asset/"+id);assert.equal(ga.status,200);assert.equal(ga.headers.get("content-type"),"image/png");assert.ok((await ga.arrayBuffer()).byteLength>8);
+     assert.equal((await guestInvoke("event/"+id,"XY",true,"desktop",true,false,{capability:randomUUID(),event:"partner_promotion_impression"})).status,404);
+     owner("update marketing_v2_private.measurement_storage_control set enabled=true");
+     const gm=await guestInvoke();assert.equal(gm.status,200);assert.equal((await gm.json()).pieces[0].measurement,undefined);
+     owner("update public.marketing_market_permissions set advertising='denied'"+where);
+     assert.equal((await guestInvoke()).status,404);assert.equal((await guestInvoke("asset/"+id)).status,404);
+     owner("update public.marketing_market_permissions set advertising='allowed'"+where);
+     owner("update marketing_v2_private.publication_control set emergency_off=true");
+     assert.equal((await guestInvoke()).status,404);assert.equal((await guestInvoke("asset/"+id)).status,404);
+     assert.ok(guestReads.length>0&&guestReads.every(p=>!p.includes("/auth/")&&!p.includes("consent")&&!p.includes("measurement")));
+     assert.equal(owner(guestCounts),beforeGuest);
+     console.log("PASS: B06 contextual signed Pages/Edge, no user/consent/event, private PNG, exact destination, device, country, tamper, OFF and market withdrawal");
+    }finally{guestProbe=false;contextualLive=false;tamper=false;owner("update marketing_v2_private.measurement_storage_control set enabled=false;update public.marketing_market_permissions set advertising='allowed'"+where+";update marketing_v2_private.publication_control set emergency_off=false");}
+
    }finally{
     if(restoredAsset)ok(await svc.storage.from("marketing-v2-drafts").remove([restoredPath]));
     owner("delete from marketing_v2_private.article_editorial_rules where article_id='"+articleId+"'; delete from public.marketing_assignments where id in ('"+newAssignment+"','"+overrideAssignment+"'); delete from public.blog_posts where id='"+articleId+"'; update public.marketing_placements set enabled="+restorePlacement+" where key='article_end'; update public.marketing_assignments set explicit_device_selection=false,desktop_creative_id=null,mobile_creative_id=null"+assignmentWhere+"; "+clearEditorial);

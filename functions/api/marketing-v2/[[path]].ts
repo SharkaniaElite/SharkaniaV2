@@ -3,7 +3,7 @@
  * No service role, public activation, uploads, commercial links or telemetry.
  * Deliberately separate from the loopback QA gateway. All public paths fail closed in onRequest.
  */
-type Env = { MARKETING_V2_ADMIN_READ_ENABLED?: string; MARKETING_V2_PUBLIC_ENABLED?:string; MARKETING_V2_PUBLIC_RELAY_SECRET_HEX?:string; SUPABASE_URL?: string; SUPABASE_ANON_KEY?: string };
+type Env = { MARKETING_V2_ADMIN_READ_ENABLED?: string; MARKETING_V2_CONTEXTUAL_ENABLED?: string; MARKETING_V2_PUBLIC_ENABLED?:string; MARKETING_V2_PUBLIC_RELAY_SECRET_HEX?:string; SUPABASE_URL?: string; SUPABASE_ANON_KEY?: string };
 type Context = { request: Request; env: Env };
 const ORIGIN = "https://sharkania.com";
 const BASE = "https://nhpjzywfzljtlqaigzed.supabase.co";
@@ -30,6 +30,7 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type PublicEvent="partner_promotion_impression"|"partner_promotion_click"|"partner_promotion_terms_click";
 type PublicRuntime<H> = {
   mode: "isolated" | "publisher";
+  contextual?: true;
   enabled: () => boolean;
   resolveSession: (jwt: string, signal: AbortSignal) => Promise<H | null>;
   page: (path: string, device: "desktop" | "mobile", handle: H, signal: AbortSignal) => Promise<{
@@ -46,7 +47,7 @@ const PUBLIC_PAGE = "/api/marketing-v2/page";
 const PUBLIC_ASSET = "/api/marketing-v2/asset/";
 const PUBLIC_EVENT="/api/marketing-v2/event/";
 const publicPath = (path: string) => path === PUBLIC_PAGE || path.startsWith(PUBLIC_ASSET)||path.startsWith(PUBLIC_EVENT);
-const publicHeaders = { ...headers, vary: "Authorization", "cross-origin-resource-policy": "same-origin" };
+const publicHeaders = { ...headers, vary: "Authorization, X-Sharkania-Contextual, X-Sharkania-Age-Declaration", "cross-origin-resource-policy": "same-origin" };
 const publicDenied = () => new Response(JSON.stringify({error:"not_available"}), {status:404,headers:publicHeaders});
 const idPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const safeText = (value: unknown, max: number): value is string => typeof value === "string" && value.trim().length > 0 && value.length <= max;
@@ -70,7 +71,8 @@ export async function handleProtectedPublicRequest<H>(request: Request, runtime?
       !path || path.length > 512 || !/^\/(?:[a-z0-9-]+(?:\/[a-z0-9-]+)*)?$/.test(path) ||
       (device !== "desktop" && device !== "mobile")) return publicDenied();
   const auth = request.headers.get("authorization") || "";
-  if (auth.length > 8192 || !/^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(auth)) return publicDenied();
+  const contextual=runtime.mode==="publisher"&&runtime.contextual===true;
+  if(contextual?(eventRoute||auth!==""||request.headers.get("x-sharkania-contextual")!=="1"||request.headers.get("x-sharkania-age-declaration")!=="18"):(request.headers.has("x-sharkania-contextual")||auth.length>8192||!/^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(auth)))return publicDenied();
   const controller = new AbortController();
   const signal = AbortSignal.any([request.signal,controller.signal]);
   const timer = setTimeout(() => controller.abort(),15000);
@@ -85,7 +87,7 @@ export async function handleProtectedPublicRequest<H>(request: Request, runtime?
     });
     const work = async (): Promise<Response> => {
       if (!current()) return publicDenied();
-      const handle = await runtime.resolveSession(auth.slice(7),signal);
+      const handle = await runtime.resolveSession(contextual?"":auth.slice(7),signal);
       if (handle === null || !current()) return publicDenied();
       if(eventRoute){
         if(id===null||!runtime.event||!request.body)return publicDenied();
@@ -122,6 +124,7 @@ export async function handleProtectedPublicRequest<H>(request: Request, runtime?
           if(!c||!https(c.destinationUrl)||!https(c.sourceUrl)||typeof c.description!=="string"||c.description.length>4000||typeof c.customText!=="string"||c.customText.length>500||typeof c.customCode!=="string"||c.customCode.length>120)return publicDenied();
           commercial={destinationUrl:c.destinationUrl,sourceUrl:c.sourceUrl,description:c.description,customText:c.customText,customCode:c.customCode};
         }
+        if(contextual&&p.measurement!==undefined)return publicDenied();
         const m=p.measurement;
         const measurement=runtime.mode==="publisher"&&m&&typeof m.capability==="string"&&idPattern.test(m.capability)&&typeof m.expiresAt==="string"&&Date.parse(m.expiresAt)>Date.now()&&Date.parse(m.expiresAt)<=end?{capability:m.capability,expiresAt:m.expiresAt}:undefined;
         seen.add(p.creativeId);

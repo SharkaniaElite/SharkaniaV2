@@ -14,7 +14,7 @@ const headers={"cache-control":"private, no-store, max-age=0","x-content-type-op
 const deny=()=>new Response('{"error":"not_available"}',{status:404,headers:{...headers,"content-type":"application/json"}});
 const record=(v:unknown):v is Record<string,unknown>=>typeof v==="object"&&v!==null&&!Array.isArray(v);
 const now=()=>new Date().toISOString();
-type Config={url:string;anonKey:string;serviceKey:string;relaySecret:string;enabled:()=>boolean};
+type Config={url:string;anonKey:string;serviceKey:string;relaySecret:string;enabled:()=>boolean;contextualEnabled?:()=>boolean};
 const RPC=new Set(["marketing_read_consent","marketing_read_publisher_content","marketing_read_publisher_snapshot","marketing_read_declared_asset_proof","marketing_issue_publisher_measurement","marketing_record_publisher_measurement"]);
 async function bounded(res:Response,limit:number,signal:AbortSignal):Promise<Uint8Array|null>{
  if(!res.ok||res.redirected||signal.aborted||!res.body)return null;
@@ -61,15 +61,17 @@ export function createPublisherEdgeHandler(config:Config,transport:typeof fetch=
    if(!await verifyPublisherRelay(config.relaySecret,body,token,request.headers.get("x-sharkania-relay-signature")??""))return deny();
    const command:unknown=JSON.parse(body);if(!publisherCommand(command)||!config.enabled())return deny();
    const result=await resolve(command,token,signal);
-   return !config.enabled()||signal.aborted?deny():result;
+   return !config.enabled()||command.contextual===true&&config.contextualEnabled?.()!==true||signal.aborted?deny():result;
   }catch{return deny();}finally{clearTimeout(timer);controller.abort();}
  };
  async function resolve(c:PublisherCommand,token:string,signal:AbortSignal):Promise<Response>{
   // The JWT is not an eligibility assertion. Auth validates it on every evidence read;
   // the private consent RPC additionally checks that the session is still live.
-  const identity=claims(token);if(!identity)return deny();
-  const issued=Date.now(),end=Math.min(issued+14000,identity.expiresAt,c.issued+15000);
-  const current=()=>config.enabled()&&!signal.aborted&&Date.now()>=issued&&Date.now()<end;
+  const contextual=c.contextual===true;
+  if(contextual&&(config.contextualEnabled?.()!==true||token!==config.anonKey||c.action==="event"||c.measurementAllowed!==false))return deny();
+  const identity=contextual?null:claims(token);if(!contextual&&!identity)return deny();
+  const issued=Date.now(),end=Math.min(issued+14000,identity?.expiresAt??Infinity,c.issued+15000);
+  const current=()=>config.enabled()&&(!contextual||config.contextualEnabled?.()===true)&&!signal.aborted&&Date.now()>=issued&&Date.now()<end;
   const api=(path:string,key:string,bearer:string,init:RequestInit={},parent?:AbortSignal)=>{
    if(!current())throw Error("closed");
    return transport(config.url+path,{...init,headers:{apikey:key,authorization:"Bearer "+bearer,...init.headers},
@@ -82,7 +84,7 @@ export function createPublisherEdgeHandler(config:Config,transport:typeof fetch=
   };
   const consent=createPersistedConsentReader(rpc),handle={};let requestMeasurement=false,displayGeneration:string|undefined;
   const source={now,read:async(h:typeof handle,parent:AbortSignal):Promise<EvidenceBundle|null>=>{
-   if(h!==handle||!current())return null;
+   if(h!==handle||!current()||!identity)return null;
    const auth=await api("/auth/v1/user",config.anonKey,token,{},parent);
    const user=await json(auth,65536,parent);
    if(!record(user)||user.id!==identity.userId||user.is_anonymous===true)return null;
@@ -98,6 +100,7 @@ export function createPublisherEdgeHandler(config:Config,transport:typeof fetch=
    consentIssuers:["sharkania-consent-v2"],displayVersion:CONSENT_NOTICES.commercial_display.version,measurementVersion:CONSENT_NOTICES.commercial_measurement.version,requireConsentGeneration:true});
   const snapshot=createIsolatedSnapshotReader(rpc,"https://sharkania.com"),proof=createIsolatedAssetProofReader(rpc);
   const providers={now,readAudience:async(h:typeof handle,parent?:AbortSignal)=>{
+    if(contextual)return h===handle&&current()?{countryCode:c.country,verifiedAgeThreshold:null,declaredAgeThreshold:18 as const,networkRisk:"unknown" as const,validUntil:new Date(end).toISOString()}:null;
     const a=await evidence.readAudience(h,parent);
     if(!a||displayGeneration!==undefined&&displayGeneration!==a.consentGeneration)return null;
     displayGeneration=a.consentGeneration;return a;
@@ -131,11 +134,11 @@ export function createPublisherEdgeHandler(config:Config,transport:typeof fetch=
    return {campaignId:p.campaignId,creativeId:p.creativeId,campaignRevision:p.telemetry.campaignRevision,creativeRevision:p.telemetry.creativeRevision,
     partner:p.telemetry.partner,placement:p.placement,family,device:c.device,destinationUrl:p.destinationUrl,sourceUrl:p.sourceUrl,affiliateHost:new URL(p.destinationUrl).hostname,termsHost:new URL(p.sourceUrl).hostname};
   };
-  requestMeasurement=c.measurementAllowed;
+  requestMeasurement=!contextual&&c.measurementAllowed;
   const measured=requestMeasurement?await evidence.readMeasurement(handle,signal):null;
   const eligible=measured&&measured.displayGeneration===displayGeneration&&UUID.test(measured.displayGeneration??"")&&UUID.test(measured.measurementGeneration??"")&&current()&&Date.now()<projectionEnd;
   const args=(p:PublicPiece)=>{
-   const p_meta=meta(p);if(!eligible||!measured||!p_meta)return null;
+   const p_meta=meta(p);if(!identity||!eligible||!measured||!p_meta)return null;
    return {p_subject:identity.userId,p_session:identity.sessionId,p_display:measured.displayGeneration,p_measurement:measured.measurementGeneration,p_country:c.country,p_path:c.path,p_meta};
   };
   if(c.action==="event"){

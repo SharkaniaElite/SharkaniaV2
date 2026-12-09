@@ -47,3 +47,22 @@ test("B06 rejects a modified DTO with destination, wrong asset URL, stale expiry
   assert.equal((await client.loadPage("/","desktop",signal())).pieces.length,0);
  }
 });
+
+test("contextual client sends no account credential; preserves display independently of telemetry and renews through fresh guest requests",async()=>{
+ const f=fixture();
+ f.runtime.mode="publisher";f.runtime.contextual=true;f.runtime.resolveSession=async t=>t===""?{}:null;
+ const original=f.runtime.page;
+ f.runtime.page=async()=>{const dto=await original();dto.pieces=dto.pieces.map(p=>({...p,commercial:{destinationUrl:"https://partner.example/approved",sourceUrl:"https://source.example/terms",description:"",customText:"",customCode:""}}));return dto;};
+ const client=createIsolatedProtectedPreviewClient(f.transport,()=>null,()=>true,true,true);
+ const page=await client.loadPage("/","desktop",signal());assert.equal(page.pieces.length,1);
+ assert.equal(f.requests[0].headers.get("authorization"),null);assert.equal(f.requests[0].headers.get("x-sharkania-contextual"),"1");
+ assert.equal(page.pieces[0].measurement,undefined);
+ assert.equal((await client.loadAsset("/","desktop",ids[2],signal()))?.type,"image/png");
+ const count=f.requests.length;assert.equal(await client.recordEvent("/","desktop",ids[2],ids[1],"partner_promotion_impression",signal()),false);
+ assert.equal(f.requests.length,count);
+ assert.equal((await client.renewPage("/","desktop",signal())).pieces.length,1);
+ assert.equal(f.requests.at(-1).headers.get("authorization"),null);
+ const missingAge=createIsolatedProtectedPreviewClient(f.transport,()=>null,()=>false,true,true);
+ const before=f.requests.length;assert.equal((await missingAge.loadPage("/","desktop",signal())).pieces.length,0);assert.equal(f.requests.length,before);
+ f.disable();assert.equal((await client.renewPage("/","desktop",signal())).pieces.length,0);
+});
