@@ -486,6 +486,60 @@ try{
   assert.equal(owner("select has_function_privilege('service_role','marketing_v2_private.run_publisher_retention()','EXECUTE')::text"),"false");
   console.log("PASS: B06 bounded unified retention while OFF, expired admission removed, fresh retained, API roles denied");
  }finally{owner("delete from marketing_v2_private.publisher_measurement_admissions where id in ('"+expiredAdmission+"','"+freshAdmission+"')");}
+
+ // New lifecycle delta in the same actual disposable Auth/Storage/Postgres harness.
+ {
+  const admin=await identity(),cid=randomUUID(),kid=randomUUID(),testPartner=randomUUID(),key=cid+"/"+kid+".png";
+  const wpt=JSON.parse(owner("select to_jsonb(p) from public.marketing_partners p where slug='wptglobal'"));
+  const slot=JSON.parse(owner("select to_jsonb(p) from public.marketing_placements p where key='home_featured'"));
+  const editor=owner("select enabled::text from marketing_v2_private.editor_control where singleton");
+  const publication=JSON.parse(owner("select to_jsonb(p) from marketing_v2_private.publication_control p where singleton"));
+  const q=x=>"'"+String(x).replaceAll("'","''")+"'";
+  const restoreBool=x=>x?"true":"false";
+  let uploaded=false;
+  try{
+   ok(await svc.from("profiles").insert({id:admin.userId,role:"super_admin"}));
+   owner("update marketing_v2_private.editor_control set enabled=true; update marketing_v2_private.publication_control set enabled=false,emergency_off=true");
+   owner("begin; update public.marketing_partners set slug="+q("qa-"+testPartner)+" where id="+q(wpt.id)+"; insert into public.marketing_partners(id,slug,name) values("+q(testPartner)+",'wptglobal','Synthetic publication partner'); commit");
+   owner("insert into public.marketing_campaigns(id,partner_id,slug,title,source_url,destination_url,starts_at,ends_at,review_due_at) values("+q(cid)+","+q(testPartner)+","+q("qa-"+cid)+",'Synthetic lifecycle','https://source.example/terms','https://affiliate.example/visit',now()-interval '1 hour',now()+interval '7 days',now()+interval '5 days')");
+   const png=spawnSync(process.env.QA_MARKETING_PYTHON,["-c","from PIL import Image;import sys;Image.new('RGB',(728,90),(28,120,140)).save(sys.stdout.buffer,format='PNG')"],{maxBuffer:2097152});
+   assert.equal(png.status,0);const hash=createHash("sha256").update(png.stdout).digest("hex");
+   ok(await svc.storage.from("marketing-v2-drafts").upload(key,png.stdout,{contentType:"image/png",upsert:false}));uploaded=true;
+   owner("insert into public.marketing_creatives(id,campaign_id,device,format,storage_path,width,height,alt,checksum,verified_mime,verified_bytes,verified_at,verified_by,registration_expected_revision,editorial_title,editorial_source_url,editorial_destination_url,editorial_verified_on,editorial_review_by) values("+[q(kid),q(cid),"'desktop'","'compact'",q(key),728,90,"'Synthetic image'",q(hash),"'image/png'",png.stdout.length,"now()",q(admin.userId),1,"'Synthetic editorial'","'https://source.example/terms'","'https://affiliate.example/piece'","(now() at time zone 'UTC')::date","(now() at time zone 'UTC')::date+4"].join(",")+")");
+   owner("insert into public.marketing_assignments(campaign_id,placement_key,explicit_device_selection,desktop_creative_id) values("+q(cid)+",'home_featured',true,"+q(kid)+")");
+   const input={p_id:cid,p_expected_revision:1,p_action:"approve",p_countries:["XY","XZ"],p_evidence:"https://source.example/approval",p_hosts:["affiliate.example"],p_disclosure:"Synthetic affiliate disclosure",p_reason:"Synthetic isolated approval",p_confirmed:true};
+   const invoke=(client=admin.client,patch={})=>client.rpc("marketing_admin_publication",{...input,...patch});
+   for(const client of [anon,svc,player.client])assert.ok((await invoke(client)).error);
+   for(const patch of [{p_confirmed:false},{p_expected_revision:0},{p_hosts:["unrelated.example"]},{p_countries:[]},{p_evidence:"http://source.example/approval"}])assert.ok((await invoke(admin.client,patch)).error);
+   assert.equal(owner("select status||':'||revision from public.marketing_campaigns where id="+q(cid)),"draft:1");
+   assert.equal(owner("select count(*) from public.marketing_market_permissions where campaign_id="+q(cid)),"0");
+   assert.deepEqual(ok(await invoke()),{id:cid,revision:2,status:"approved"});
+   assert.equal(owner("select count(*) from public.marketing_market_permissions where campaign_id="+q(cid)+" and advertising='allowed' and age_control_method='declared_18' and network_risk_method='wpt_location_only' and publisher_territorial_scope='location_only'"),"2");
+   assert.equal(owner("select approved::text from public.marketing_creatives where id="+q(kid)),"true");
+   assert.equal(owner("select enabled::text from public.marketing_assignments where campaign_id="+q(cid)),"true");
+   const snapArgs={p_country:"XY",p_declared_age:18,p_device:"desktop",p_placements:["home_featured"],p_content_id:null,p_category:null,p_sponsor_id:null,p_sponsor_slug:null};
+   assert.equal(ok(await svc.rpc("marketing_read_publisher_snapshot",snapArgs)),null,"publication still OFF");
+   owner("update marketing_v2_private.publication_control set enabled=true,emergency_off=false");
+   const snap=ok(await svc.rpc("marketing_read_publisher_snapshot",snapArgs));
+   assert.ok(snap.assignments.some(a=>a.campaignId===cid&&a.creativeId===kid),"approved exact piece selected");
+   assert.ok((await invoke(admin.client,{p_action:"pause",p_expected_revision:1})).error);
+   assert.deepEqual(ok(await invoke(admin.client,{p_action:"pause",p_expected_revision:2})),{id:cid,revision:3,status:"paused"});
+   assert.equal(owner("select enabled::text from public.marketing_assignments where campaign_id="+q(cid)),"false");
+   assert.ok(!ok(await svc.rpc("marketing_read_publisher_snapshot",snapArgs)).assignments.some(a=>a.campaignId===cid));
+   assert.deepEqual(ok(await invoke(admin.client,{p_expected_revision:3,p_countries:["XY"]})),{id:cid,revision:4,status:"approved"});
+   assert.equal(owner("select advertising from public.marketing_market_permissions where campaign_id="+q(cid)+" and country_code='XZ'"),"denied");
+   assert.deepEqual(ok(await invoke(admin.client,{p_action:"archive",p_expected_revision:4})),{id:cid,revision:5,status:"archived"});
+   assert.ok((await invoke(admin.client,{p_expected_revision:5})).error);
+   assert.equal(owner("select count(*) from public.marketing_change_log where entity='campaign' and entity_id="+q(cid)),"4");
+   const hdr={...admin.headers};ok(await admin.client.auth.signOut());
+   const denied=await fetch(origin+"/rest/v1/rpc/marketing_admin_publication",{method:"POST",headers:{...hdr,"Content-Type":"application/json"},body:JSON.stringify({...input,p_expected_revision:5,p_action:"archive"})});assert.ok(!denied.ok);
+   console.log("PASS: B06 admin publication lifecycle, exact approval, market withdrawal, OFF, selection, pause/archive, revision and live role/session guards");
+  }finally{
+   // Restore the pre-test shared controls/catalog, then remove only the synthetic object and rows.
+   owner("begin; delete from public.marketing_change_log where entity_id="+q(cid)+"; delete from public.marketing_assignments where campaign_id="+q(cid)+"; delete from public.marketing_market_permissions where campaign_id="+q(cid)+"; delete from public.marketing_creatives where campaign_id="+q(cid)+"; delete from public.marketing_campaigns where id="+q(cid)+"; delete from public.marketing_partners where id="+q(testPartner)+"; update public.marketing_partners set slug='wptglobal' where id="+q(wpt.id)+"; update public.marketing_placements set enabled="+restoreBool(slot.enabled)+",revision="+slot.revision+" where key='home_featured'; update marketing_v2_private.editor_control set enabled="+editor+"; update marketing_v2_private.publication_control set enabled="+restoreBool(publication.enabled)+",emergency_off="+restoreBool(publication.emergency_off)+"; commit");
+   if(uploaded)ok(await svc.storage.from("marketing-v2-drafts").remove([key]));await svc.auth.admin.deleteUser(admin.userId);
+  }
+ }
  console.log("PASS: persistent per-purpose consent, live Auth session, single-use nonce, epoch/replay, withdrawal, generation rechecks on page/private PNG, expiry/retention and non-destructive OFF");
 }finally{
  owner("update marketing_v2_private.publication_control set enabled=false,emergency_off=true; update marketing_v2_private.consent_policy set enabled=false");

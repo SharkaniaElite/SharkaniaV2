@@ -11,6 +11,7 @@ import { CAN_USE_EDITORIAL_DRAFTS } from "../../lib/marketing-v2/editorial-persi
 import type {EditorialPreviewPiece} from "../../lib/marketing-v2/editorial-persistence";
 import { MarketingV2EditorialWorkspace } from "./marketing-v2-editorial-workspace";
 import { MarketingV2HomeInventory } from "./marketing-v2-home-inventory";
+import { MarketingV2Publication } from "./marketing-v2-publication";
 import { MarketingV2MeasurementReport } from "./marketing-v2-measurement-report";
 
 const field="w-full min-w-0 rounded-lg border border-sk-border-2 bg-sk-bg-1 p-2 text-sk-text-1";
@@ -116,7 +117,7 @@ export function MarketingV2AdvancedEditor({metadataOnly=false,exitGuard}:{metada
   edit({[key]:options.length===1?options[0]:""});
  }
  return <section className="min-w-0 space-y-5 rounded-xl border border-sk-border-2 bg-sk-bg-2 p-4 sm:p-6 ph-no-capture ph-no-recording" data-clarity-mask="true" aria-label="Editor avanzado V2">
-  <header><h2 className="text-xl font-bold text-sk-text-1">Centro de promociones V2 · Editor persistente</h2><p className="text-sm text-sk-text-2">{metadataOnly?(imagesEnabled?"Administrador privado · publicación desactivada.":"Metadatos de borradores · publicación y subidas desactivadas."):"Entorno local aislado · publicación desactivada · solo datos de prueba."}</p></header>
+  <header><h2 className="text-xl font-bold text-sk-text-1">Centro de promociones V2 · Editor persistente</h2><p className="text-sm text-sk-text-2">{metadataOnly?(imagesEnabled?"Administrador privado · autorización de publicación según configuración general.":"Metadatos de borradores · publicación y subidas desactivadas."):"Entorno local aislado · publicación desactivada · solo datos de prueba."}</p></header>
   <div className="flex flex-wrap items-center gap-2">
    <button className={action} disabled={busy||!!pending} onClick={()=>void refresh()}>Consultar catálogo</button>
    {busy&&<span role="status" className="text-sm text-sk-text-2">Procesando…</span>}
@@ -190,8 +191,9 @@ export function MarketingV2AdvancedEditor({metadataOnly=false,exitGuard}:{metada
    <button className={action} onClick={()=>setPartnerForm({slug:"",name:""})}>Nuevo partner</button></div>
    <p className="text-sm text-sk-text-2 sm:col-span-2">Solo identidad. No activa partners, dominios, permisos ni campañas.</p>
   </fieldset></details>}
+  {metadataOnly&&import.meta.env.VITE_MARKETING_V2_PUBLIC_TRANSPORT==="true"&&<MarketingV2Publication blocked={busy||!!pending||hasLocalChanges||conflict} run={run} onChanged={async(id,current)=>{const c=await readEditorDrafts();if(current()){if(draft.persistedId===id)reset(fresh());setCatalog(c);setMessage("Estado de publicación guardado. Sujeto al interruptor general y permisos vigentes.");}}}/>}
   {metadataOnly&&import.meta.env.VITE_MARKETING_V2_PUBLIC_TRANSPORT==="true"&&<MarketingV2MeasurementReport campaigns={catalog}/>}
   <p role="status" className="sticky bottom-0 bg-sk-bg-2 p-2 break-words text-sm text-sk-text-1" aria-live="polite">{message}</p>
-  <p className="text-sm font-semibold text-sk-text-1">No publicable. Permisos legales pendientes. No se activa ninguna promoción.</p>
+  <p className="text-sm font-semibold text-sk-text-1">Los borradores no se publican automáticamente. La entrega exige autorización específica y controles generales habilitados.</p>
  </section>;
 }
