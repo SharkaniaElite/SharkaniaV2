@@ -43,6 +43,11 @@ export function PrivacyPage() {
               Si desea que su nickname sea anonimizado en las tablas históricas o eliminar su cuenta de usuario, puede solicitarlo a través de las herramientas de su perfil o contactando al soporte. Tenga en cuenta que los resultados matemáticos de los torneos pasados (las posiciones) se mantendrán para no corromper el ecosistema ELO global, pero se desvincularán de su identidad.
             </p>
           </section>
+          {import.meta.env.VITE_MARKETING_V2_CONTEXTUAL === "true" && import.meta.env.VITE_MARKETING_V2_PUBLIC_TRANSPORT === "true" && typeof window !== "undefined" && window.location.origin === "https://sharkania.com" && <section>
+            <h2 className="text-lg font-semibold text-sk-text-1 mb-3">Publicidad contextual y enlaces de afiliación</h2>
+            <p>Podemos mostrar promociones contextualizadas sin que deba crear una cuenta. Para decidir qué piezas pueden mostrarse, utilizamos la declaración de mayoría de edad, el país de conexión determinado por nuestra infraestructura, la página visitada y el tipo de dispositivo. La declaración no verifica su edad ni su residencia. Los anuncios llevan una identificación comercial y pueden contener enlaces de afiliación a sitios externos con sus propias condiciones y políticas.</p>
+            <p>La entrega contextual de Marketing V2 no crea una cuenta, identificador publicitario persistente ni perfiles individuales de publicidad; tampoco activa por sí sola la medición de impresiones o clics. La medición vinculada a una sesión de usuario se rige por las autorizaciones específicas disponibles en esta página. Estas autorizaciones no condicionan el acceso al contenido ni a las promociones contextuales elegibles. Los servicios de infraestructura pueden procesar solicitudes y registros técnicos de seguridad; esta descripción no implica que todas las visitas sean anónimas.</p>
+          </section>}
           {import.meta.env.VITE_MARKETING_V2_PUBLIC_TRANSPORT === "true" && typeof window !== "undefined" && window.location.origin === "https://sharkania.com" && <MarketingV2ConsentPanel />}
         </article>
       </div>
