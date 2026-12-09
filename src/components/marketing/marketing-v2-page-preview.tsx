@@ -2,6 +2,7 @@ import {createContext,useContext,useEffect,useRef,useState} from "react";
 import type {ReactNode,MouseEvent} from "react";
 import {MARKETING_V2_DIRECTORY_CARD_LIMIT} from "../../lib/marketing-v2/core";
 import type {EventName} from "../../lib/marketing-v2/analytics";
+import {observePromotionVisibility} from "../../lib/marketing-v2/analytics-visibility";
 import type {Device,PlacementKey} from "../../lib/marketing-v2/core";
 import type {PreviewProjection,PreviewPiece} from "../../lib/marketing-v2/protected-preview-client";
 import {isolatedSurfacePolicy} from "../../lib/marketing-v2/surface-policy";
@@ -75,20 +76,16 @@ function PreviewFigure({selected}:{selected:RenderPiece}){
  const {piece,url,emit}=selected,placement=piece.placement;
  const image=useRef<HTMLImageElement>(null);
  useEffect(()=>{
-  const img=image.current;if(!img||!emit||typeof IntersectionObserver==="undefined")return;
-  let visible=false,since=0,timer:ReturnType<typeof setTimeout>|undefined,done=false;
-  const reset=()=>{since=0;if(timer!==undefined)clearTimeout(timer);timer=undefined;};
-  const check=()=>{
-   if(done||!visible||!img.isConnected||!img.complete||img.naturalWidth<1||document.visibilityState!=="visible"){reset();return;}
-   if(since===0)since=performance.now();
-   const remaining=1000-(performance.now()-since);
-   if(remaining>0){if(timer!==undefined)clearTimeout(timer);timer=setTimeout(check,remaining);return;}
-   done=true;reset();emit("partner_promotion_impression");
-  };
-  const observer=new IntersectionObserver(entries=>{for(const e of entries)if(e.target===img)visible=e.isIntersecting&&e.intersectionRatio>=0.5;check();},{threshold:[0,0.5,1]});
-  const visibility=()=>{reset();if(document.visibilityState==="visible")check();};
-  observer.observe(img);img.addEventListener("load",check);img.addEventListener("error",reset);document.addEventListener("visibilitychange",visibility);
-  return ()=>{done=true;reset();observer.disconnect();img.removeEventListener("load",check);img.removeEventListener("error",reset);document.removeEventListener("visibilitychange",visibility);};
+  const img=image.current;if(!img||!emit)return;
+  let since:number|null=null,last=-Infinity,done=false;
+  return observePromotionVisibility(img,img,v=>{
+   if(done)return;
+   const now=performance.now();
+   if(!Number.isFinite(now)||v.ratio<0.5||v.ratio>1||!v.documentVisible||!v.rendered||!v.imageReady){since=null;last=-Infinity;return;}
+   if(since===null||now<last||now-last>250)since=now;
+   last=now;
+   if(now-since>=1000){done=true;emit("partner_promotion_impression");}
+  });
  },[url,emit]);
  return <figure data-marketing-v2-slot={placement} className="mx-auto my-4 min-w-0 overflow-hidden rounded-xl border border-sk-border-2 bg-sk-bg-2" style={{maxWidth:piece.image.width}}>
   <p className="px-3 py-1 text-xs text-sk-text-2">{piece.commercial?"Publicidad · enlace de afiliado":"Simulación · contenido comercial"}</p>
@@ -100,6 +97,7 @@ function PreviewFigure({selected}:{selected:RenderPiece}){
 function CommercialDetails({commercial,emit}:{commercial:NonNullable<PreviewPiece["commercial"]>;emit?:(event:EventName)=>void}){
  const click=(e:MouseEvent<HTMLAnchorElement>,event:EventName)=>{
   if(!emit||!e.nativeEvent.isTrusted||document.visibilityState!=="visible")return;
+  if(typeof e.currentTarget.checkVisibility!=="function"||!e.currentTarget.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))return;
   const r=e.currentTarget.getBoundingClientRect();if(r.width>0&&r.height>0&&r.bottom>0&&r.right>0&&r.top<innerHeight&&r.left<innerWidth)emit(event);
  };
  return <>

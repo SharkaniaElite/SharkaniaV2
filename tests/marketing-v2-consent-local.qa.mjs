@@ -8,6 +8,7 @@ import ts from "typescript";
 import {build} from "esbuild";
 import {fileURLToPath} from "node:url";
 import {boundedRead} from "../scripts/marketing-v2-local/bounded-read.mjs";
+import {runProjectionBrowserQA} from "./marketing-v2-page-browser.qa.mjs";
 assert.equal(process.env.GITHUB_ACTIONS,"true");
 assert.equal(process.env.QA_SUPABASE_URL,"http://127.0.0.1:54321");
 assert.equal(process.env.PGHOST,"127.0.0.1");assert.equal(process.env.PGPORT,"55432");assert.equal(process.env.PGDATABASE,"postgres");
@@ -184,10 +185,11 @@ try{
    const {CONSENT_NOTICES,noticeDigest}=await bundle("../src/lib/marketing-v2/consent-client.ts");
    await build({entryPoints:[fileURLToPath(new URL("../scripts/marketing-v2-public-edge/index.ts",import.meta.url))],bundle:true,platform:"browser",format:"esm",target:"es2022",write:false,logLevel:"silent"});
    const host="https://nhpjzywfzljtlqaigzed.supabase.co",secret="7".repeat(64);
-   let live=true;
+   let live=true,lastIssueArgs;
    const actualEdge=createPublisherEdgeHandler({url:host,anonKey,serviceKey,relaySecret:secret,enabled:()=>live},async(input,init)=>{
     const u=new URL(input);assert.equal(u.origin,host);
     assert.match(u.pathname,/^\/(?:auth\/v1\/user|rest\/v1\/rpc\/marketing_(?:read_(?:consent|publisher_content|publisher_snapshot|declared_asset_proof)|issue_publisher_measurement|record_publisher_measurement)|storage\/v1\/object\/authenticated\/marketing-v2-drafts\/[a-f0-9-]{36}\/[a-f0-9-]{36}\.png)$/);
+    if(u.pathname==="/rest/v1/rpc/marketing_issue_publisher_measurement")lastIssueArgs=JSON.parse(init.body);
     return fetch(origin+u.pathname,init);
    });
    let tamper=false,relayCalls=0;
@@ -268,6 +270,19 @@ try{
      assert.ok(stored.every(e=>e.campaign_id===cid&&e.creative_id===id&&e.placement==="promotion_directory"));
      assert.ok(!JSON.stringify(stored).includes(subject.userId)&&!JSON.stringify(stored).includes(subject.sessionId)&&!JSON.stringify(stored).includes("https://"));
      const cap2=await issue();assert.ok(cap2?.capability);issuedCaps.push(cap2.capability);
+     assert.ok(lastIssueArgs?.p_scope);
+     assert.equal(ok(await svc.rpc("marketing_issue_publisher_measurement",{...lastIssueArgs,p_deadline:new Date(Date.now()+10000).toISOString()})),null,"same session/navigation/placement/campaign scope cannot issue again");
+     // Deterministic pressure fixture, not a throughput benchmark. Fill the
+     // current and next minute in a rollback-only transaction; no minute rollover race.
+     const q=v=>"'"+String(v).replaceAll("'","''")+"'";
+     const issueSql="marketing_v2_private.issue_publisher_measurement("+[lastIssueArgs.p_subject,lastIssueArgs.p_session,lastIssueArgs.p_display,lastIssueArgs.p_measurement,lastIssueArgs.p_country,lastIssueArgs.p_path].map(q).join(",")+","+q(JSON.stringify(lastIssueArgs.p_meta))+"::jsonb,gen_random_uuid(),clock_timestamp()+interval '15 seconds')";
+     const pressure=(count,actor)=>{
+      const rate=actor?"encode(sha256(convert_to(jsonb_build_array("+q(subject.sessionId)+"::uuid,bucket)::text,'UTF8')),'hex')":"encode(sha256(convert_to(gen_random_uuid()::text,'UTF8')),'hex')";
+      return owner("begin;with instant as (select clock_timestamp() ts),buckets as (select ts,floor(extract(epoch from ts)/60)::bigint+delta bucket from instant cross join generate_series(0,1) delta) insert into marketing_v2_private.publisher_measurement_admissions(id,binding_sha256,scope_sha256,rate_bucket,rate_sha256,storage_epoch,issued_at,expires_at,retain_until) select gen_random_uuid(),repeat('a',64),encode(sha256(convert_to(gen_random_uuid()::text,'UTF8')),'hex'),bucket,"+rate+",gen_random_uuid(),ts,ts+interval '10 seconds',ts+interval '30 seconds' from buckets cross join generate_series(1,"+count+");select ("+issueSql+" is null)::text;rollback;");
+     };
+     assert.equal(pressure(24,true),"true","per-session rate threshold");
+     assert.equal(pressure(120,false),"true","global rate threshold");
+     console.log("PASS: B06 persistent navigation scope dedup and transactional per-session/global rate ceilings");
      owner("update public.marketing_creatives set editorial_destination_url='https://partner.example/changed' where id='"+id+"'");
      assert.equal((await sendEvent(cap2.capability,click)).status,404,"exact URL change without host change invalidates capability");
      owner(setEditorial);
@@ -279,6 +294,20 @@ try{
      assert.ok((await player.client.rpc("marketing_record_publisher_measurement",{p_subject:subject.userId,p_session:subject.sessionId,p_display:randomUUID(),p_measurement:randomUUID(),p_country:"XY",p_path:path,p_meta:{},p_capability:cap.capability,p_event:click})).error);
      assert.equal(owner("select has_table_privilege('service_role','marketing_v2_private.publisher_measurement_admissions','SELECT')::text"),"false");
      console.log("PASS: B06 signed publisher measurement ingress, visible-event delay, durable dedup, click linkage, exact destination, dual consent and bot exclusion");
+     const browserCaps=[];
+     await runProjectionBrowserQA({publisher:{
+      events:()=>browserCaps.length?JSON.parse(owner("select coalesce(jsonb_agg(event_name order by occurred_at),'[]'::jsonb) from marketing_v2_private.measurement_events where admission_id in ("+browserCaps.map(q).join(",")+")")):[],
+      withdraw:async()=>assert.equal(ok(await withdraw(measurement)),true)
+     },protectedTransport:async req=>{
+      const u=new URL(req.url),route=u.pathname.slice("/api/marketing-v2/".length);
+      assert.equal(u.origin,"https://sharkania.com");assert.equal(u.searchParams.get("device"),"desktop");
+      const requestedPath=u.searchParams.get("path");assert.equal(requestedPath,path);
+      const body=req.method==="POST"?await req.json():undefined;
+      const response=await invoke(route,"XY",true,true,player.headers.Authorization,requestedPath,body,req.headers.get("user-agent")??"");
+      if(route==="page"&&response.ok){const dto=await response.clone().json();for(const piece of dto.pieces){if(piece.measurement?.capability){const cap=piece.measurement.capability;assert.match(cap,/^[a-f0-9-]{36}$/);browserCaps.push(cap);issuedCaps.push(cap);}}}
+      return response;
+     }});
+     await give(measurement);
     }finally{
      if(issuedCaps.length){const ids=issuedCaps.map(x=>"'"+x+"'").join(",");owner("delete from marketing_v2_private.measurement_events where admission_id in ("+ids+");delete from marketing_v2_private.measurement_admission_keys where id in ("+ids+");delete from marketing_v2_private.publisher_measurement_admissions where id in ("+ids+")");}
      owner("update marketing_v2_private.measurement_storage_control set enabled=false,retain_seconds=2592000;update marketing_v2_private.consent_policy set version='m1',notice_sha256='"+notice+"' where purpose='commercial_measurement'");

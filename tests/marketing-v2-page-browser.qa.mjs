@@ -5,7 +5,7 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {randomUUID} from "node:crypto";
 import {startLocalProjectionServer} from "../scripts/marketing-v2-local/projection-http.mjs";
-export async function runProjectionBrowserQA({resolve,gate,owner,protectedTransport}){
+export async function runProjectionBrowserQA({resolve,gate,owner,protectedTransport,publisher}){
  const token=randomUUID(),handle=Object.freeze({synthetic:true});
  let pages=0,protectedPages=0,shortWindow=false,server,vite,chrome,socket;
  const root=mkdtempSync(join(tmpdir(),"marketing-v2-page-browser-")),artifacts=process.env.QA_MARKETING_SCREENSHOTS??join(root,"screens");
@@ -13,25 +13,33 @@ export async function runProjectionBrowserQA({resolve,gate,owner,protectedTransp
  const wait=ms=>new Promise(r=>setTimeout(r,ms));
  async function eventually(fn,label,ms=30000){const until=Date.now()+ms;while(Date.now()<until){try{const r=await fn();if(r)return r;}catch{}await wait(100);}throw Error("Timeout: "+label);}
  try{
+  if(!publisher){
   server=await startLocalProjectionServer({resolveSession:async t=>t===token?handle:null,resolvePage:async(p,d,h)=>{assert.equal(h,handle);pages++;const data=await resolve(p,d,h);return shortWindow&&data.validUntil?{...data,validUntil:new Date(Math.min(Date.parse(data.validUntil),Date.now()+3000)).toISOString()}:data;},readAsset:gate});
   const query="?path=%2Fnoticias%2Fqa&device=desktop",base="http://127.0.0.1:54324";
   assert.equal((await fetch(base+"/page"+query)).status,403);
   assert.equal((await fetch(base+"/page"+query+"&country=XY",{headers:{Authorization:"Bearer "+token}})).status,400);
   assert.equal((await fetch(base+"/page"+query,{headers:{Authorization:"Bearer "+token,Origin:"https://evil.example"}})).status,403);
   assert.equal(pages,0);
+  }
+  const base="http://127.0.0.1:54324";
   const {createServer}=await import("vite");
   vite=await createServer({mode:"development",plugins:[{name:"qa-protected-preview",configureServer(v){
    v.middlewares.use("/__marketing-v2-protected",async(req,res)=>{
     try{
      if(process.env.GITHUB_ACTIONS!=="true"||process.env.QA_SUPABASE_URL!=="http://127.0.0.1:54321"||
         req.socket.remoteAddress!=="127.0.0.1"||req.headers.host!=="127.0.0.1:5173"||
-        req.method!=="GET"||req.headers.authorization!=="Bearer qa."+token+".local"||
-        !/^\/(?:page|asset\/[a-f0-9-]{36})\?[^#]{1,1024}$/.test(req.url??"")||typeof protectedTransport!=="function"){
+        (req.method!=="GET"&&!(publisher&&req.method==="POST"))||req.headers.authorization!=="Bearer qa."+token+".local"||
+        !/^\/(?:page|asset\/[a-f0-9-]{36}|event\/[a-f0-9-]{36})\?[^#]{1,1024}$/.test(req.url??"")||typeof protectedTransport!=="function"||(!publisher&&req.url?.startsWith("/event/"))|| (req.method==="POST")!==!!req.url?.startsWith("/event/")){
       res.writeHead(404);res.end();return;
      }
      const url="https://sharkania.com/api/marketing-v2"+req.url;
      if(req.url.startsWith("/page?"))protectedPages++;
-     const r=await protectedTransport(new Request(url,{headers:{Authorization:req.headers.authorization}}));
+     let body;
+     if(req.method==="POST"){
+      if(req.headers["content-type"]!=="application/json"||req.headers.origin!=="http://127.0.0.1:5173"){res.writeHead(404);res.end();return;}
+      const chunks=[];let length=0;for await(const chunk of req){length+=chunk.length;if(length>256){res.writeHead(404);res.end();return;}chunks.push(chunk);}body=Buffer.concat(chunks).toString("utf8");
+     }
+     const r=await protectedTransport(new Request(url,{method:req.method,headers:{Authorization:req.headers.authorization,...(publisher?{"x-sharkania-age-declaration":"18","user-agent":req.headers["user-agent"]??""}:{}),...(body?{"content-type":"application/json",origin:"https://sharkania.com"}:{})},...(body?{body}:{})}));
      res.writeHead(r.status,Object.fromEntries(r.headers));res.end(Buffer.from(await r.arrayBuffer()));
     }catch{if(!res.headersSent)res.writeHead(503);res.end();}
    });
@@ -57,6 +65,40 @@ export async function runProjectionBrowserQA({resolve,gate,owner,protectedTransp
   await cdp("Page.enable");await cdp("Runtime.enable");
   await cdp("Page.addScriptToEvaluateOnNewDocument",{source:`window.__QA_PAGE_TOKEN=${JSON.stringify(token)};`});
   await cdp("Emulation.setDeviceMetricsOverride",{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
+  if(publisher){
+   // Test actual browser-to-Pages-to-Edge-to-DB. Only the existing isolated QA
+   // fixture substitutes location, user session and non-headless browser signal.
+   const url="http://127.0.0.1:5173/tests/fixtures/marketing-v2-page-browser.html?publisher=1";
+   const names=()=>publisher.events();
+   const clickLink=async label=>{
+    const xy=await evaluate('(()=>{const a=[...document.querySelectorAll("[data-marketing-v2-slot] a")].find(e=>e.textContent==='+JSON.stringify(label)+');if(!a)return null;a.scrollIntoView({block:"center"});const r=a.getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+r.height/2}})()');
+    assert.ok(xy);await cdp("Input.dispatchMouseEvent",{type:"mousePressed",...xy,button:"left",clickCount:1});await cdp("Input.dispatchMouseEvent",{type:"mouseReleased",...xy,button:"left",clickCount:1});
+   };
+   await cdp("Page.navigate",{url});await imageWidth(720);
+   await wait(1300);assert.deepEqual(await names(),[],"headless/hidden browser emits no event");
+   await cdp("Network.enable");await cdp("Network.setUserAgentOverride",{userAgent:"Mozilla/5.0 QA Publisher Chromium"});
+   await cdp("Page.addScriptToEvaluateOnNewDocument",{source:"Object.defineProperty(navigator,'webdriver',{get:()=>false});"});
+   await cdp("Page.navigate",{url});await imageWidth(720);
+   assert.equal(await evaluate('document.querySelector("[data-marketing-v2-slot] a")?.getAttribute("href")'),"https://partner.example/piece-only");
+   assert.equal(await evaluate('document.querySelector("[data-marketing-v2-slot] a")?.rel'),"sponsored noopener noreferrer");
+   await wait(1250);assert.deepEqual(await names(),[],"opacity zero must not count");
+   await evaluate('document.getElementById("qa-publisher-hidden").remove();document.querySelector("[data-marketing-v2-slot] img").scrollIntoView({block:"center"})');
+   await eventually(async()=>(await names()).includes("partner_promotion_impression"),"real stored impression",6000);
+   await evaluate('document.querySelector("[data-marketing-v2-slot] a").click()');await wait(200);
+   assert.deepEqual(await names(),["partner_promotion_impression"],"untrusted click denied");
+   await clickLink("Ver promoción");await eventually(async()=>(await names()).includes("partner_promotion_click"),"real stored click",4000);
+   await clickLink("Ver promoción");await wait(150);assert.deepEqual(await names(),["partner_promotion_impression","partner_promotion_click"]);
+   await publisher.withdraw();
+   await clickLink("Consultar condiciones");await wait(400);
+   assert.deepEqual(await names(),["partner_promotion_impression","partner_promotion_click"],"withdrawal blocks next event");
+   await cdp("Page.navigate",{url});await imageWidth(720);
+   await evaluate('document.getElementById("qa-publisher-hidden").remove()');
+   await wait(1300);await clickLink("Ver promoción");await wait(250);
+   assert.deepEqual(await names(),["partner_promotion_impression","partner_promotion_click"],"display without measurement remains usable");
+   await click("Ruta excluida");await noImage();assert.equal(await evaluate('document.querySelector("article")?.textContent.includes("Contenido editorial sintético")'),true);
+   console.log("PASS: B06 actual Chromium publisher links, hidden impression denial, trusted click, dedup, withdrawal and editorial access");
+   return;
+  }
   await cdp("Page.navigate",{url:"http://127.0.0.1:5173/tests/fixtures/marketing-v2-page-browser.html"});
   await imageWidth(970);assert.equal(pages,1);await shot("page-desktop",1440,1000,false);
   await click("Móvil");await imageWidth(640);assert.equal(pages,2);await shot("page-mobile",390,844,true);

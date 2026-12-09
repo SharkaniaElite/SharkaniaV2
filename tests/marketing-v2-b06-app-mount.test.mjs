@@ -36,6 +36,6 @@ test("B06 actual App mounts five existing slots and retains OFF default and publ
  assert.match(preview,/piece\.commercial\?<CommercialDetails/);
  assert.match(preview,/rel="sponsored noopener noreferrer"/);
  assert.doesNotMatch(preview,/posthog|capture\(/i);
- assert.match(preview,/e\.intersectionRatio>=0\.5/);assert.match(preview,/e\.nativeEvent\.isTrusted/);assert.match(preview,/recordEvent\(path,device,piece\.creativeId,m\.capability,event,abort\.signal\)/);
+ assert.match(preview,/observePromotionVisibility\(img,img/);assert.match(preview,/v\.ratio<0\.5/);assert.match(preview,/now-since>=1000/);assert.match(preview,/e\.nativeEvent\.isTrusted/);assert.match(preview,/recordEvent\(path,device,piece\.creativeId,m\.capability,event,abort\.signal\)/);
  assert.match(read("functions/api/marketing-v2/[[path]].ts"),/export const onRequest = \(context: Context\) => handleMarketingV2Request\(context\);/);
 });
