@@ -378,6 +378,8 @@ try{
      owner("update public.marketing_market_permissions set advertising='allowed'"+where);
      owner("update marketing_v2_private.publication_control set emergency_off=true");
      assert.equal((await guestInvoke()).status,404);assert.equal((await guestInvoke("asset/"+id)).status,404);
+     owner("update marketing_v2_private.publication_control set emergency_off=false");
+     await runProjectionBrowserQA({publisher:{contextual:true,disable:()=>owner("update marketing_v2_private.publication_control set emergency_off=true")},protectedTransport:async request=>{const u=new URL(request.url);assert.equal(request.headers.get("authorization"),null);assert.equal(request.headers.get("x-sharkania-contextual"),"1");assert.equal(request.method,"GET");assert.equal(u.searchParams.get("path"),path);return guestInvoke(u.pathname.split("/api/marketing-v2/")[1],"XY",true,u.searchParams.get("device"));}});
      assert.ok(guestReads.length>0&&guestReads.every(p=>!p.includes("/auth/")&&!p.includes("consent")&&!p.includes("measurement")));
      assert.equal(owner(guestCounts),beforeGuest);
      console.log("PASS: B06 contextual signed Pages/Edge, no user/consent/event, private PNG, exact destination, device, country, tamper, OFF and market withdrawal");

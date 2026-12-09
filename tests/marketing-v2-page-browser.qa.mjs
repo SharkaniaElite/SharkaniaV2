@@ -7,7 +7,7 @@ import {randomUUID} from "node:crypto";
 import {startLocalProjectionServer} from "../scripts/marketing-v2-local/projection-http.mjs";
 export async function runProjectionBrowserQA({resolve,gate,owner,protectedTransport,publisher}){
  const token=randomUUID(),handle=Object.freeze({synthetic:true});
- let pages=0,protectedPages=0,shortWindow=false,server,vite,chrome,socket;
+ let pages=0,protectedPages=0,contextualPages=0,shortWindow=false,server,vite,chrome,socket;
  const root=mkdtempSync(join(tmpdir(),"marketing-v2-page-browser-")),artifacts=process.env.QA_MARKETING_SCREENSHOTS??join(root,"screens");
  mkdirSync(artifacts,{recursive:true});
  const wait=ms=>new Promise(r=>setTimeout(r,ms));
@@ -26,20 +26,21 @@ export async function runProjectionBrowserQA({resolve,gate,owner,protectedTransp
   vite=await createServer({mode:"development",plugins:[{name:"qa-protected-preview",configureServer(v){
    v.middlewares.use("/__marketing-v2-protected",async(req,res)=>{
     try{
+     const contextual=publisher?.contextual===true&&req.headers["x-sharkania-contextual"]==="1"&&req.headers.authorization===undefined&&req.headers["x-sharkania-age-declaration"]==="18"&&req.method==="GET";
      if(process.env.GITHUB_ACTIONS!=="true"||process.env.QA_SUPABASE_URL!=="http://127.0.0.1:54321"||
         req.socket.remoteAddress!=="127.0.0.1"||req.headers.host!=="127.0.0.1:5173"||
-        (req.method!=="GET"&&!(publisher&&req.method==="POST"))||req.headers.authorization!=="Bearer qa."+token+".local"||
+        (req.method!=="GET"&&!(publisher&&req.method==="POST"))||(!contextual&&req.headers.authorization!=="Bearer qa."+token+".local")||
         !/^\/(?:page|asset\/[a-f0-9-]{36}|event\/[a-f0-9-]{36})\?[^#]{1,1024}$/.test(req.url??"")||typeof protectedTransport!=="function"||(!publisher&&req.url?.startsWith("/event/"))|| (req.method==="POST")!==!!req.url?.startsWith("/event/")){
       res.writeHead(404);res.end();return;
      }
      const url="https://sharkania.com/api/marketing-v2"+req.url;
-     if(req.url.startsWith("/page?"))protectedPages++;
+     if(req.url.startsWith("/page?")){protectedPages++;if(contextual)contextualPages++;}
      let body;
      if(req.method==="POST"){
       if(req.headers["content-type"]!=="application/json"||req.headers.origin!=="http://127.0.0.1:5173"){res.writeHead(404);res.end();return;}
       const chunks=[];let length=0;for await(const chunk of req){length+=chunk.length;if(length>256){res.writeHead(404);res.end();return;}chunks.push(chunk);}body=Buffer.concat(chunks).toString("utf8");
      }
-     const r=await protectedTransport(new Request(url,{method:req.method,headers:{Authorization:req.headers.authorization,...(publisher?{"x-sharkania-age-declaration":"18","user-agent":req.headers["user-agent"]??""}:{}),...(body?{"content-type":"application/json",origin:"https://sharkania.com"}:{})},...(body?{body}:{})}));
+     const r=await protectedTransport(new Request(url,{method:req.method,headers:{...(contextual?{"x-sharkania-contextual":"1"}:{Authorization:req.headers.authorization}),...(publisher?{"x-sharkania-age-declaration":"18","user-agent":req.headers["user-agent"]??""}:{}),...(body?{"content-type":"application/json",origin:"https://sharkania.com"}:{})},...(body?{body}:{})}));
      res.writeHead(r.status,Object.fromEntries(r.headers));res.end(Buffer.from(await r.arrayBuffer()));
     }catch{if(!res.headersSent)res.writeHead(503);res.end();}
    });
@@ -65,6 +66,20 @@ export async function runProjectionBrowserQA({resolve,gate,owner,protectedTransp
   await cdp("Page.enable");await cdp("Runtime.enable");
   await cdp("Page.addScriptToEvaluateOnNewDocument",{source:`window.__QA_PAGE_TOKEN=${JSON.stringify(token)};`});
   await cdp("Emulation.setDeviceMetricsOverride",{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
+  if(publisher?.contextual===true){
+   const url="http://127.0.0.1:5173/tests/fixtures/marketing-v2-page-browser.html?contextual=1";
+   await cdp("Page.navigate",{url});await imageWidth(720);
+   await evaluate('document.getElementById("qa-publisher-hidden").remove()');
+   const href=()=>evaluate('document.querySelector("[data-marketing-v2-slot] a")?.getAttribute("href")');
+   assert.equal(await href(),"https://partner.example/piece-only");
+   const until=Date.now()+16000;
+   while(Date.now()<until){assert.equal(await href(),"https://partner.example/piece-only","contextual link must survive lease renewal");await wait(250);}
+   assert.ok(contextualPages>=2,"fresh authorization required");await imageWidth(720);
+   await publisher.disable();await noImage();
+   assert.equal(await evaluate('document.querySelector("article")?.textContent.includes("Contenido editorial sintético")'),true);
+   console.log("PASS: B06 real Chromium contextual renewal beyond original lease, private PNG, same destination and emergency withdrawal without account");
+   return;
+  }
   if(publisher){
    // Test actual browser-to-Pages-to-Edge-to-DB. Only the existing isolated QA
    // fixture substitutes location, user session and non-headless browser signal.
