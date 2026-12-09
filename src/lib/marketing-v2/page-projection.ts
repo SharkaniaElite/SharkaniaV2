@@ -10,9 +10,10 @@ export type Audience={countryCode:string;verifiedAgeThreshold:number|null;declar
 export type Sponsorship={kind:"none"}|{kind:"exclusive";partnerId:string;partnerSlug:string};
 export type ContentContext={path:string;family:Family;contentId:string;category?:string;sponsorship:Sponsorship;validUntil:string;articleLength?:"short"|"long";editoriallyRelevant?:boolean};
 export type QueryScope={locationOnly?:true;countryCode:string;verifiedAgeThreshold:number|null;declaredAgeThreshold?:18;networkRisk?:"clear"|"unknown";device:Device;placements:readonly PlacementKey[];contentId?:string;category?:string;exclusivePartnerId?:string;exclusivePartnerSlug?:string};
-export type Snapshot=Pick<Input,"permissions"|"assignments"|"enabledPlacements">&{partners:readonly (Input["partners"][number]&{slug?:string})[];campaigns:readonly (Input["campaigns"][number]&{revision?:number})[];creatives:readonly (Input["creatives"][number]&{revision?:number})[]};
+type PublisherEditorial={title:string;sourceUrl:string;destinationUrl:string;description:string;customText:string;customCode:string;reviewUntil:string};
+export type Snapshot=Pick<Input,"permissions"|"assignments"|"enabledPlacements">&{partners:readonly (Input["partners"][number]&{slug?:string})[];campaigns:readonly (Input["campaigns"][number]&{revision?:number})[];creatives:readonly (Input["creatives"][number]&{revision?:number;publisherEditorial?:PublisherEditorial})[]};
 export type PieceTelemetry={partner:string;campaignRevision:number;creativeRevision:number};
-export type PublicPiece={placement:PlacementKey;campaignId:string;partnerId:string;creativeId:string;title:string;disclosure:string;sourceUrl:string;destinationUrl:string;image:{src:string;width:number;height:number;alt:string};telemetry?:PieceTelemetry};
+export type PublicPiece={placement:PlacementKey;campaignId:string;partnerId:string;creativeId:string;title:string;disclosure:string;sourceUrl:string;destinationUrl:string;image:{src:string;width:number;height:number;alt:string};telemetry?:PieceTelemetry;editorial?:{description:string;customText:string;customCode:string}};
 export type PageProjection={pieces:readonly PublicPiece[];validUntil:string|null;cacheControl:"private, no-store, max-age=0";legacyFallback:false};
 export type Providers<Handle>={readAudience:(handle:Handle,signal?:AbortSignal)=>Promise<Audience|null>;readContent:(path:string,signal?:AbortSignal)=>Promise<ContentContext|null>;readSnapshot:(scope:QueryScope,signal?:AbortSignal)=>Promise<Snapshot|null>;now:()=>string};
 export type IsolatedConfig={mode:"isolated"|"publisher";enabled?:boolean;emergencyOff:boolean;approvedAssetHosts:readonly string[]};
@@ -47,7 +48,7 @@ export function createIsolatedPageProjection<Handle>(config:IsolatedConfig,provi
    if(route.family==="article"&&content?.articleLength!=="short"&&content?.articleLength!=="long")return empty();
    if(route.family==="education"&&content?.editoriallyRelevant!==true)return empty();
    const exclusive=sponsor?.kind==="exclusive"?sponsor.partnerId:undefined;
-   const requested=route.placements.filter(p=>!(device==="mobile"&&p==="article_sidebar")&&!(content?.articleLength==="short"&&p!=="article_end"));
+   const requested=route.placements.filter(p=>!(config.mode==="publisher"&&p==="article_sidebar")&&!(device==="mobile"&&p==="article_sidebar")&&!(content?.articleLength==="short"&&p!=="article_end"));
    if(!requested.length)return empty();
    const scope:QueryScope={countryCode:audience.countryCode,verifiedAgeThreshold:audience.verifiedAgeThreshold,...(audience.declaredAgeThreshold===18?{declaredAgeThreshold:18 as const}:{}),...(audience.networkRisk!==undefined?{networkRisk:audience.networkRisk}:{}),device,placements:requested,contentId:content?.contentId,category:content?.category,exclusivePartnerId:exclusive,exclusivePartnerSlug:sponsor?.kind==="exclusive"?sponsor.partnerSlug:undefined};
    const snapshot=await providers.readSnapshot(scope);
@@ -71,7 +72,16 @@ export function createIsolatedPageProjection<Handle>(config:IsolatedConfig,provi
     for(const value of bounds){const end=instant(value);if(end===null||end<=t)return empty();deadline=Math.min(deadline,end);}
     const partner=one(snapshot.partners,p=>p.id===s.partnerId);
     const telemetry=partner&&typeof partner.slug==="string"&&/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(partner.slug)&&partner.slug.length<=80&&typeof campaign.revision==="number"&&Number.isSafeInteger(campaign.revision)&&campaign.revision>=1&&typeof creative.revision==="number"&&Number.isSafeInteger(creative.revision)&&creative.revision>=1?{partner:partner.slug,campaignRevision:campaign.revision,creativeRevision:creative.revision}:undefined;
-    pieces.push({...(telemetry?{telemetry}:{}),placement:s.placement,campaignId:s.campaignId,partnerId:s.partnerId,creativeId:s.creativeId,title:campaign.title,disclosure:campaign.disclosure,sourceUrl:campaign.sourceUrl,destinationUrl:campaign.destinationUrl,image:{src:creative.src,width:creative.width,height:creative.height,alt:creative.alt}});
+    const e=creative.publisherEditorial;
+    if(config.mode==="publisher"){
+     const safe=(v:unknown,max:number,required=false):v is string=>typeof v==="string"&&v.length<=max&&(!required||!!v.trim());
+     const url=(v:unknown)=>{try{if(typeof v!=="string"||v.length>2000||!/^https:\/\//.test(v)||/[\s\\]/.test(v))return null;const u=new URL(v);return u.protocol==="https:"&&!u.username&&!u.password&&!u.port?u:null;}catch{return null;}};
+     const destination=url(e?.destinationUrl),source=url(e?.sourceUrl),review=instant(e?.reviewUntil);
+     if(!e||!partner||!telemetry||!safe(e.title,180,true)||!safe(e.description,4000)||!safe(e.customText,500)||!safe(e.customCode,120)||!destination||!source||
+       !partner.approvedDestinationHosts.includes(destination.hostname)||review===null||review<=t)continue;
+     deadline=Math.min(deadline,review);
+    }
+    pieces.push({...(telemetry?{telemetry}:{}),placement:s.placement,campaignId:s.campaignId,partnerId:s.partnerId,creativeId:s.creativeId,title:config.mode==="publisher"&&e?e.title:campaign.title,disclosure:campaign.disclosure,sourceUrl:config.mode==="publisher"&&e?e.sourceUrl:campaign.sourceUrl,destinationUrl:config.mode==="publisher"&&e?e.destinationUrl:campaign.destinationUrl,image:{src:creative.src,width:creative.width,height:creative.height,alt:creative.alt},...(config.mode==="publisher"&&e?{editorial:{description:e.description,customText:e.customText,customCode:e.customCode}}:{})});
    }
    const final=instant(providers.now());
    if(!pieces.length||final===null||final<t||final>=deadline||config.enabled!==true||config.emergencyOff!==false)return empty();

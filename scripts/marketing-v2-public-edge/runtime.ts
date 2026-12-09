@@ -6,6 +6,7 @@ import {createPersistedConsentReader} from "../../src/lib/marketing-v2/persisted
 import {createIsolatedSnapshotReader} from "../../src/lib/marketing-v2/page-snapshot-reader.ts";
 import {createIsolatedAssetProofReader} from "../../src/lib/marketing-v2/page-asset-gate.ts";
 import {createBoundedEvidenceProjection,createBoundedEvidenceAssetGate} from "../../src/lib/marketing-v2/evidence-bound-io.ts";
+import type {ContentContext} from "../../src/lib/marketing-v2/page-projection.ts";
 import type {AssetProof} from "../../src/lib/marketing-v2/page-asset-gate.ts";
 import {CONSENT_NOTICES} from "../../src/lib/marketing-v2/consent-client.ts";
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
@@ -14,7 +15,7 @@ const deny=()=>new Response('{"error":"not_available"}',{status:404,headers:{...
 const record=(v:unknown):v is Record<string,unknown>=>typeof v==="object"&&v!==null&&!Array.isArray(v);
 const now=()=>new Date().toISOString();
 type Config={url:string;anonKey:string;serviceKey:string;relaySecret:string;enabled:()=>boolean};
-const RPC=new Set(["marketing_read_consent","marketing_read_declared_page_snapshot","marketing_read_declared_asset_proof"]);
+const RPC=new Set(["marketing_read_consent","marketing_read_publisher_content","marketing_read_publisher_snapshot","marketing_read_declared_asset_proof"]);
 async function bounded(res:Response,limit:number,signal:AbortSignal):Promise<Uint8Array|null>{
  if(!res.ok||res.redirected||signal.aborted||!res.body)return null;
  const reader=res.body.getReader(),chunks:Uint8Array[]=[];let n=0;
@@ -95,7 +96,13 @@ export function createPublisherEdgeHandler(config:Config,transport:typeof fetch=
    sessionIssuers:["sharkania-auth"],ageIssuers:[],declarationIssuers:["sharkania-publisher-declaration"],locationIssuers:["sharkania-cloudflare-location"],residenceIssuers:[],
    consentIssuers:["sharkania-consent-v2"],displayVersion:CONSENT_NOTICES.commercial_display.version,measurementVersion:CONSENT_NOTICES.commercial_measurement.version,requireConsentGeneration:true});
   const snapshot=createIsolatedSnapshotReader(rpc,"https://sharkania.com"),proof=createIsolatedAssetProofReader(rpc);
-  const providers={now,readAudience:evidence.readAudience,readContent:async()=>null,readSnapshot:(scope:Parameters<typeof snapshot>[0],parent?:AbortSignal)=>snapshot({...scope,locationOnly:true},parent)};
+  const providers={now,readAudience:evidence.readAudience,readContent:async(path:string,parent?:AbortSignal):Promise<ContentContext|null>=>{
+    const {data,error}=await rpc("marketing_read_publisher_content",{p_path:path},parent);
+    if(error||!record(data)||data.path!==path||data.family!=="article"||typeof data.contentId!=="string"||!UUID.test(data.contentId)||!record(data.sponsorship)||!(data.articleLength==="short"||data.articleLength==="long"))return null;
+    const s=data.sponsorship;
+    const sponsorship=s.kind==="none"?{kind:"none" as const}:s.kind==="exclusive"&&typeof s.partnerId==="string"&&UUID.test(s.partnerId)&&typeof s.partnerSlug==="string"&&/^[a-z0-9-]{1,80}$/.test(s.partnerSlug)?{kind:"exclusive" as const,partnerId:s.partnerId,partnerSlug:s.partnerSlug}:null;
+    return sponsorship?{path,family:"article",contentId:data.contentId,articleLength:data.articleLength,sponsorship,validUntil:new Date(end).toISOString()}:null;
+   },readSnapshot:(scope:Parameters<typeof snapshot>[0],parent?:AbortSignal)=>snapshot({...scope,locationOnly:true},parent)};
   const mode={mode:"publisher" as const,get enabled(){return current();},emergencyOff:false,approvedAssetHosts:["sharkania.com"]};
   const page=createBoundedEvidenceProjection(mode,providers);
   const asset=createBoundedEvidenceAssetGate(mode,{...providers,readProof:(scope,id,parent)=>proof({...scope,locationOnly:true},id,parent),
@@ -112,8 +119,8 @@ export function createPublisherEdgeHandler(config:Config,transport:typeof fetch=
   if(c.action!=="page")return deny();
   const result=await page(c.path,c.device,handle,signal);
   if(!current()||!result.pieces.length||!result.validUntil)return deny();
-  // Keep destinations and all private evidence out of this read-only relay.
-  const pieces=result.pieces.map(p=>({placement:p.placement,campaignId:p.campaignId,partnerId:p.partnerId,creativeId:p.creativeId,title:p.title,disclosure:p.disclosure,image:{width:p.image.width,height:p.image.height,alt:p.image.alt}}));
+  // Only validated per-piece editorial metadata and destinations; never raw evidence.
+  const pieces=result.pieces.map(p=>({placement:p.placement,campaignId:p.campaignId,partnerId:p.partnerId,creativeId:p.creativeId,title:p.title,disclosure:p.disclosure,commercial:{destinationUrl:p.destinationUrl,sourceUrl:p.sourceUrl,...p.editorial},image:{width:p.image.width,height:p.image.height,alt:p.image.alt}}));
   return new Response(JSON.stringify({pieces,validUntil:result.validUntil,legacyFallback:false}),{headers:{...headers,"content-type":"application/json"}});
  }
 }

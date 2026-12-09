@@ -62,14 +62,26 @@ export function MarketingV2PreviewSlot({placement}:{placement:PlacementKey}){
 function renderPreviewSlot(pieces:readonly RenderPiece[],placement:PlacementKey){
  const selected=pieces.filter(x=>x.piece.placement===placement);
  if(!selected.length)return null;
- if(placement==="promotion_directory")return <section aria-label="Directorio comercial simulado" data-marketing-v2-directory className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">{selected.map(x=><PreviewFigure key={x.piece.creativeId} selected={x}/>)}</section>;
+ if(placement==="promotion_directory")return <section aria-label={selected.every(x=>x.piece.commercial)?"Directorio de promociones":"Directorio comercial simulado"} data-marketing-v2-directory className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">{selected.map(x=><PreviewFigure key={x.piece.creativeId} selected={x}/>)}</section>;
  const first=selected[0];return first?<PreviewFigure selected={first}/>:null;
 }
 function PreviewFigure({selected}:{selected:RenderPiece}){
  const {piece,url}=selected,placement=piece.placement;
  return <figure data-marketing-v2-slot={placement} className="mx-auto my-4 min-w-0 overflow-hidden rounded-xl border border-sk-border-2 bg-sk-bg-2" style={{maxWidth:piece.image.width}}>
-  <p className="px-3 py-1 text-xs text-sk-text-2">Simulación · contenido comercial</p>
+  <p className="px-3 py-1 text-xs text-sk-text-2">{piece.commercial?"Publicidad · enlace de afiliado":"Simulación · contenido comercial"}</p>
   <img src={url} width={piece.image.width} height={piece.image.height} alt={piece.image.alt} className="block h-auto w-full" decoding="async"/>
-  <figcaption className="space-y-1 p-3 text-sm text-sk-text-1"><strong>{piece.title}</strong><p className="text-sk-text-2">{piece.disclosure}</p><p className="text-xs text-sk-text-2">Vista previa sin enlaces activos.</p></figcaption>
+  <figcaption className="space-y-1 p-3 text-sm text-sk-text-1"><strong>{piece.title}</strong><p className="text-sk-text-2">{piece.disclosure}</p>{piece.commercial?<CommercialDetails commercial={piece.commercial}/>:<p className="text-xs text-sk-text-2">Vista previa sin enlaces activos.</p>}</figcaption>
  </figure>;
+}
+
+function CommercialDetails({commercial}:{commercial:NonNullable<PreviewPiece["commercial"]>}){
+ return <>
+  {commercial.description&&<p>{commercial.description}</p>}
+  {commercial.customText&&<p>{commercial.customText}</p>}
+  {commercial.customCode&&<p>Código: <strong>{commercial.customCode}</strong></p>}
+  <div className="flex flex-wrap gap-3">
+   <a href={commercial.destinationUrl} target="_blank" rel="sponsored noopener noreferrer" className="font-semibold underline">Ver promoción</a>
+   <a href={commercial.sourceUrl} target="_blank" rel="noopener noreferrer" className="text-xs underline">Consultar condiciones</a>
+  </div>
+ </>;
 }

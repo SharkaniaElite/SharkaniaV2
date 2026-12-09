@@ -4,7 +4,7 @@ import {classifyMarketingPath} from "./page-routes";
 import type {PageProjection,PublicPiece} from "./page-projection";
 
 /** Isolated preview consumes only the protected HTTP DTO. No active links or telemetry. */
-export type PreviewPiece=Omit<PublicPiece,"sourceUrl"|"destinationUrl"|"telemetry">;
+export type PreviewPiece=Omit<PublicPiece,"sourceUrl"|"destinationUrl"|"telemetry"|"editorial">&{commercial?:{destinationUrl:string;sourceUrl:string;description:string;customText:string;customCode:string}};
 export type PreviewProjection=Omit<PageProjection,"pieces">&{pieces:readonly PreviewPiece[]};
 const CACHE="private, no-store, max-age=0";
 const BASE="https://sharkania.com/api/marketing-v2/";
@@ -29,7 +29,7 @@ async function bounded(r:Response,max:number,signal:AbortSignal):Promise<Uint8Ar
   return size?bytes:null;
  }finally{void reader.cancel().catch(()=>{});reader.releaseLock();}
 }
-function parse(value:unknown,path:string,device:Device):PreviewProjection{
+function parse(value:unknown,path:string,device:Device,publisher:boolean):PreviewProjection{
  if(!record(value)||!keys(value,["pieces","validUntil","cacheControl","legacyFallback"])||
  value.cacheControl!==CACHE||value.legacyFallback!==false||typeof value.validUntil!=="string"||
  !Array.isArray(value.pieces))return empty();
@@ -40,7 +40,7 @@ function parse(value:unknown,path:string,device:Device):PreviewProjection{
  if(value.pieces.length<1||value.pieces.length>cap)return empty();
  const pieces:PreviewPiece[]=[],creativeIds=new Set<string>(),partners=new Set<string>(),campaigns=new Set<string>(),placements=new Set<string>();
  for(const p of value.pieces){
-  if(!record(p)||!keys(p,["placement","campaignId","partnerId","creativeId","title","disclosure","image"])||
+  if(!record(p)||!keys(p,["placement","campaignId","partnerId","creativeId","title","disclosure","image",...(publisher?["commercial"]:[])])||
    typeof p.placement!=="string"||!route.placements.includes(p.placement as PlacementKey)||
    !id(p.campaignId)||!id(p.partnerId)||!id(p.creativeId)||creativeIds.has(p.creativeId)||
    !text(p.title,300)||!text(p.disclosure,1000)||!record(p.image)||!keys(p.image,["src","width","height","alt"])||
@@ -55,14 +55,21 @@ function parse(value:unknown,path:string,device:Device):PreviewProjection{
      width<1||width>970||height<1||height>405)return empty();
   const src=new URL(url("asset/"+p.creativeId,path,device));
   if(p.image.src!==src.pathname+src.search)return empty();
+  let commercial:PreviewPiece["commercial"];
+  if(publisher){
+   const c=p.commercial;
+   const https=(v:unknown):v is string=>{try{if(typeof v!=="string"||v.length>2000||!/^https:\/\//.test(v)||/[\s\\]/.test(v))return false;const u=new URL(v);return u.protocol==="https:"&&!u.username&&!u.password&&!u.port;}catch{return false;}};
+   if(!record(c)||!keys(c,["destinationUrl","sourceUrl","description","customText","customCode"])||!https(c.destinationUrl)||!https(c.sourceUrl)||typeof c.description!=="string"||c.description.length>4000||typeof c.customText!=="string"||c.customText.length>500||typeof c.customCode!=="string"||c.customCode.length>120)return empty();
+   commercial={destinationUrl:c.destinationUrl,sourceUrl:c.sourceUrl,description:c.description,customText:c.customText,customCode:c.customCode};
+  }
   creativeIds.add(p.creativeId);partners.add(p.partnerId);campaigns.add(p.campaignId);placements.add(placement);
-  pieces.push({placement,campaignId:p.campaignId,partnerId:p.partnerId,creativeId:p.creativeId,title:p.title,disclosure:p.disclosure,
+  pieces.push({placement,campaignId:p.campaignId,partnerId:p.partnerId,creativeId:p.creativeId,title:p.title,disclosure:p.disclosure,...(commercial?{commercial}:{}),
     image:{src:src.pathname+src.search,width,height,alt:p.image.alt}});
  }
  return {pieces,validUntil:value.validUntil,cacheControl:CACHE,legacyFallback:false};
 }
 /** Explicit injected transport only. No default fetch, runtime flag, token storage, or production mount. */
-export function createIsolatedProtectedPreviewClient(transport:(request:Request)=>Promise<Response>,getToken:()=>string|null,getDeclaration?:()=>boolean){
+export function createIsolatedProtectedPreviewClient(transport:(request:Request)=>Promise<Response>,getToken:()=>string|null,getDeclaration?:()=>boolean,publisher=false){
  const request=async(route:string,path:string,device:Device,signal:AbortSignal)=>{
   if(signal.aborted||!scope(path,device))return null;
   const token=getToken();if(!token||token.length>8185||!JWT.test(token))return null;
@@ -75,7 +82,7 @@ export function createIsolatedProtectedPreviewClient(transport:(request:Request)
  return {
   async loadPage(path:string,device:Device,signal:AbortSignal):Promise<PreviewProjection>{
    try{const r=await request("page",path,device,signal);if(!r||mime(r)!=="application/json")return empty();
-    const bytes=await bounded(r,65536,signal);return bytes&&!signal.aborted?parse(JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes)),path,device):empty();
+    const bytes=await bounded(r,65536,signal);return bytes&&!signal.aborted?parse(JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes)),path,device,publisher):empty();
    }catch{return empty();}
   },
   async loadAsset(path:string,device:Device,creativeId:string,signal:AbortSignal):Promise<Blob|null>{

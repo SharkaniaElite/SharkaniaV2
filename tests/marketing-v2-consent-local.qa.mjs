@@ -187,7 +187,7 @@ try{
    let live=true;
    const actualEdge=createPublisherEdgeHandler({url:host,anonKey,serviceKey,relaySecret:secret,enabled:()=>live},async(input,init)=>{
     const u=new URL(input);assert.equal(u.origin,host);
-    assert.match(u.pathname,/^\/(?:auth\/v1\/user|rest\/v1\/rpc\/marketing_read_(?:consent|declared_page_snapshot|declared_asset_proof)|storage\/v1\/object\/authenticated\/marketing-v2-drafts\/[a-f0-9-]{36}\/[a-f0-9-]{36}\.png)$/);
+    assert.match(u.pathname,/^\/(?:auth\/v1\/user|rest\/v1\/rpc\/marketing_read_(?:consent|publisher_content|publisher_snapshot|declared_asset_proof)|storage\/v1\/object\/authenticated\/marketing-v2-drafts\/[a-f0-9-]{36}\/[a-f0-9-]{36}\.png)$/);
     return fetch(origin+u.pathname,init);
    });
    let tamper=false,relayCalls=0;
@@ -205,10 +205,19 @@ try{
     return handleMarketingV2Request({request,env:enabled?env:{}},relay);
    };
    const where=" where campaign_id='"+cid+"' and country_code='XY'";
+   const articleId=randomUUID(),articleSlug="qa-publisher-"+articleId,articlePath="/noticias/"+articleSlug;
+   const billboard="00000000-0000-4000-8000-000000004004";
+   const assignmentWhere=" where campaign_id='"+cid+"' and placement_key='promotion_directory' and content_id is null and category is null";
+   const restorePlacement=owner("select enabled from public.marketing_placements where key='article_end'")==="t";
+   const pieceWhere=" where id in ('"+id+"','"+billboard+"')";
+   const setEditorial="update public.marketing_creatives set editorial_title='Exact piece',editorial_source_url='https://source.example/piece-terms',editorial_destination_url='https://partner.example/piece-only',editorial_verified_on=current_date-1,editorial_review_by=current_date+1,editorial_custom_code='PC-ONLY'"+pieceWhere;
+   const clearEditorial="update public.marketing_creatives set editorial_title=null,editorial_source_url=null,editorial_destination_url=null,editorial_verified_on=null,editorial_review_by=null,editorial_custom_code=null"+pieceWhere;
+   const newAssignment=randomUUID(),overrideAssignment=randomUUID();
    try{
     const digest=await noticeDigest(display);
     owner("update marketing_v2_private.consent_policy set version='"+CONSENT_NOTICES[display].version+"',notice_sha256='"+digest+"' where purpose='commercial_display'");
     await give();
+    owner(setEditorial+"; update public.marketing_assignments set explicit_device_selection=true,creative_id=null,desktop_creative_id='"+id+"'"+assignmentWhere);
     assert.equal((await invoke()).status,404,"location+residence required by default");
     owner("update public.marketing_market_permissions set publisher_territorial_scope='location_only'"+where);
     const before=relayCalls;
@@ -223,11 +232,34 @@ try{
     const real=await invoke();assert.equal(real.status,200);const dto=await real.json();
     assert.equal(dto.pieces.length,1);assert.equal(dto.pieces[0].creativeId,id);
     assert.equal(Object.hasOwn(dto.pieces[0],"destinationUrl"),false);
+    assert.equal(dto.pieces[0].commercial.destinationUrl,"https://partner.example/piece-only");
+    assert.equal(dto.pieces[0].commercial.sourceUrl,"https://source.example/piece-terms");
+    assert.equal(dto.pieces[0].commercial.customCode,"PC-ONLY");
+    assert.equal(dto.pieces[0].title,"Exact piece");
+    owner("update public.marketing_creatives set editorial_destination_url=null where id='"+id+"'");
+    assert.equal((await invoke()).status,404,"empty per-piece destination cannot inherit campaign URL");
+    owner("update public.marketing_creatives set editorial_destination_url='https://unapproved.example/forbidden' where id='"+id+"'");
+    assert.equal((await invoke()).status,404,"unapproved destination host");
+    owner(setEditorial);
+    owner("insert into public.blog_posts(id,slug,title,category,published,body) values ('"+articleId+"','"+articleSlug+"','Publisher synthetic','Noticias',true,'[]'); update public.marketing_placements set enabled=true where key='article_end'; insert into public.marketing_assignments(id,campaign_id,placement_key,enabled,priority,explicit_device_selection,desktop_creative_id) values ('"+newAssignment+"','"+cid+"','article_end',true,100,true,'"+billboard+"')");
+    const articlePage=()=>invoke("page","XY",true,true,player.headers.Authorization,articlePath);
+    const article=await articlePage();assert.equal(article.status,200);const articleDto=await article.json();assert.equal(articleDto.pieces[0].creativeId,billboard);assert.equal(articleDto.pieces[0].placement,"article_end");
+    owner("insert into public.marketing_assignments(id,campaign_id,placement_key,enabled,priority,explicit_device_selection,content_id) values ('"+overrideAssignment+"','"+cid+"','article_end',true,8,true,'"+articleId+"')");
+    assert.equal((await articlePage()).status,404,"explicit empty overrides general");
+    owner("update public.marketing_assignments set desktop_creative_id='"+billboard+"' where id='"+overrideAssignment+"'");
+    assert.equal((await articlePage()).status,200);
+    owner("insert into marketing_v2_private.article_editorial_rules(article_id,partner_id,revision) values ('"+articleId+"',(select partner_id from public.marketing_campaigns where id='00000000-0000-4000-8000-000000004011'),1)");
+    assert.equal((await articlePage()).status,404,"exclusive other partner must not inherit WPT");
+    owner("delete from marketing_v2_private.article_editorial_rules where article_id='"+articleId+"'; update public.blog_posts set published=false where id='"+articleId+"'");
+    assert.equal((await articlePage()).status,404);
+    assert.ok((await anon.rpc("marketing_read_publisher_content",{p_path:articlePath})).error);
+    console.log("PASS: B06 persisted exact editorial selection, per-piece links/code, explicit empty, exclusive partner and unpublished denial");
     assert.equal(JSON.stringify(dto).includes(subject.sessionId),false);
     const png=await invoke("asset/"+id);assert.equal(png.status,200);assert.equal(png.headers.get("content-type"),"image/png");assert.ok((await png.arrayBuffer()).byteLength>8);
     live=false;assert.equal((await invoke()).status,404);live=true;
     assert.equal(ok(await withdraw(display)),true);assert.equal((await invoke()).status,404);assert.equal((await invoke("asset/"+id)).status,404);
    }finally{
+    owner("delete from marketing_v2_private.article_editorial_rules where article_id='"+articleId+"'; delete from public.marketing_assignments where id in ('"+newAssignment+"','"+overrideAssignment+"'); delete from public.blog_posts where id='"+articleId+"'; update public.marketing_placements set enabled="+restorePlacement+" where key='article_end'; update public.marketing_assignments set explicit_device_selection=false,desktop_creative_id=null,mobile_creative_id=null"+assignmentWhere+"; "+clearEditorial);
     owner("update public.marketing_market_permissions set publisher_territorial_scope='location_and_residence'"+where+"; update marketing_v2_private.consent_policy set version='d1',notice_sha256='"+notice+"' where purpose='commercial_display'");
     current=await give();live=true;tamper=false;
    }

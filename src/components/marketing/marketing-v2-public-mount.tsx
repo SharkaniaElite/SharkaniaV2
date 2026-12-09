@@ -32,7 +32,7 @@ export function MarketingV2PublicMount({mode,transportEnabled,children}:{mode:un
   });
   return ()=>{active=false;subscription.unsubscribe();media.removeEventListener("change",changed);window.removeEventListener("sharkania-age-declared",declaration);window.removeEventListener("storage",declaration);};
  },[allowed]);
- const client=useMemo(()=>createIsolatedProtectedPreviewClient(request=>fetch(request),()=>identity.token,()=>declared),[identity.token,declared]);
+ const client=useMemo(()=>createIsolatedProtectedPreviewClient(request=>fetch(request),()=>identity.token,()=>declared,true),[identity.token,declared]);
  // Invalidate projection immediately on session changes without remounting routes.
  // The provider owns cancellation, expiry and object URL cleanup.
  return <MarketingV2PagePreview scopeKey={String(identity.revision)} path={pathname} device={device}

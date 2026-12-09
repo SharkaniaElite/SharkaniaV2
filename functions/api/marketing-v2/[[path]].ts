@@ -33,7 +33,7 @@ type PublicRuntime<H> = {
   resolveSession: (jwt: string, signal: AbortSignal) => Promise<H | null>;
   page: (path: string, device: "desktop" | "mobile", handle: H, signal: AbortSignal) => Promise<{
     pieces: readonly { placement: string; campaignId: string; partnerId: string; creativeId: string;
-      title: string; disclosure: string; image: { width: number; height: number; alt: string } }[];
+      title: string; disclosure: string; commercial?:{destinationUrl:string;sourceUrl:string;description:string;customText:string;customCode:string}; image: { width: number; height: number; alt: string } }[];
     validUntil: string | null; legacyFallback: false;
   }>;
   asset: (path: string, device: "desktop" | "mobile", handle: H, id: string, signal: AbortSignal) => Promise<{
@@ -99,9 +99,16 @@ export async function handleProtectedPublicRequest<H>(request: Request, runtime?
             !safeText(p.title,300) || !safeText(p.disclosure,1000) || !safeText(p.image?.alt,500) ||
             !Number.isInteger(p.image.width) || !Number.isInteger(p.image.height) ||
             p.image.width < 1 || p.image.width > 970 || p.image.height < 1 || p.image.height > 405) return publicDenied();
+        let commercial:typeof p.commercial;
+        if(runtime.mode==="publisher"){
+          const c=p.commercial;
+          const https=(v:unknown)=>{try{if(typeof v!=="string"||v.length>2000||!/^https:\/\//.test(v)||/[\s\\]/.test(v))return false;const u=new URL(v);return u.protocol==="https:"&&!u.username&&!u.password&&!u.port;}catch{return false;}};
+          if(!c||!https(c.destinationUrl)||!https(c.sourceUrl)||typeof c.description!=="string"||c.description.length>4000||typeof c.customText!=="string"||c.customText.length>500||typeof c.customCode!=="string"||c.customCode.length>120)return publicDenied();
+          commercial={destinationUrl:c.destinationUrl,sourceUrl:c.sourceUrl,description:c.description,customText:c.customText,customCode:c.customCode};
+        }
         seen.add(p.creativeId);
         pieces.push({placement:p.placement,campaignId:p.campaignId,partnerId:p.partnerId,creativeId:p.creativeId,
-          title:p.title,disclosure:p.disclosure,image:{src:PUBLIC_ASSET+p.creativeId+"?"+new URLSearchParams({path,device}),width:p.image.width,height:p.image.height,alt:p.image.alt}});
+          title:p.title,disclosure:p.disclosure,...(commercial?{commercial}:{}),image:{src:PUBLIC_ASSET+p.creativeId+"?"+new URLSearchParams({path,device}),width:p.image.width,height:p.image.height,alt:p.image.alt}});
       }
       if (!current() || end <= Date.now()) return publicDenied();
       return new Response(JSON.stringify({pieces,validUntil:new Date(end).toISOString(),legacyFallback:false,cacheControl:"private, no-store, max-age=0"}),{headers:publicHeaders});

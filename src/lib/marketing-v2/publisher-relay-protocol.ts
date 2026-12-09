@@ -3,7 +3,7 @@ export const PUBLISHER_EDGE_PATH="/functions/v1/marketing-v2-public";
 export const PUBLISHER_ORIGIN="https://nhpjzywfzljtlqaigzed.supabase.co";
 const ID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const JWT=/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
-export type PublisherCommand={issued:number;country:string;path:"/"|"/promociones";device:"desktop"|"mobile";action:"page"|"asset";creative:string|null;declaredAge:18;networkRisk:"unknown"};
+export type PublisherCommand={issued:number;country:string;path:string;device:"desktop"|"mobile";action:"page"|"asset";creative:string|null;declaredAge:18;networkRisk:"unknown"};
 export function publisherToken(v:unknown):v is string{return typeof v==="string"&&v.length<=8185&&JWT.test(v);}
 export function publisherCountry(v:unknown):v is string{return typeof v==="string"&&/^[A-Z]{2}$/.test(v)&&v!=="XX"&&v!=="ZZ";}
 export function publisherCommand(v:unknown,now=Date.now()):v is PublisherCommand{
@@ -11,7 +11,7 @@ export function publisherCommand(v:unknown,now=Date.now()):v is PublisherCommand
  const x=v as Record<string,unknown>;
  return Object.keys(x).sort().join(",")==="action,country,creative,declaredAge,device,issued,networkRisk,path"&&
  typeof x.issued==="number"&&Number.isSafeInteger(x.issued)&&x.issued<=now&&x.issued>now-5000&&
- publisherCountry(x.country)&&(x.path==="/"||x.path==="/promociones")&&(x.device==="desktop"||x.device==="mobile")&&
+ publisherCountry(x.country)&&(x.path==="/"||x.path==="/promociones"||typeof x.path==="string"&&x.path.length<=512&&/^\/(?:noticias|blog)\/[a-z0-9]+(?:-[a-z0-9]+)*$/.test(x.path))&&(x.device==="desktop"||x.device==="mobile")&&
  (x.action==="page"&&x.creative===null||x.action==="asset"&&typeof x.creative==="string"&&ID.test(x.creative))&&x.declaredAge===18&&x.networkRisk==="unknown";
 }
 const hex=(bytes:Uint8Array)=>Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("");

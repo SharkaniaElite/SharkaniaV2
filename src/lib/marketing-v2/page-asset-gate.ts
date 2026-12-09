@@ -47,7 +47,7 @@ export function createIsolatedAssetGate<Handle>(config:IsolatedConfig,providers:
    if(!proof||proof.campaignId!==selected[0].campaignId)return null;
    const deadline=Date.parse(projection.validUntil),now=Date.parse(providers.now());
    if(!Number.isFinite(deadline)||!Number.isFinite(now)||now>=deadline)return null;
-   return {proof,deadline};
+   return {proof,deadline,selection:selected[0]};
   }
   try{
    const before=await authorize();if(!before)return null;
@@ -57,7 +57,7 @@ export function createIsolatedAssetGate<Handle>(config:IsolatedConfig,providers:
    const digest=await crypto.subtle.digest("SHA-256",bytes.buffer);
    const hash=Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,"0")).join("");
    if(hash!==before.proof.sha256)return null;
-   const after=await authorize();if(!after||JSON.stringify(after.proof)!==JSON.stringify(before.proof))return null;
+   const after=await authorize();if(!after||JSON.stringify(after.proof)!==JSON.stringify(before.proof)||JSON.stringify(after.selection)!==JSON.stringify(before.selection))return null;
    const now=Date.parse(providers.now());
    if(!Number.isFinite(now)||now>=Math.min(before.deadline,after.deadline)||config.enabled!==true||config.emergencyOff!==false)return null;
    return {bytes,mime:after.proof.mime,cacheControl:"private, no-store, max-age=0",nosniff:"nosniff"};
