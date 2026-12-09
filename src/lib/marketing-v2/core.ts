@@ -49,6 +49,7 @@ export interface Partner {
   id: string;
   active: boolean;
   approvedDestinationHosts: readonly string[];
+  slug?: string;
 }
 export interface Campaign {
   id: string; partnerId: string; status: "draft" | "approved" | "paused" | "archived";
@@ -61,6 +62,8 @@ export interface MarketPermission {
   operatorEligible: boolean; evidenceUrl: string; legalReviewedAt: string; legalReviewDueAt: string;
   /** Missing means verified-only. Explicit per-campaign/country approval is required for a declaration. */
   ageControlMethod?: "verified" | "declared_18";
+  /** Explicit WPT pilot permission only. Unknown is never asserted clear. */
+  networkRiskMethod?: "clear_required" | "wpt_location_only";
 }
 export interface Creative {
   id: string; campaignId: string; device: Device; format: Format;
@@ -77,6 +80,7 @@ export interface Context {
   verifiedAgeThreshold: number | null;
   /** A session-bound declaration is not verified age and proves no threshold above 18. */
   declaredAgeThreshold?: 18;
+  networkRisk?: "clear" | "unknown" | "suspected";
   now: string; contentId?: string; category?: string; exclusivePartnerId?: string;
   articleLength?: "short" | "long"; editoriallyRelevant?: boolean;
 }
@@ -152,6 +156,9 @@ function campaignReason(input: Input, campaign: Campaign, now: number): BlockRea
   const method = permission.ageControlMethod ?? "verified";
   if (method !== "verified" && method !== "declared_18") return "market_blocked";
   if (declaredAdult(context) && (method !== "declared_18" || campaign.minAge !== 18)) return "ineligible_audience";
+  const riskMethod = permission.networkRiskMethod ?? "clear_required";
+  if (riskMethod !== "clear_required" && riskMethod !== "wpt_location_only") return "market_blocked";
+  if (context.networkRisk === "unknown" && (!declaredAdult(context) || riskMethod !== "wpt_location_only" || partner.slug !== "wpt-global")) return "ineligible_audience";
   return null;
 }
 function assignmentMatches(a: Assignment, context: Context, now: number): boolean {
@@ -183,6 +190,8 @@ export function resolveMarketingPage(input: Input): Decision[] {
   if (!limit) return all("route_excluded");
   if (now === null || !ctx.countryCode || !/^[A-Z]{2}$/.test(ctx.countryCode) ||
       !(ctx.declaredAgeThreshold === undefined ? validVerifiedAge(ctx.verifiedAgeThreshold) : declaredAdult(ctx)) ||
+      (ctx.networkRisk !== undefined && ctx.networkRisk !== "clear" && ctx.networkRisk !== "unknown") ||
+      (ctx.networkRisk === "unknown" && !declaredAdult(ctx)) ||
       (ctx.device !== "desktop" && ctx.device !== "mobile")) return all("ineligible_audience");
   if ((["article", "club", "league", "tournament", "promotion_detail"] as Family[]).includes(ctx.family) && !ctx.contentId?.trim()) return all("unresolved_context");
   if ((ctx.family === "promotion_detail" || ctx.family === "club" || ctx.family === "league") && !ctx.exclusivePartnerId?.trim()) return all("unresolved_context");

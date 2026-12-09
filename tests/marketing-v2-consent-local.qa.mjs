@@ -149,6 +149,40 @@ try{
   declarationSession=other.sessionId;assert.equal((await declarationPage(path,"desktop",handle)).pieces.length,0);declarationSession=subject.sessionId;
   declaredRisk="unknown";assert.equal((await declarationPage(path,"desktop",handle)).pieces.length,0);declaredRisk="clear";
   includeResidence=false;assert.equal((await declarationPage(path,"desktop",handle)).pieces.length,0);includeResidence=true;
+  // Explicit narrow pilot exception. The renamed partner is an isolated synthetic row,
+  // not a real partner, approval, VPN signal or live market.
+  const riskPolicy={...declarationPolicy,territories:[{...declarationPolicy.territories[0],acceptUnknownNetworkRisk:true}]};
+  const riskReader=createAudienceEvidenceReader(declarationSource,riskPolicy);
+  const rp={...dp,readAudience:riskReader.readAudience};
+  const riskPage=createBoundedEvidenceProjection(config,rp),riskAsset=createBoundedEvidenceAssetGate(config,{...rp,readProof,downloadPrivate});
+  const partnerWhere=" where id=(select partner_id from public.marketing_campaigns where id='"+cid+"')";
+  const originalSlug=owner("select slug from public.marketing_partners"+partnerWhere);
+  const unknownArgs={...declarationArgs,p_network_risk:"unknown"};
+  declaredRisk="unknown";
+  assert.equal((await riskReader.readAudience(handle))?.networkRisk,"unknown");
+  assert.equal((await riskPage(path,"desktop",handle)).pieces.length,0,"strict market default");
+  assert.equal(ok(await svc.rpc("marketing_read_declared_page_snapshot",unknownArgs)).campaigns.length,0);
+  try{
+   owner("update public.marketing_market_permissions set network_risk_method='wpt_location_only' where campaign_id='"+cid+"' and country_code='XY'");
+   assert.equal((await riskPage(path,"desktop",handle)).pieces.length,0,"non-WPT excluded despite opt-in");
+   owner("update public.marketing_partners set slug='wpt-global'"+partnerWhere);
+   const unknown=ok(await svc.rpc("marketing_read_declared_page_snapshot",unknownArgs));
+   assert.equal(unknown.campaigns.length,1);assert.equal(unknown.permissions[0].networkRiskMethod,"wpt_location_only");
+   assert.equal((await riskPage(path,"desktop",handle)).pieces.length,1);
+   assert.ok(await riskAsset(path,"desktop",handle,id));
+   assert.equal((await declarationPage(path,"desktop",handle)).pieces.length,0,"strict territory unchanged");
+   assert.equal(ok(await svc.rpc("marketing_read_declared_page_snapshot",{...unknownArgs,p_network_risk:"suspected"})),null);
+   declaredRisk="suspected";assert.equal((await riskPage(path,"desktop",handle)).pieces.length,0);declaredRisk="unknown";
+   includeResidence=false;assert.equal((await riskPage(path,"desktop",handle)).pieces.length,0);includeResidence=true;
+   owner("update public.marketing_market_permissions set advertising='denied' where campaign_id='"+cid+"' and country_code='XY'");
+   assert.equal(await riskAsset(path,"desktop",handle,id),null);assert.equal((await riskPage(path,"desktop",handle)).pieces.length,0);
+   owner("update public.marketing_market_permissions set advertising='allowed',network_risk_method='clear_required' where campaign_id='"+cid+"' and country_code='XY'");
+   assert.equal(await riskAsset(path,"desktop",handle,id),null);
+  }finally{
+   owner("update public.marketing_partners set slug='"+originalSlug.replaceAll("'","''")+"'"+partnerWhere+"; update public.marketing_market_permissions set advertising='allowed',network_risk_method='clear_required' where campaign_id='"+cid+"' and country_code='XY'");
+   declaredRisk="clear";includeResidence=true;
+  }
+  console.log("PASS: B06 WPT-only unknown network risk, strict defaults, explicit market permission, suspected/residence rejection and asset revocation");
   owner("update public.marketing_market_permissions set age_control_method='verified' where campaign_id='"+cid+"' and country_code='XY'");
   assert.equal(await declarationAsset(path,"desktop",handle,id),null);
   assert.equal((await declarationPage(path,"desktop",handle)).pieces.length,0);

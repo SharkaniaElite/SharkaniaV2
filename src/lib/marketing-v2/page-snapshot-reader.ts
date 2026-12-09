@@ -12,7 +12,8 @@ export function createIsolatedSnapshotReader(rpc:ServerRpc){
   try{
    const declared=scope.declaredAgeThreshold!==undefined;
    if(declared&&(scope.declaredAgeThreshold!==18||scope.verifiedAgeThreshold!==null))return null;
-   const {data,error}=await rpc(declared?"marketing_read_declared_page_snapshot":"marketing_read_page_snapshot",{p_country:scope.countryCode,...(declared?{p_declared_age:18}:{p_age:scope.verifiedAgeThreshold}),p_device:scope.device,p_placements:[...scope.placements],p_content_id:scope.contentId??null,p_category:scope.category??null,p_sponsor_id:scope.exclusivePartnerId??null,p_sponsor_slug:scope.exclusivePartnerSlug??null},signal);
+   if(scope.networkRisk!==undefined&&scope.networkRisk!=="clear"&&scope.networkRisk!=="unknown"||scope.networkRisk==="unknown"&&!declared)return null;
+   const {data,error}=await rpc(declared?"marketing_read_declared_page_snapshot":"marketing_read_page_snapshot",{p_country:scope.countryCode,...(declared?{p_declared_age:18,...(scope.networkRisk==="unknown"?{p_network_risk:"unknown"}:{})}:{p_age:scope.verifiedAgeThreshold}),p_device:scope.device,p_placements:[...scope.placements],p_content_id:scope.contentId??null,p_category:scope.category??null,p_sponsor_id:scope.exclusivePartnerId??null,p_sponsor_slug:scope.exclusivePartnerSlug??null},signal);
    if(error||!record(data))return null;
    for(const key of ["partners","campaigns","permissions","creatives","assignments","enabledPlacements"]){
     if(!Array.isArray(data[key])||(data[key] as unknown[]).length>200)return null;
