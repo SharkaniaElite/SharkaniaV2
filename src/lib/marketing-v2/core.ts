@@ -158,7 +158,7 @@ function campaignReason(input: Input, campaign: Campaign, now: number): BlockRea
   if (declaredAdult(context) && (method !== "declared_18" || campaign.minAge !== 18)) return "ineligible_audience";
   const riskMethod = permission.networkRiskMethod ?? "clear_required";
   if (riskMethod !== "clear_required" && riskMethod !== "wpt_location_only") return "market_blocked";
-  if (context.networkRisk === "unknown" && (!declaredAdult(context) || riskMethod !== "wpt_location_only" || partner.slug !== "wpt-global")) return "ineligible_audience";
+  if (context.networkRisk === "unknown" && (!declaredAdult(context) || riskMethod !== "wpt_location_only" || partner.slug !== "wptglobal")) return "ineligible_audience";
   return null;
 }
 function assignmentMatches(a: Assignment, context: Context, now: number): boolean {

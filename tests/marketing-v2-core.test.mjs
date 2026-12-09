@@ -110,11 +110,12 @@ test("publisher declaration requires exact campaign-market approval and never as
 
 test("unknown network risk is a WPT-only declared-age per-market exception, not a site access decision",()=>{
  const i=fixture();i.context.verifiedAgeThreshold=null;i.context.declaredAgeThreshold=18;i.context.networkRisk="unknown";
- i.permissions[0].ageControlMethod="declared_18";i.partners[0].slug="wpt-global";
+ i.permissions[0].ageControlMethod="declared_18";i.partners[0].slug="wptglobal";
+ // Only the exact existing persisted WPT partner slug is eligible; no aliases.
  assert.equal(result(i).selection,null);
  i.permissions[0].networkRiskMethod="wpt_location_only";assert.ok(result(i).selection);
  i.partners[0].slug="another-room";assert.equal(result(i).selection,null);
- i.partners[0].slug="wpt-global";i.context.networkRisk="suspected";assert.equal(result(i).selection,null);
+ i.partners[0].slug="wptglobal";i.context.networkRisk="suspected";assert.equal(result(i).selection,null);
  i.context.networkRisk="unknown";i.permissions[0].advertising="denied";assert.equal(result(i).selection,null);
  i.permissions[0].advertising="allowed";i.context.countryCode=null;assert.equal(result(i).selection,null);
  i.context.countryCode="XY";delete i.context.declaredAgeThreshold;i.context.verifiedAgeThreshold=21;assert.equal(result(i).selection,null);

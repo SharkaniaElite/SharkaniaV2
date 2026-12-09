@@ -168,7 +168,7 @@ try{
   try{
    owner("update public.marketing_market_permissions set network_risk_method='wpt_location_only' where campaign_id='"+cid+"' and country_code='XY'");
    assert.equal((await riskPage(path,"desktop",handle)).pieces.length,0,"non-WPT excluded despite opt-in");
-   owner("update public.marketing_partners set slug='wpt-global'"+partnerWhere);
+   owner("update public.marketing_partners set slug='wptglobal'"+partnerWhere);
    const unknown=ok(await svc.rpc("marketing_read_declared_page_snapshot",unknownArgs));
    assert.equal(unknown.campaigns.length,1);assert.equal(unknown.permissions[0].networkRiskMethod,"wpt_location_only");
    assert.equal((await riskPage(path,"desktop",handle)).pieces.length,1);

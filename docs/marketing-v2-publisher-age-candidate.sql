@@ -30,7 +30,7 @@ begin
  join public.marketing_partners p on p.id=mc.partner_id
  where mc.min_age=18 and m.age_control_method='declared_18'
    and (not p_location_only or m.publisher_territorial_scope='location_only')
-   and (p_network_risk='clear' or (m.network_risk_method='wpt_location_only' and p.slug='wpt-global'));
+   and (p_network_risk='clear' or (m.network_risk_method='wpt_location_only' and p.slug='wptglobal'));
  return snap || jsonb_build_object(
  'campaigns',coalesce((select jsonb_agg(c) from jsonb_array_elements(snap->'campaigns') c where c->>'id'=any(ids)),'[]'::jsonb),
  'partners',coalesce((select jsonb_agg(p) from jsonb_array_elements(snap->'partners') p where exists(
