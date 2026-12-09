@@ -1,7 +1,7 @@
 // Disposable Supabase only; no real users, notices, markets, events or production access.
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {randomUUID} from "node:crypto";
+import {randomUUID,createHash} from "node:crypto";
 import {spawn,spawnSync} from "node:child_process";
 import {createClient} from "@supabase/supabase-js";
 import ts from "typescript";
@@ -213,6 +213,7 @@ try{
    const setEditorial="update public.marketing_creatives set editorial_title='Exact piece',editorial_source_url='https://source.example/piece-terms',editorial_destination_url='https://partner.example/piece-only',editorial_verified_on=current_date-1,editorial_review_by=current_date+1,editorial_custom_code='PC-ONLY'"+pieceWhere;
    const clearEditorial="update public.marketing_creatives set editorial_title=null,editorial_source_url=null,editorial_destination_url=null,editorial_verified_on=null,editorial_review_by=null,editorial_custom_code=null"+pieceWhere;
    const newAssignment=randomUUID(),overrideAssignment=randomUUID();
+   const restoredPath=cid+"/"+billboard+".png";let restoredAsset=false;
    try{
     const digest=await noticeDigest(display);
     owner("update marketing_v2_private.consent_policy set version='"+CONSENT_NOTICES[display].version+"',notice_sha256='"+digest+"' where purpose='commercial_display'");
@@ -241,6 +242,14 @@ try{
     owner("update public.marketing_creatives set editorial_destination_url='https://unapproved.example/forbidden' where id='"+id+"'");
     assert.equal((await invoke()).status,404,"unapproved destination host");
     owner(setEditorial);
+    // The preceding projection QA intentionally removed this desktop fixture.
+    // Recreate its exact PNG and verify against the unchanged registered digest.
+    const recreated=spawnSync(process.env.QA_MARKETING_PYTHON,["-c","from PIL import Image;import sys;Image.new('RGB',(970,250),(28,120,140)).save(sys.stdout.buffer,format='PNG')"],{maxBuffer:2097152});
+    assert.equal(recreated.status,0);
+    assert.equal(createHash("sha256").update(recreated.stdout).digest("hex"),owner("select checksum from public.marketing_creatives where id='"+billboard+"'"));
+    assert.equal(recreated.stdout.length,Number(owner("select verified_bytes from public.marketing_creatives where id='"+billboard+"'")));
+    assert.equal(owner("select count(*) from storage.objects where bucket_id='marketing-v2-drafts' and name='"+restoredPath+"'"),"0");
+    ok(await svc.storage.from("marketing-v2-drafts").upload(restoredPath,recreated.stdout,{contentType:"image/png",upsert:false}));restoredAsset=true;
     owner("insert into public.blog_posts(id,slug,title,category,published,body) values ('"+articleId+"','"+articleSlug+"','Publisher synthetic','Noticias',true,'[]'); update public.marketing_placements set enabled=true where key='article_end'; insert into public.marketing_assignments(id,campaign_id,placement_key,enabled,priority,explicit_device_selection,desktop_creative_id) values ('"+newAssignment+"','"+cid+"','article_end',true,100,true,'"+billboard+"')");
     const articlePage=()=>invoke("page","XY",true,true,player.headers.Authorization,articlePath);
     const article=await articlePage();assert.equal(article.status,200);const articleDto=await article.json();assert.equal(articleDto.pieces[0].creativeId,billboard);assert.equal(articleDto.pieces[0].placement,"article_end");
@@ -259,6 +268,7 @@ try{
     live=false;assert.equal((await invoke()).status,404);live=true;
     assert.equal(ok(await withdraw(display)),true);assert.equal((await invoke()).status,404);assert.equal((await invoke("asset/"+id)).status,404);
    }finally{
+    if(restoredAsset)ok(await svc.storage.from("marketing-v2-drafts").remove([restoredPath]));
     owner("delete from marketing_v2_private.article_editorial_rules where article_id='"+articleId+"'; delete from public.marketing_assignments where id in ('"+newAssignment+"','"+overrideAssignment+"'); delete from public.blog_posts where id='"+articleId+"'; update public.marketing_placements set enabled="+restorePlacement+" where key='article_end'; update public.marketing_assignments set explicit_device_selection=false,desktop_creative_id=null,mobile_creative_id=null"+assignmentWhere+"; "+clearEditorial);
     owner("update public.marketing_market_permissions set publisher_territorial_scope='location_and_residence'"+where+"; update marketing_v2_private.consent_policy set version='d1',notice_sha256='"+notice+"' where purpose='commercial_display'");
     current=await give();live=true;tamper=false;
