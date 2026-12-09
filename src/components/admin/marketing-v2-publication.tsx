@@ -1,0 +1,74 @@
+import {useEffect,useRef,useState} from "react";
+import {supabase} from "../../lib/supabase";
+import {EditorError} from "../../lib/marketing-v2/advanced-editor";
+import {PLACEMENT_LABELS} from "../../lib/marketing-v2/admin-ux";
+import type {PlacementKey} from "../../lib/marketing-v2/core";
+
+type Campaign={id:string;title:string;revision:number;status:"draft"|"paused"|"approved";source_url:string|null;destination_url:string|null;starts_at:string|null;ends_at:string|null;review_due_at:string|null;disclosure:string|null;marketing_partners:{slug:string}|null};
+type Assignment={placement_key:PlacementKey;content_id:string|null;desktop_creative_id:string|null;mobile_creative_id:string|null;explicit_device_selection:boolean};
+type Piece={id:string;alt:string;editorial_title:string|null;editorial_source_url:string|null;editorial_destination_url:string|null;editorial_review_by:string|null};
+type Market={country_code:string;advertising:string;evidence_url:string|null};
+type Review={campaign:Campaign;assignments:Assignment[];pieces:Piece[];markets:Market[]};
+const field="w-full min-w-0 rounded-lg border border-sk-border-2 bg-sk-bg-1 p-2";
+const button="rounded-lg border border-sk-border-2 px-3 py-2 text-sk-accent disabled:opacity-40";
+const labels={draft:"Borrador",paused:"Pausada",approved:"Aprobada"};
+function checked<T>(r:{data:T;error:{message?:string;code?:string}|null}):NonNullable<T>{
+ if(r.error||r.data==null)throw new EditorError(r.error?.code==="40001"?"Conflicto de revisión. Recarga la campaña.":r.error?.message??"Operación no disponible.",r.error?.code==="40001");
+ return r.data as NonNullable<T>;
+}
+function host(s:string|null){try{const u=new URL(s??"");return u.protocol==="https:"&&!u.username&&!u.password&&!u.port?u.hostname:null;}catch{return null;}}
+export function MarketingV2Publication({blocked,run,onChanged}:{blocked:boolean;run:(f:(current:()=>boolean)=>Promise<void>)=>Promise<void>;onChanged:(id:string,current:()=>boolean)=>Promise<void>}){
+ const [rows,setRows]=useState<Campaign[]>([]),[review,setReview]=useState<Review|null>(null);
+ const [countries,setCountries]=useState(""),[evidence,setEvidence]=useState(""),[disclosure,setDisclosure]=useState(""),[reason,setReason]=useState(""),[confirmed,setConfirmed]=useState(false);
+ const local=useRef(0);
+ useEffect(()=>{const {data}=supabase.auth.onAuthStateChange(e=>{if(e==="SIGNED_OUT"){local.current++;setRows([]);setReview(null);setCountries("");setEvidence("");setDisclosure("");setReason("");setConfirmed(false);}});return()=>{local.current++;data.subscription.unsubscribe();};},[]);
+ const reset=()=>{setReview(null);setConfirmed(false);setReason("");setCountries("");setEvidence("");setDisclosure("");};
+ async function catalog(){
+  const result=await supabase.from("marketing_campaigns").select("id,title,revision,status,source_url,destination_url,starts_at,ends_at,review_due_at,disclosure,marketing_partners(slug)").in("status",["draft","paused","approved"]).order("updated_at",{ascending:false}).limit(101);
+  const value=checked(result) as unknown as Campaign[];
+  if(!Array.isArray(value)||value.length>100)throw new EditorError("Catálogo fuera del límite.");
+  return value;
+ }
+ async function load(){await run(async current=>{const epoch=local.current;const result=await catalog();if(current()&&epoch===local.current){setRows(result);reset();}});}
+ async function open(id:string){await run(async current=>{const epoch=local.current;const list=await catalog(),c=list.find(x=>x.id===id);if(!c)throw new EditorError("Campaña no disponible.");
+  const [a,k,m]=await Promise.all([
+   supabase.from("marketing_assignments").select("placement_key,content_id,desktop_creative_id,mobile_creative_id,explicit_device_selection").eq("campaign_id",id).limit(201),
+   supabase.from("marketing_creatives").select("id,alt,editorial_title,editorial_source_url,editorial_destination_url,editorial_review_by").eq("campaign_id",id).limit(101),
+   supabase.from("marketing_market_permissions").select("country_code,advertising,evidence_url").eq("campaign_id",id).limit(101)
+  ]);const assignments=checked(a) as unknown as Assignment[],pieces=checked(k) as unknown as Piece[],markets=checked(m) as unknown as Market[];
+  const latest=checked(await supabase.from("marketing_campaigns").select("revision,status").eq("id",id).single());
+  if(latest.revision!==c.revision||latest.status!==c.status||assignments.length>200||pieces.length>100||markets.length>100)throw new EditorError("Recarga: la campaña cambió o supera el límite.",true);
+  if(current()&&epoch===local.current){setRows(list);setReview({campaign:c,assignments,pieces,markets});setCountries(markets.filter(x=>x.advertising==="allowed").map(x=>x.country_code).join(", "));setEvidence("");setDisclosure(c.disclosure??"");setReason("");setConfirmed(false);}
+ });}
+ const selected=review?review.pieces.filter(k=>review.assignments.some(a=>a.desktop_creative_id===k.id||a.mobile_creative_id===k.id)):[];
+ const hosts=Array.from(new Set([host(review?.campaign.destination_url??null),...selected.map(k=>host(k.editorial_destination_url))].filter((h):h is string=>!!h))).sort();
+ const codes=countries.split(",").map(s=>s.trim().toUpperCase()).filter(Boolean);
+ const canApprove=!!review&&review.campaign.status!=="approved"&&review.campaign.marketing_partners?.slug==="wptglobal"&&selected.length>0&&codes.length>0&&codes.length<=30&&codes.every(c=>/^[A-Z]{2}$/.test(c))&&new Set(codes).size===codes.length&&!!host(evidence)&&!!disclosure.trim()&&hosts.length>0;
+ async function transition(action:"approve"|"pause"|"archive"){if(!review||!confirmed||blocked||!reason.trim()||(action==="approve"&&!canApprove))return;
+  const c=review.campaign;if(!window.confirm(action==="approve"?"¿Confirmas la autorización de las piezas, destinos, países y método de control indicados? La entrega depende del interruptor general.":action==="pause"?"¿Pausar esta campaña?":"¿Archivar definitivamente esta campaña?"))return;
+  await run(async current=>{const result=checked(await supabase.rpc("marketing_admin_publication",{p_id:c.id,p_expected_revision:c.revision,p_action:action,p_countries:action==="approve"?codes:[],p_evidence:action==="approve"?evidence:"",p_hosts:action==="approve"?hosts:[],p_disclosure:action==="approve"?disclosure:"",p_reason:reason,p_confirmed:true}));
+   if(result.id!==c.id||result.revision!==c.revision+1||result.status!==(action==="approve"?"approved":action==="pause"?"paused":"archived"))throw new EditorError("Respuesta inesperada. Recarga antes de repetir.",true);
+   if(!current())return;reset();setRows([]);await onChanged(c.id,current);const list=await catalog();if(current())setRows(list);
+  });
+ }
+ return <details className="rounded-lg border border-sk-border-2 p-3 space-y-3"><summary className="cursor-pointer font-semibold">Publicación V2 · autorización y estado</summary>
+ <p className="text-sm text-sk-text-2">La autorización no modifica el interruptor general, los consentimientos ni la medición. Piloto de publicación WPT Global; otras salas mantienen la denegación. Guarda primero los cambios del editor.</p>
+ <button type="button" className={button} disabled={blocked} onClick={()=>void load()}>Consultar campañas</button>
+ <label className="block text-sm">Campaña guardada<select className={field} disabled={blocked} value={review?.campaign.id??""} onChange={e=>e.target.value?void open(e.target.value):reset()}><option value="">Seleccionar</option>{rows.map(c=><option key={c.id} value={c.id}>{c.title} · {labels[c.status]} v{c.revision}</option>)}</select></label>
+ {review&&<fieldset disabled={blocked} className="space-y-3 text-sm"><legend className="font-semibold">{labels[review.campaign.status]} · revisión {review.campaign.revision}</legend>
+ <p>Fuente: {review.campaign.source_url??"Pendiente"}</p><p className="break-all">Destino: {review.campaign.destination_url??"Pendiente"}</p>
+ <p>Inicio: {review.campaign.starts_at??"Pendiente"} · Fin: {review.campaign.ends_at??"Pendiente"} · Revisión: {review.campaign.review_due_at??"Pendiente"} (UTC)</p>
+ <p className="font-semibold">Asignaciones y piezas exactas</p>
+ {review.assignments.map(a=><div className="border rounded p-2" key={a.placement_key+":"+(a.content_id??"general")}><p>{PLACEMENT_LABELS[a.placement_key]??a.placement_key} · {a.content_id??"General"}</p>{(["desktop","mobile"] as const).map(d=>{const k=review.pieces.find(p=>p.id===(d==="desktop"?a.desktop_creative_id:a.mobile_creative_id));return <div key={d} className="break-all"><strong>{d==="desktop"?"PC":"Móvil"}:</strong> {k?<>{k.alt} · {k.editorial_title??"Título pendiente"} · {k.editorial_destination_url??"Destino pendiente"} · fuente {k.editorial_source_url??"Pendiente"} · revisión {k.editorial_review_by??"Pendiente"}</>:"Sin imagen"}</div>;})}</div>)}
+ <p>Permisos registrados: {review.markets.map(m=>m.country_code+" "+m.advertising).join(", ")||"Ninguno"}</p>
+ {review.campaign.status!=="approved"?<><label className="block">Países expresamente autorizados (ISO de dos letras, separados por coma)<input className={field} value={countries} onChange={e=>{setCountries(e.target.value);setConfirmed(false);}} placeholder="CL"/></label>
+ <label className="block">Fuente HTTPS que acredita la autorización de todos los países seleccionados<input className={field} value={evidence} onChange={e=>{setEvidence(e.target.value);setConfirmed(false);}}/></label>
+ <label className="block">Aviso de afiliación<input className={field} maxLength={500} value={disclosure} onChange={e=>{setDisclosure(e.target.value);setConfirmed(false);}}/></label>
+ <p>Dominios a autorizar: {hosts.join(", ")||"Pendientes"}. Vigencia de permisos hasta la fecha de revisión de la campaña. Al reaprobar una pausada se deniegan los países omitidos.</p>
+ <p>Control: declaración de 18 años, ubicación de IP (no residencia), riesgo desconocido únicamente para WPT cuando se permite expresamente.</p></>:<p>Para cambiar permisos, pausa y vuelve a autorizar la campaña con la lista exacta. No se eliminan registros históricos.</p>}
+ <label className="block">Motivo y referencia de aprobación o cambio<input className={field} maxLength={500} value={reason} onChange={e=>{setReason(e.target.value);setConfirmed(false);}}/></label>
+ <label className="flex gap-2"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>{review.campaign.status==="approved"?"Confirmo el cambio de estado.":"Confirmo que he revisado y autorizado expresamente las piezas, destinos, países, vigencia y requisitos de audiencia aplicables; la declaración de edad y el método territorial son admisibles para estos mercados."}</label>
+ <div className="flex flex-wrap gap-2">{review.campaign.status!=="approved"?<button type="button" className={button} disabled={!canApprove||!confirmed||!reason.trim()} onClick={()=>void transition("approve")}>Aprobar para publicación</button>:<button type="button" className={button} disabled={!confirmed||!reason.trim()} onClick={()=>void transition("pause")}>Pausar</button>}
+ <button type="button" className={button} disabled={!confirmed||!reason.trim()} onClick={()=>void transition("archive")}>Archivar</button></div>
+ </fieldset>}</details>;
+}
