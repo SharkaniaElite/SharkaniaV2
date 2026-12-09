@@ -13,7 +13,7 @@ export function publisherCommand(v:unknown,now=Date.now()):v is PublisherCommand
  if(!v||typeof v!=="object"||Array.isArray(v))return false;
  const x=v as Record<string,unknown>;
  const contextual=x.contextual===true;
- if(Object.hasOwn(x,"contextual")&&(!contextual||x.action==="event"||x.measurementAllowed!==false))return false;
+ if(Object.prototype.hasOwnProperty.call(x,"contextual")&&(!contextual||x.action==="event"||x.measurementAllowed!==false))return false;
  return Object.keys(x).filter(k=>k!=="contextual").sort().join(",")===(x.action==="event"?"action,capability,country,creative,declaredAge,device,event,issued,measurementAllowed,networkRisk,path":"action,country,creative,declaredAge,device,issued,measurementAllowed,networkRisk,path")&&typeof x.measurementAllowed==="boolean"&&
  typeof x.issued==="number"&&Number.isSafeInteger(x.issued)&&x.issued<=now&&x.issued>now-5000&&
  publisherCountry(x.country)&&(x.path==="/"||x.path==="/promociones"||typeof x.path==="string"&&x.path.length<=512&&/^\/(?:noticias|blog)\/[a-z0-9]+(?:-[a-z0-9]+)*$/.test(x.path))&&(x.device==="desktop"||x.device==="mobile")&&
