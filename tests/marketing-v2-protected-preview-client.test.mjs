@@ -66,3 +66,23 @@ test("contextual client sends no account credential; preserves display independe
  const before=f.requests.length;assert.equal((await missingAge.loadPage("/","desktop",signal())).pieces.length,0);assert.equal(f.requests.length,before);
  f.disable();assert.equal((await client.renewPage("/","desktop",signal())).pieces.length,0);
 });
+
+
+test("publisher reuses only freshly confirmed identical bytes, including browser HTTP 204 with an empty stream",async()=>{
+ const f=fixture();f.runtime.mode="publisher";
+ const original=f.runtime.asset;
+ let malicious=false,changed=false;
+ f.runtime.asset=async(path,device,handle,id,_signal,digest)=>{
+  const a=await original(path,device,handle,id);if(!a)return null;
+  if(changed)return {bytes:Uint8Array.from([...a.bytes,1]),mime:"image/png"};
+  const expected=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",a.bytes)),b=>b.toString(16).padStart(2,"0")).join("");
+  return digest===expected?{unchanged:expected,mime:"image/png"}:a;
+ };
+ const transport=async req=>{const r=await f.transport(req);if(r.status===204){Object.defineProperty(r,"body",{value:new ReadableStream({start(c){if(malicious)c.enqueue(Uint8Array.of(1));c.close();}})});}return r;};
+ const client=createIsolatedProtectedPreviewClient(transport,()=>token,()=>true,true);
+ const a=await client.loadAsset("/","desktop",ids[2],signal());assert.ok(a);
+ assert.strictEqual(await client.loadAsset("/","desktop",ids[2],signal(),a),a);
+ malicious=true;assert.equal(await client.loadAsset("/","desktop",ids[2],signal(),a),null);malicious=false;
+ changed=true;const b=await client.loadAsset("/","desktop",ids[2],signal(),a);assert.ok(b&&b!==a&&b.size===9);
+ f.disable();assert.equal(await client.loadAsset("/","desktop",ids[2],signal(),a),null);
+});

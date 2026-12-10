@@ -137,7 +137,18 @@ export function createIsolatedProtectedPreviewClient(transport:(request:Request)
    try{if(!id(creativeId))return null;
     const digest=publisher&&prior?.type==="image/png"&&prior.size>0&&prior.size<=2097152?Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",await prior.arrayBuffer())),b=>b.toString(16).padStart(2,"0")).join(""):null;
     const r=await request("asset/"+creativeId,path,device,signal,undefined,contextual&&selection?.key===selectionKey(path,device)&&selection.guest===true,digest?{"x-sharkania-asset-sha256":digest}:{});
-    if(r?.status===204)return digest&&r.headers.get("x-sharkania-asset-sha256")===digest&&!r.body?prior??null:null;
+    if(r?.status===204){
+     if(!digest||!prior||r.headers.get("x-sharkania-asset-sha256")!==digest)return null;
+     // Fetch implementations may expose an empty ReadableStream rather than null
+     // for an actual HTTP 204. Verify absence of bytes, not its object identity.
+     if(r.body){
+      const reader=r.body.getReader();let empty=false;
+      try{for(let i=0;i<4;i++){const {done,value}=await reader.read();if(signal.aborted)return null;if(done){empty=true;break;}if(value.byteLength!==0)return null;}}
+      finally{void reader.cancel().catch(()=>{});reader.releaseLock();}
+      if(!empty)return null;
+     }
+     return signal.aborted?null:prior;
+    }
     if(!r||r.status!==200||mime(r)!=="image/png")return null;const bytes=await bounded(r,2097152,signal);
     return bytes&&!signal.aborted?new Blob([new Uint8Array(bytes).buffer],{type:"image/png"}):null;
    }catch{return null;}
