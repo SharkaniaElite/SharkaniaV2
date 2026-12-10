@@ -193,11 +193,12 @@ try{
    assert.equal(createHash("sha256").update(gn.text,"utf8").digest("hex"),gn.sha256);
    await build({entryPoints:[fileURLToPath(new URL("../scripts/marketing-v2-public-edge/index.ts",import.meta.url))],bundle:true,platform:"browser",format:"esm",target:"es2022",write:false,logLevel:"silent"});
    const host="https://nhpjzywfzljtlqaigzed.supabase.co",secret="7".repeat(64);
-   let live=true,lastIssueArgs,contextualLive=false,guestProbe=false,guestMeasurementLive=false;const guestReads=[];
+   let live=true,lastIssueArgs,lastGuestIssueArgs,contextualLive=false,guestProbe=false,guestMeasurementLive=false;const guestReads=[];
    const actualEdge=createPublisherEdgeHandler({url:host,anonKey,serviceKey,relaySecret:secret,enabled:()=>live,contextualEnabled:()=>contextualLive,guestMeasurementEnabled:()=>guestMeasurementLive},async(input,init)=>{
     const u=new URL(input);assert.equal(u.origin,host);if(guestProbe)guestReads.push(u.pathname);
     assert.match(u.pathname,/^\/(?:auth\/v1\/user|rest\/v1\/rpc\/marketing_(?:read_(?:consent|publisher_content|publisher_snapshot|declared_asset_proof)|issue_publisher_measurement|record_publisher_measurement|issue_guest_measurement|record_guest_measurement|withdraw_guest_measurement)|storage\/v1\/object\/authenticated\/marketing-v2-drafts\/[a-f0-9-]{36}\/[a-f0-9-]{36}\.png)$/);
     if(u.pathname==="/rest/v1/rpc/marketing_issue_publisher_measurement")lastIssueArgs=JSON.parse(init.body);
+    if(u.pathname==="/rest/v1/rpc/marketing_issue_guest_measurement")lastGuestIssueArgs=JSON.parse(init.body);
     return fetch(origin+u.pathname,init);
    });
    let tamper=false,relayCalls=0;
@@ -438,6 +439,34 @@ try{
       const report=JSON.parse(owner("select coalesce(jsonb_agg(to_jsonb(r)),'[]') from marketing_v2_private.report_measurement(clock_timestamp()-interval '1 hour',clock_timestamp()) r"));
       assert.ok(report.some(r=>r.campaign_id===cid&&r.placement==="promotion_directory"&&r.impressions>=1&&r.qualified_clicks>=1));
       console.log("PASS: B06 guest optional consent, exact notice, late click, dedup, receipt and withdrawal through signed Pages/Edge/SQL");
+      // Rollback-only pressure, using the signed selection's actual RPC metadata.
+      assert.ok(lastGuestIssueArgs?.p_meta);
+      const gq=v=>"'"+String(v).replaceAll("'","''")+"'";
+      const pressureScope=randomUUID();
+      const guestIssueSql="marketing_v2_private.issue_guest_measurement("+[lastGuestIssueArgs.p_country,lastGuestIssueArgs.p_path].map(gq).join(",")+","+gq(JSON.stringify(lastGuestIssueArgs.p_meta))+"::jsonb,"+[pressureScope,gn.version,gn.sha256].map(gq).join(",")+")";
+      const guestPressure=(count,perScope)=>{
+       const rate=perScope?"encode(sha256(convert_to(jsonb_build_array('guest-v1',"+gq(pressureScope)+"::uuid,bucket)::text,'UTF8')),'hex')":"encode(sha256(convert_to(gen_random_uuid()::text,'UTF8')),'hex')";
+       return owner("begin;with instant as (select clock_timestamp() ts),buckets as (select ts,floor(extract(epoch from ts)/60)::bigint+delta bucket from instant cross join generate_series(0,1) delta) insert into marketing_v2_private.publisher_measurement_admissions(id,binding_sha256,scope_sha256,rate_bucket,rate_sha256,storage_epoch,issued_at,expires_at,retain_until) select gen_random_uuid(),repeat('a',64),encode(sha256(convert_to(gen_random_uuid()::text,'UTF8')),'hex'),bucket,"+rate+",gen_random_uuid(),ts,ts+interval '10 seconds',ts+interval '30 seconds' from buckets cross join generate_series(1,"+count+");select ("+guestIssueSql+" is null)::text;rollback;");
+      };
+      assert.equal(guestPressure(24,true),"true","guest scope rate ceiling");
+      assert.equal(guestPressure(120,false),"true","shared reservation ceiling");
+      const freshResponse=await post({...grantBody,scope:randomUUID()});assert.equal(freshResponse.status,200,"admission resumes without synthetic pressure");
+      const freshCap=await freshResponse.json();
+      const expiredResponse=await post({...grantBody,scope:randomUUID()});assert.equal(expiredResponse.status,200);
+      const expiredCap=await expiredResponse.json();
+      const admissionWhere=c=>" where capability_sha256=encode(sha256(convert_to("+gq(c)+",'UTF8')),'hex')";
+      const expiredId=owner("select id from marketing_v2_private.guest_measurement_admissions"+admissionWhere(expiredCap.capability));
+      const freshId=owner("select id from marketing_v2_private.guest_measurement_admissions"+admissionWhere(freshCap.capability));
+      assert.match(expiredId,/^[a-f0-9-]{36}$/);assert.match(freshId,/^[a-f0-9-]{36}$/);
+      // Age only synthetic rows, not the policy limits.
+      owner("update marketing_v2_private.guest_measurement_admissions set issued_at=now()-interval '6 minutes',expires_at=now()-interval '1 minute'"+admissionWhere(expiredCap.capability));
+      assert.equal((await post({capability:expiredCap.capability,event:imp.event})).status,404,"expired capability before purge");
+      assert.equal(owner("select count(*) from marketing_v2_private.measurement_events where admission_id="+gq(expiredId)),"0");
+      assert.ok(Number(owner("select marketing_v2_private.purge_guest_measurement(500,false)"))>=1);
+      assert.equal(owner("select count(*) from marketing_v2_private.guest_measurement_admissions where id="+gq(expiredId)),"0");
+      assert.equal(owner("select count(*) from marketing_v2_private.guest_measurement_admissions where id="+gq(freshId)),"1");
+      assert.equal(owner("select count(*) from marketing_v2_private.guest_measurement_receipts where admission_id="+gq(aid)),"1");
+      console.log("PASS: B06 guest shared rate reservations, expired capability denial and bounded admission purge");
       await runProjectionBrowserQA({publisher:{contextual:true,guestMeasurement:true,events:()=>JSON.parse(owner("select coalesce(jsonb_agg(e.event_name order by e.occurred_at),'[]'::jsonb) from marketing_v2_private.measurement_events e join marketing_v2_private.guest_measurement_receipts r on r.admission_id=e.admission_id where r.admission_id<>'"+aid+"'"))},protectedTransport:async req=>{
        const u=new URL(req.url);assert.equal(req.headers.get("authorization"),null);assert.equal(req.headers.get("x-sharkania-contextual"),"1");
        assert.equal(u.searchParams.get("path"),path);
