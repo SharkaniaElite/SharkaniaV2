@@ -24,7 +24,10 @@ export function createPublisherRelay(request:EdgeRequest,env:Env,transport:typeo
   const command={issued:Date.now(),country,path,device,action,creative,declaredAge:18,networkRisk:"unknown",measurementAllowed,...(contextual?{contextual:true as const}:{}),...(event??{}),...(assetSha256?{assetSha256}:{})};
   if(!publisherCommand(command))return null;
   const body=JSON.stringify(command),signature=await signPublisherRelay(secret,body,token);
-  const res=await transport(PUBLISHER_ORIGIN+PUBLISHER_EDGE_PATH,{method:"POST",headers:{apikey:apiKey,Authorization:"Bearer "+token,"Content-Type":"application/json","x-sharkania-relay-signature":signature},body,signal,redirect:"error",cache:"no-store"});
+  // POST is not cacheable by the default Cloudflare HTTP cache. Keep explicit request
+  // and response cache controls; old Pages compatibility dates reject RequestInit.cache.
+  // Manual redirect never sends relay credentials to another location. Reject all non-2xx.
+  const res=await transport(PUBLISHER_ORIGIN+PUBLISHER_EDGE_PATH,{method:"POST",headers:{apikey:apiKey,Authorization:"Bearer "+token,"Content-Type":"application/json","x-sharkania-relay-signature":signature,"Cache-Control":"no-store, no-cache","Pragma":"no-cache"},body,signal,redirect:"manual"});
   if(!res.ok||res.redirected||signal.aborted||res.headers.get("cache-control")!=="private, no-store, max-age=0" )return null;
   if(res.status===204)return action==="asset"&&assetSha256&&res.headers.get("x-sharkania-asset-sha256")===assetSha256&&!res.body?{unchanged:assetSha256}:null;
   if(!res.body)return null;

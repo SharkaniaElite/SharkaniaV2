@@ -107,3 +107,43 @@ test("B06 server diagnostic classifies only fixed gate codes and public denial i
   assert.ok(messages.every(x=>x.length===1&&x[0]==="SHARKANIA_B06_DIAG PUBLIC_DISABLED"));
  }finally{console.warn=original;}
 });
+
+test("B06 Pages 2024-01-01 relay uses private signed POST without unsupported fetch options and rejects redirects",async()=>{
+ const protocol=await load(root+"publisher-relay-protocol.ts");
+ const path="functions/api/marketing-v2/publisher-relay.ts";
+ const code=ts.transpileModule(readFileSync(new URL("../"+path,import.meta.url),"utf8"),{compilerOptions:{target:ts.ScriptTarget.ES2023,module:ts.ModuleKind.ESNext}}).outputText.replaceAll('"../../../src/lib/marketing-v2/publisher-relay-protocol"','"'+protocol+'"');
+ const {createPublisherRelay}=await import("data:text/javascript;base64,"+Buffer.from(code).toString("base64"));
+ const {verifyPublisherRelay}=await import(protocol);
+ const req=new Request("https://sharkania.com/api/marketing-v2/page?path=%2F&device=desktop",{headers:{"x-sharkania-contextual":"1","x-sharkania-age-declaration":"18","sec-fetch-site":"same-origin","user-agent":"synthetic browser"}});
+ Object.defineProperty(req,"cf",{value:{country:"CL"}});
+ const secret="a".repeat(64),apiKey="fixture.only.token",env={MARKETING_V2_PUBLIC_ENABLED:"true",MARKETING_V2_CONTEXTUAL_ENABLED:"true",SUPABASE_URL:"https://nhpjzywfzljtlqaigzed.supabase.co",SUPABASE_ANON_KEY:apiKey,MARKETING_V2_PUBLIC_RELAY_SECRET_HEX:secret};
+ let calls=0,status=200,privacy="private, no-store, max-age=0",redirected=false;
+ const transport=async (url,init)=>{
+  calls++;
+  assert.equal(url,env.SUPABASE_URL+"/functions/v1/marketing-v2-public");
+  assert.equal(init.method,"POST");
+  assert.equal(init.redirect,"manual");
+  assert.equal(Object.hasOwn(init,"cache"),false);
+  const headers=new Headers(init.headers);
+  assert.equal(headers.get("cache-control"),"no-store, no-cache");
+  assert.equal(headers.get("pragma"),"no-cache");
+  assert.equal(headers.get("authorization"),"Bearer "+apiKey);
+  assert.equal(headers.get("apikey"),apiKey);
+  assert.equal(await verifyPublisherRelay(secret,init.body,apiKey,headers.get("x-sharkania-relay-signature")),true);
+  assert.equal(JSON.parse(init.body).contextual,true);
+  const response=new Response(JSON.stringify({pieces:[],validUntil:null,legacyFallback:false,transportProof:true}),{status,headers:{"cache-control":privacy,"content-type":"application/json",location:"https://example.invalid/never-forward"}});
+  if(redirected)Object.defineProperty(response,"redirected",{value:true});
+  return response;
+ };
+ const relay=createPublisherRelay(req,env,transport);assert.ok(relay);
+ const t=await relay.resolveSession("",signal());assert.equal(t,apiKey);
+ const read=()=>relay.page("/","desktop",t,signal());
+ assert.equal((await read()).transportProof,true);
+ for(const code of [301,302,303,307,308,401,500]){
+  status=code;const before=calls;
+  assert.equal((await read()).transportProof,undefined);
+  assert.equal(calls,before+1);
+ }
+ status=200;privacy="public, max-age=60";assert.equal((await read()).transportProof,undefined);
+ privacy="private, no-store, max-age=0";redirected=true;assert.equal((await read()).transportProof,undefined);
+});
