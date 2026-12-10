@@ -24,7 +24,7 @@ test("B06 actual App mounts five existing slots and retains OFF default and publ
  assert.match(app,/<PublicBannerMount mode=\{import\.meta\.env\.VITE_MARKETING_V2_SURFACE_MODE\} transportEnabled=\{import\.meta\.env\.VITE_MARKETING_V2_PUBLIC_TRANSPORT\}>/);
  assert.match(app,/const PublicBannerMount = import\.meta\.env\.VITE_MARKETING_V2_PUBLIC_TRANSPORT === "true"\s*\? MarketingV2PublicMount\s*:/);
  assert.match(preview,/createContext<\(placement:PlacementKey\)=>ReactNode>\(\(\)=>null\)/);
- assert.match(preview,/value=\{placement=>renderPreviewSlot\(pieces,placement\)\}/);
+ assert.match(preview,/value=\{placement=>renderPreviewSlot\(pieces,placement,key,/);
  assert.match(preview,/const render=useContext\(Slots\);\s*return <>\{render\(placement\)\}<\/>;/);
  assert.match(mount,/if\(!allowed\)/);assert.match(mount,/subscription\.unsubscribe\(\)/);
  assert.match(mount,/scopeKey=\{String\(identity\.revision\)\}/);

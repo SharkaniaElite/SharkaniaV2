@@ -9,13 +9,14 @@ import {createBoundedEvidenceProjection,createBoundedEvidenceAssetGate} from "..
 import type {ContentContext,PublicPiece} from "../../src/lib/marketing-v2/page-projection.ts";
 import type {AssetProof} from "../../src/lib/marketing-v2/page-asset-gate.ts";
 import {CONSENT_NOTICES} from "../../src/lib/marketing-v2/consent-client.ts";
+import {GUEST_MEASUREMENT_NOTICE} from "../../src/lib/marketing-v2/guest-measurement-notice.ts";
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const headers={"cache-control":"private, no-store, max-age=0","x-content-type-options":"nosniff","x-robots-tag":"noindex, nofollow"};
 const deny=()=>new Response('{"error":"not_available"}',{status:404,headers:{...headers,"content-type":"application/json"}});
 const record=(v:unknown):v is Record<string,unknown>=>typeof v==="object"&&v!==null&&!Array.isArray(v);
 const now=()=>new Date().toISOString();
-type Config={url:string;anonKey:string;serviceKey:string;relaySecret:string;enabled:()=>boolean};
-const RPC=new Set(["marketing_read_consent","marketing_read_publisher_content","marketing_read_publisher_snapshot","marketing_read_declared_asset_proof","marketing_issue_publisher_measurement","marketing_record_publisher_measurement"]);
+type Config={url:string;anonKey:string;serviceKey:string;relaySecret:string;enabled:()=>boolean;contextualEnabled?:()=>boolean;guestMeasurementEnabled?:()=>boolean};
+const RPC=new Set(["marketing_read_consent","marketing_read_publisher_content","marketing_read_publisher_snapshot","marketing_read_declared_asset_proof","marketing_issue_publisher_measurement","marketing_record_publisher_measurement","marketing_issue_guest_measurement","marketing_record_guest_measurement","marketing_withdraw_guest_measurement"]);
 async function bounded(res:Response,limit:number,signal:AbortSignal):Promise<Uint8Array|null>{
  if(!res.ok||res.redirected||signal.aborted||!res.body)return null;
  const reader=res.body.getReader(),chunks:Uint8Array[]=[];let n=0;
@@ -61,15 +62,18 @@ export function createPublisherEdgeHandler(config:Config,transport:typeof fetch=
    if(!await verifyPublisherRelay(config.relaySecret,body,token,request.headers.get("x-sharkania-relay-signature")??""))return deny();
    const command:unknown=JSON.parse(body);if(!publisherCommand(command)||!config.enabled())return deny();
    const result=await resolve(command,token,signal);
-   return !config.enabled()||signal.aborted?deny():result;
+   return !config.enabled()||command.contextual===true&&config.contextualEnabled?.()!==true||signal.aborted?deny():result;
   }catch{return deny();}finally{clearTimeout(timer);controller.abort();}
  };
  async function resolve(c:PublisherCommand,token:string,signal:AbortSignal):Promise<Response>{
   // The JWT is not an eligibility assertion. Auth validates it on every evidence read;
   // the private consent RPC additionally checks that the session is still live.
-  const identity=claims(token);if(!identity)return deny();
-  const issued=Date.now(),end=Math.min(issued+14000,identity.expiresAt,c.issued+15000);
-  const current=()=>config.enabled()&&!signal.aborted&&Date.now()>=issued&&Date.now()<end;
+  const contextual=c.contextual===true;
+  const guestWrite=contextual&&(c.action==="event"||c.action==="grant"||c.action==="withdraw");
+  if(contextual&&(config.contextualEnabled?.()!==true||token!==config.anonKey||guestWrite&&config.guestMeasurementEnabled?.()!==true))return deny();
+  const identity=contextual?null:claims(token);if(!contextual&&!identity)return deny();
+  const issued=Date.now(),end=Math.min(issued+14000,identity?.expiresAt??Infinity,c.issued+15000);
+  const current=()=>config.enabled()&&(!contextual||config.contextualEnabled?.()===true)&&(!guestWrite||config.guestMeasurementEnabled?.()===true)&&!signal.aborted&&Date.now()>=issued&&Date.now()<end;
   const api=(path:string,key:string,bearer:string,init:RequestInit={},parent?:AbortSignal)=>{
    if(!current())throw Error("closed");
    return transport(config.url+path,{...init,headers:{apikey:key,authorization:"Bearer "+bearer,...init.headers},
@@ -80,9 +84,14 @@ export function createPublisherEdgeHandler(config:Config,transport:typeof fetch=
    const res=await api("/rest/v1/rpc/"+name,config.serviceKey,config.serviceKey,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(args)},parent);
    return {data:await json(res,1048576,parent??signal),error:!res.ok};
   };
+  if(c.action==="withdraw"){
+   if(!guestWrite||!current())return deny();
+   const {data,error}=await rpc("marketing_withdraw_guest_measurement",{p_capability:c.capability},signal);
+   return !error&&data===true&&current()?new Response('{"accepted":true}',{headers:{...headers,"content-type":"application/json"}}):deny();
+  }
   const consent=createPersistedConsentReader(rpc),handle={};let requestMeasurement=false,displayGeneration:string|undefined;
   const source={now,read:async(h:typeof handle,parent:AbortSignal):Promise<EvidenceBundle|null>=>{
-   if(h!==handle||!current())return null;
+   if(h!==handle||!current()||!identity)return null;
    const auth=await api("/auth/v1/user",config.anonKey,token,{},parent);
    const user=await json(auth,65536,parent);
    if(!record(user)||user.id!==identity.userId||user.is_anonymous===true)return null;
@@ -98,6 +107,7 @@ export function createPublisherEdgeHandler(config:Config,transport:typeof fetch=
    consentIssuers:["sharkania-consent-v2"],displayVersion:CONSENT_NOTICES.commercial_display.version,measurementVersion:CONSENT_NOTICES.commercial_measurement.version,requireConsentGeneration:true});
   const snapshot=createIsolatedSnapshotReader(rpc,"https://sharkania.com"),proof=createIsolatedAssetProofReader(rpc);
   const providers={now,readAudience:async(h:typeof handle,parent?:AbortSignal)=>{
+    if(contextual)return h===handle&&current()?{countryCode:c.country,verifiedAgeThreshold:null,declaredAgeThreshold:18 as const,networkRisk:"unknown" as const,validUntil:new Date(end).toISOString()}:null;
     const a=await evidence.readAudience(h,parent);
     if(!a||displayGeneration!==undefined&&displayGeneration!==a.consentGeneration)return null;
     displayGeneration=a.consentGeneration;return a;
@@ -119,9 +129,16 @@ export function createPublisherEdgeHandler(config:Config,transport:typeof fetch=
   if(c.action==="asset"&&c.creative){
    const result=await asset(c.path,c.device,handle,c.creative,signal);
    if(!result||result.mime!=="image/png"||!current())return deny();
+   // The private asset gate has already downloaded, verified and reauthorized these exact bytes.
+   // A browser digest is only a transfer hint, never evidence of eligibility.
+   if(c.assetSha256){
+    const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new Uint8Array(result.bytes).buffer)),b=>b.toString(16).padStart(2,"0")).join("");
+    if(!current())return deny();
+    if(digest===c.assetSha256)return new Response(null,{status:204,headers:{...headers,"x-sharkania-asset-sha256":digest}});
+   }
    return new Response(new Uint8Array(result.bytes).buffer,{headers:{...headers,"content-type":"image/png"}});
   }
-  if(c.action!=="page"&&c.action!=="event")return deny();
+  if(c.action!=="page"&&c.action!=="event"&&c.action!=="grant")return deny();
   const result=await page(c.path,c.device,handle,signal);
   if(!current()||!result.pieces.length||!result.validUntil)return deny();
   const projectionEnd=Date.parse(result.validUntil);
@@ -131,11 +148,25 @@ export function createPublisherEdgeHandler(config:Config,transport:typeof fetch=
    return {campaignId:p.campaignId,creativeId:p.creativeId,campaignRevision:p.telemetry.campaignRevision,creativeRevision:p.telemetry.creativeRevision,
     partner:p.telemetry.partner,placement:p.placement,family,device:c.device,destinationUrl:p.destinationUrl,sourceUrl:p.sourceUrl,affiliateHost:new URL(p.destinationUrl).hostname,termsHost:new URL(p.sourceUrl).hostname};
   };
-  requestMeasurement=c.measurementAllowed;
+  if(guestWrite&&(c.action==="grant"||c.action==="event")){
+   const chosen=result.pieces.filter(p=>p.creativeId===c.creative);
+   const p_meta=chosen.length===1&&chosen[0]?meta(chosen[0]):null;
+   if(!p_meta||!current()||Date.now()>=projectionEnd)return deny();
+   const base={p_country:c.country,p_path:c.path,p_meta};
+   if(c.action==="grant"){
+    if(c.version!==GUEST_MEASUREMENT_NOTICE.version||c.noticeSha256!==GUEST_MEASUREMENT_NOTICE.sha256)return deny();
+    const {data,error}=await rpc("marketing_issue_guest_measurement",{...base,p_scope:c.scope,p_version:c.version,p_notice_sha256:c.noticeSha256},signal);
+    if(error||!current()||!record(data)||typeof data.capability!=="string"||!UUID.test(data.capability)||typeof data.expiresAt!=="string"||!Number.isFinite(Date.parse(data.expiresAt))||Date.parse(data.expiresAt)<=Date.now()||Date.parse(data.expiresAt)>Date.now()+300000)return deny();
+    return new Response(JSON.stringify({capability:data.capability,expiresAt:data.expiresAt}),{headers:{...headers,"content-type":"application/json"}});
+   }
+   const {data,error}=await rpc("marketing_record_guest_measurement",{...base,p_capability:c.capability,p_event:c.event},signal);
+   return !error&&data===true&&current()?new Response('{"accepted":true}',{headers:{...headers,"content-type":"application/json"}}):deny();
+  }
+  requestMeasurement=!contextual&&c.measurementAllowed;
   const measured=requestMeasurement?await evidence.readMeasurement(handle,signal):null;
   const eligible=measured&&measured.displayGeneration===displayGeneration&&UUID.test(measured.displayGeneration??"")&&UUID.test(measured.measurementGeneration??"")&&current()&&Date.now()<projectionEnd;
   const args=(p:PublicPiece)=>{
-   const p_meta=meta(p);if(!eligible||!measured||!p_meta)return null;
+   const p_meta=meta(p);if(!identity||!eligible||!measured||!p_meta)return null;
    return {p_subject:identity.userId,p_session:identity.sessionId,p_display:measured.displayGeneration,p_measurement:measured.measurementGeneration,p_country:c.country,p_path:c.path,p_meta};
   };
   if(c.action==="event"){
@@ -153,7 +184,8 @@ export function createPublisherEdgeHandler(config:Config,transport:typeof fetch=
    const a=args(p);
    if(a&&measured&&current()){
     try{
-     const deadline=Math.min(projectionEnd,Date.parse(measured.validUntil));
+     // The fresh projection/evidence gates issue only now; SQL independently bounds the capability by live consent/session and 5 minutes.
+     const deadline=Math.min(Date.now()+300000,identity?.expiresAt??0);
      const {data,error}=await rpc("marketing_issue_publisher_measurement",{...a,p_scope:scope,p_deadline:new Date(deadline).toISOString()},signal);
      if(!error&&record(data)&&typeof data.capability==="string"&&UUID.test(data.capability)&&typeof data.expiresAt==="string"&&Date.parse(data.expiresAt)>Date.now()&&Date.parse(data.expiresAt)<=deadline)
       measurement={capability:data.capability,expiresAt:data.expiresAt};

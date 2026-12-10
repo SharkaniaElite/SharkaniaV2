@@ -189,35 +189,45 @@ try{
    const {createPublisherEdgeHandler}=await bundle("../scripts/marketing-v2-public-edge/runtime.ts");
    const {handleMarketingV2Request}=await bundle("../functions/api/marketing-v2/[[path]].ts");
    const {CONSENT_NOTICES,noticeDigest}=await bundle("../src/lib/marketing-v2/consent-client.ts");
+   const {GUEST_MEASUREMENT_NOTICE:gn}=await bundle("../src/lib/marketing-v2/guest-measurement-notice.ts");
+   assert.equal(createHash("sha256").update(gn.text,"utf8").digest("hex"),gn.sha256);
    await build({entryPoints:[fileURLToPath(new URL("../scripts/marketing-v2-public-edge/index.ts",import.meta.url))],bundle:true,platform:"browser",format:"esm",target:"es2022",write:false,logLevel:"silent"});
    const host="https://nhpjzywfzljtlqaigzed.supabase.co",secret="7".repeat(64);
-   let live=true,lastIssueArgs;
-   const actualEdge=createPublisherEdgeHandler({url:host,anonKey,serviceKey,relaySecret:secret,enabled:()=>live},async(input,init)=>{
-    const u=new URL(input);assert.equal(u.origin,host);
-    assert.match(u.pathname,/^\/(?:auth\/v1\/user|rest\/v1\/rpc\/marketing_(?:read_(?:consent|publisher_content|publisher_snapshot|declared_asset_proof)|issue_publisher_measurement|record_publisher_measurement)|storage\/v1\/object\/authenticated\/marketing-v2-drafts\/[a-f0-9-]{36}\/[a-f0-9-]{36}\.png)$/);
+   let live=true,lastIssueArgs,lastGuestIssueArgs,contextualLive=false,guestProbe=false,guestMeasurementLive=false;const guestReads=[];
+   const actualEdge=createPublisherEdgeHandler({url:host,anonKey,serviceKey,relaySecret:secret,enabled:()=>live,contextualEnabled:()=>contextualLive,guestMeasurementEnabled:()=>guestMeasurementLive},async(input,init)=>{
+    const u=new URL(input);assert.equal(u.origin,host);if(guestProbe)guestReads.push(u.pathname);
+    assert.match(u.pathname,/^\/(?:auth\/v1\/user|rest\/v1\/rpc\/marketing_(?:read_(?:consent|publisher_content|publisher_snapshot|declared_asset_proof)|issue_publisher_measurement|record_publisher_measurement|issue_guest_measurement|record_guest_measurement|withdraw_guest_measurement)|storage\/v1\/object\/authenticated\/marketing-v2-drafts\/[a-f0-9-]{36}\/[a-f0-9-]{36}\.png)$/);
     if(u.pathname==="/rest/v1/rpc/marketing_issue_publisher_measurement")lastIssueArgs=JSON.parse(init.body);
+    if(u.pathname==="/rest/v1/rpc/marketing_issue_guest_measurement")lastGuestIssueArgs=JSON.parse(init.body);
     return fetch(origin+u.pathname,init);
    });
    let tamper=false,relayCalls=0;
    const relay=async(input,init)=>{
     assert.equal(input,host+"/functions/v1/marketing-v2-public");relayCalls++;
     const outgoing=new Headers(init.headers);
-    assert.equal(outgoing.get("apikey"),anonKey);assert.equal(outgoing.get("authorization"),player.headers.Authorization);
+    const command=JSON.parse(init.body);assert.equal(outgoing.get("apikey"),anonKey);assert.equal(outgoing.get("authorization"),command.contextual===true?"Bearer "+anonKey:player.headers.Authorization);
     if(tamper)outgoing.set("x-sharkania-relay-signature","0".repeat(64));
     return actualEdge(new Request(input,{...init,headers:outgoing}));
    };
+   const transferHeaders=req=>Object.fromEntries(["x-sharkania-asset-sha256","x-sharkania-renewal"].filter(k=>req.headers.has(k)).map(k=>[k,req.headers.get(k)]));
    const env={MARKETING_V2_PUBLIC_ENABLED:"true",MARKETING_V2_PUBLIC_RELAY_SECRET_HEX:secret,SUPABASE_URL:host,SUPABASE_ANON_KEY:anonKey};
-   const invoke=async(route="page",country="XY",declare=true,enabled=true,token=player.headers.Authorization,requestedPath=path,eventBody,ua="Mozilla/5.0 QA Publisher")=>{
-    const request=new Request("https://sharkania.com/api/marketing-v2/"+route+"?"+new URLSearchParams({path:requestedPath,device:"desktop"}),{headers:{authorization:token,"cf-ipcountry":"XY","user-agent":ua,...(declare?{"x-sharkania-age-declaration":"18"}:{}),...(eventBody?{origin:"https://sharkania.com","content-type":"application/json"}:{})},...(eventBody?{method:"POST",body:JSON.stringify(eventBody)}:{})});
+   const invoke=async(route="page",country="XY",declare=true,enabled=true,token=player.headers.Authorization,requestedPath=path,eventBody,ua="Mozilla/5.0 QA Publisher",extra={})=>{
+    const request=new Request("https://sharkania.com/api/marketing-v2/"+route+"?"+new URLSearchParams({path:requestedPath,device:"desktop"}),{headers:{authorization:token,"cf-ipcountry":"XY","user-agent":ua,...(declare?{"x-sharkania-age-declaration":"18"}:{}),...(eventBody?{origin:"https://sharkania.com","content-type":"application/json"}:{}),...extra},...(eventBody?{method:"POST",body:JSON.stringify(eventBody)}:{})});
     if(country!==null)Object.defineProperty(request,"cf",{value:{country}});
     return handleMarketingV2Request({request,env:enabled?env:{}},relay);
+   };
+   const guestInvoke=async(route="page",country="XY",declare=true,device="desktop",pagesEnabled=true,withAuth=false,eventBody,ua="Mozilla/5.0 QA Guest",extra={})=>{
+    const request=new Request("https://sharkania.com/api/marketing-v2/"+route+"?"+new URLSearchParams({path,device}),{headers:{"x-sharkania-contextual":"1","cf-ipcountry":"XY","user-agent":ua,...(declare?{"x-sharkania-age-declaration":"18"}:{}),...(withAuth?{authorization:player.headers.Authorization}:{}),...(eventBody?{origin:"https://sharkania.com","content-type":"application/json"}:{}),...extra},...(eventBody?{method:"POST",body:JSON.stringify(eventBody)}:{})});
+    if(country!==null)Object.defineProperty(request,"cf",{value:{country}});
+    return handleMarketingV2Request({request,env:{...env,MARKETING_V2_CONTEXTUAL_ENABLED:pagesEnabled?"true":"false",MARKETING_V2_GUEST_MEASUREMENT_ENABLED:guestMeasurementLive?"true":"false"}},relay);
    };
    const where=" where campaign_id='"+cid+"' and country_code='XY'";
    const articleId=randomUUID(),articleSlug="qa-publisher-"+articleId,articlePath="/noticias/"+articleSlug;
    const billboard="00000000-0000-4000-8000-000000004004";
    const assignmentWhere=" where campaign_id='"+cid+"' and placement_key='promotion_directory' and content_id is null and category is null";
    const restorePlacement=owner("select enabled from public.marketing_placements where key='article_end'")==="t";
-   const pieceWhere=" where id in ('"+id+"','"+billboard+"')";
+   const mobileCard="00000000-0000-4000-8000-000000004014";
+   const pieceWhere=" where id in ('"+id+"','"+billboard+"','"+mobileCard+"')";
    const setEditorial="update public.marketing_creatives set editorial_title='Exact piece',editorial_source_url='https://source.example/piece-terms',editorial_destination_url='https://partner.example/piece-only',editorial_verified_on=current_date-1,editorial_review_by=current_date+1,editorial_custom_code='PC-ONLY'"+pieceWhere;
    const clearEditorial="update public.marketing_creatives set editorial_title=null,editorial_source_url=null,editorial_destination_url=null,editorial_verified_on=null,editorial_review_by=null,editorial_custom_code=null"+pieceWhere;
    const newAssignment=randomUUID(),overrideAssignment=randomUUID();
@@ -261,7 +271,7 @@ try{
      const bot=await invoke("page","XY",true,true,player.headers.Authorization,path,undefined,"HeadlessBot");
      assert.equal(bot.status,200);assert.equal((await bot.json()).pieces[0].measurement,undefined);
      const cap=await issue();assert.ok(cap?.capability);issuedCaps.push(cap.capability);
-     assert.ok(Date.parse(cap.expiresAt)<=Date.now()+15000);
+     assert.ok(Date.parse(cap.expiresAt)>Date.now()+15000&&Date.parse(cap.expiresAt)<=Date.now()+300000);
      assert.equal((await sendEvent(cap.capability,impression)).status,404,"too early");
      await new Promise(resolve=>setTimeout(resolve,1100));
      const accepted=await sendEvent(cap.capability,impression);assert.equal(accepted.status,200);assert.deepEqual(await accepted.json(),{accepted:true});
@@ -309,7 +319,7 @@ try{
       assert.equal(u.origin,"https://sharkania.com");assert.equal(u.searchParams.get("device"),"desktop");
       const requestedPath=u.searchParams.get("path");assert.equal(requestedPath,path);
       const body=req.method==="POST"?await req.json():undefined;
-      const response=await invoke(route,"XY",true,true,player.headers.Authorization,requestedPath,body,req.headers.get("user-agent")??"");
+      const response=await invoke(route,"XY",true,true,player.headers.Authorization,requestedPath,body,req.headers.get("user-agent")??"",transferHeaders(req));
       if(route==="page"&&response.ok){const dto=await response.clone().json();for(const piece of dto.pieces){if(piece.measurement?.capability){const cap=piece.measurement.capability;assert.match(cap,/^[a-f0-9-]{36}$/);browserCaps.push(cap);issuedCaps.push(cap);}}}
       return response;
      }});
@@ -349,6 +359,140 @@ try{
     const png=await invoke("asset/"+id);assert.equal(png.status,200);assert.equal(png.headers.get("content-type"),"image/png");assert.ok((await png.arrayBuffer()).byteLength>8);
     live=false;assert.equal((await invoke()).status,404);live=true;
     assert.equal(ok(await withdraw(display)),true);assert.equal((await invoke()).status,404);assert.equal((await invoke("asset/"+id)).status,404);
+    // Contextual mode has no account, consent, pseudonymous admission or event.
+    const guestCounts="select (select count(*) from auth.users)||'|'||(select count(*) from auth.sessions)||'|'||(select count(*) from marketing_v2_private.consent_state)||'|'||(select count(*) from marketing_v2_private.publisher_measurement_admissions)||'|'||(select count(*) from marketing_v2_private.measurement_events)";
+    const beforeGuest=owner(guestCounts);
+    guestProbe=true;
+    try{
+     assert.equal((await guestInvoke()).status,404,"Edge contextual OFF");contextualLive=true;
+     assert.equal((await guestInvoke("page","XY",true,"desktop",false)).status,404,"Pages contextual OFF");
+     assert.equal((await guestInvoke("page",null)).status,404,"spoofed country");
+     assert.equal((await guestInvoke("page","ZZ")).status,404);assert.equal((await guestInvoke("page","US")).status,404);
+     assert.equal((await guestInvoke("page","XY",false)).status,404,"age declaration missing");
+     assert.equal((await guestInvoke("page","XY",true,"desktop",true,true)).status,404,"mixed credential mode");
+     tamper=true;assert.equal((await guestInvoke()).status,404);tamper=false;
+     const g=await guestInvoke();assert.equal(g.status,200);const gp=await g.json();
+     assert.equal(gp.pieces.length,1);assert.equal(gp.pieces[0].creativeId,id);assert.equal(gp.pieces[0].commercial.destinationUrl,"https://partner.example/piece-only");assert.equal(gp.pieces[0].measurement,undefined);
+     assert.equal((await guestInvoke("page","XY",true,"mobile")).status,404,"explicit empty mobile");
+     // Positive mobile case uses the real, separately approved synthetic mobile card.
+     owner("update public.marketing_assignments set mobile_creative_id='"+mobileCard+"'"+assignmentWhere);
+     try{
+      const gm=await guestInvoke("page","XY",true,"mobile");assert.equal(gm.status,200);const mobile=await gm.json();assert.equal(mobile.pieces.length,1);assert.equal(mobile.pieces[0].creativeId,mobileCard);assert.equal(mobile.pieces[0].measurement,undefined);
+      assert.equal((await guestInvoke("asset/"+id,"XY",true,"mobile")).status,404,"desktop cannot substitute mobile");
+      const ma=await guestInvoke("asset/"+mobileCard,"XY",true,"mobile");assert.equal(ma.status,200);assert.equal(ma.headers.get("content-type"),"image/png");assert.ok((await ma.arrayBuffer()).byteLength>8);
+      assert.equal((await guestInvoke("asset/"+mobileCard)).status,404,"mobile cannot substitute desktop");
+      console.log("PASS: B06 contextual positive mobile exact private PNG and bidirectional device exclusion");
+     }finally{owner("update public.marketing_assignments set mobile_creative_id=null"+assignmentWhere);}
+     const ga=await guestInvoke("asset/"+id);assert.equal(ga.status,200);assert.equal(ga.headers.get("content-type"),"image/png");
+      const png=new Uint8Array(await ga.arrayBuffer());assert.ok(png.byteLength>8);
+      const digest=createHash("sha256").update(png).digest("hex"),hint={"x-sharkania-asset-sha256":digest};
+      const assetAgain=(extra=hint,country="XY",device="desktop")=>guestInvoke("asset/"+id,country,true,device,true,false,undefined,"Mozilla/5.0 QA Guest",extra);
+      const same=await assetAgain();assert.equal(same.status,204);assert.equal(same.headers.get("x-sharkania-asset-sha256"),digest);assert.equal((await same.arrayBuffer()).byteLength,0);
+      assert.equal(same.headers.get("cache-control"),"private, no-store, max-age=0");
+      const different=await assetAgain({"x-sharkania-asset-sha256":"0".repeat(64)});assert.equal(different.status,200);assert.deepEqual(new Uint8Array(await different.arrayBuffer()),png);
+      assert.equal((await assetAgain({"x-sharkania-asset-sha256":"bad"})).status,404);
+      assert.equal((await assetAgain(hint,"US")).status,404);assert.equal((await assetAgain(hint,"XY","mobile")).status,404);
+      tamper=true;assert.equal((await assetAgain()).status,404);tamper=false;
+      console.log("PASS: B06 signed conditional private image revalidation, full bytes on mismatch, no body on same digest");
+     assert.equal((await guestInvoke("event/"+id,"XY",true,"desktop",true,false,{capability:randomUUID(),event:"partner_promotion_impression"})).status,404);
+     owner("update marketing_v2_private.measurement_storage_control set enabled=true");
+     const gm=await guestInvoke();assert.equal(gm.status,200);assert.equal((await gm.json()).pieces[0].measurement,undefined);
+     owner("update public.marketing_market_permissions set advertising='denied'"+where);
+     assert.equal((await guestInvoke()).status,404);assert.equal((await guestInvoke("asset/"+id)).status,404);assert.equal((await assetAgain()).status,404);
+     owner("update public.marketing_market_permissions set advertising='allowed'"+where);
+     owner("update marketing_v2_private.publication_control set emergency_off=true");
+     assert.equal((await guestInvoke()).status,404);assert.equal((await guestInvoke("asset/"+id)).status,404);
+     owner("update marketing_v2_private.publication_control set emergency_off=false");
+     await runProjectionBrowserQA({publisher:{contextual:true,disable:()=>owner("update marketing_v2_private.publication_control set emergency_off=true")},protectedTransport:async request=>{const u=new URL(request.url);assert.equal(request.headers.get("authorization"),null);assert.equal(request.headers.get("x-sharkania-contextual"),"1");assert.equal(request.method,"GET");assert.equal(u.searchParams.get("path"),path);return guestInvoke(u.pathname.split("/api/marketing-v2/")[1],"XY",true,u.searchParams.get("device"),true,false,undefined,"Mozilla/5.0 QA Guest",transferHeaders(request));}});
+     assert.ok(guestReads.length>0&&guestReads.every(p=>!p.includes("/auth/")&&!p.includes("consent")&&!p.includes("measurement")));
+     assert.equal(owner(guestCounts),beforeGuest);
+     console.log("PASS: B06 contextual signed Pages/Edge, no user/consent/event, private PNG, exact destination, device, country, tamper, OFF and market withdrawal");
+     // Separate optional measurement: test only in disposable SQL/Auth/Storage.
+     guestProbe=false;
+     owner("update marketing_v2_private.publication_control set emergency_off=false");
+     const post=(body,ua)=>guestInvoke("event/"+id,"XY",true,"desktop",true,false,body,ua);
+     const scope=randomUUID(),grantBody={action:"grant",scope,version:gn.version,noticeSha256:gn.sha256};
+     const before=owner("select count(*) from marketing_v2_private.measurement_events");
+     assert.equal((await post(grantBody)).status,404,"guest transport default OFF");
+     guestMeasurementLive=true;
+     assert.equal((await post(grantBody)).status,404,"guest DB policy default OFF");
+     assert.equal(owner("select notice_sha256 from marketing_v2_private.guest_measurement_policy where singleton"),gn.sha256);
+     owner("update marketing_v2_private.guest_measurement_policy set enabled=true");
+     const caps=[];
+     try{
+      assert.equal((await post({...grantBody,noticeSha256:"0".repeat(64)})).status,404);
+      assert.equal((await post(grantBody,"HeadlessBot")).status,404);
+      assert.equal((await post({capability:randomUUID(),event:"partner_promotion_impression"})).status,404);
+      const g=await post(grantBody);assert.equal(g.status,200);const cap=await g.json();caps.push(cap.capability);
+      assert.ok(Date.parse(cap.expiresAt)>Date.now()+15000&&Date.parse(cap.expiresAt)<=Date.now()+300000);
+      assert.equal((await post(grantBody)).status,404,"same navigation scope replay");
+      const imp={capability:cap.capability,event:"partner_promotion_impression"};
+      assert.equal((await post(imp)).status,404,"minimum visible interval");
+      await new Promise(r=>setTimeout(r,1100));
+      assert.equal((await post(imp)).status,200);
+      assert.equal((await post(imp)).status,404,"duplicate impression");
+      await new Promise(r=>setTimeout(r,16000));
+      const click={capability:cap.capability,event:"partner_promotion_click"};
+      assert.equal((await post(click)).status,200,"valid late click, fresh selection");
+      assert.equal((await post(click)).status,404);
+      const aid=owner("select id from marketing_v2_private.guest_measurement_admissions where capability_sha256=encode(sha256(convert_to('"+cap.capability+"','UTF8')),'hex')");
+      assert.match(aid,/^[a-f0-9-]{36}$/);
+      const events=JSON.parse(owner("select jsonb_agg(to_jsonb(e)) from marketing_v2_private.measurement_events e where admission_id='"+aid+"'"));
+      assert.equal(events.length,2);assert.ok(events.every(e=>e.impression_id===events.find(x=>x.event_name===imp.event).event_id));
+      assert.equal(owner("select count(*) from marketing_v2_private.guest_measurement_receipts where admission_id='"+aid+"'"),"1");
+      assert.equal((await post({action:"withdraw",capability:cap.capability})).status,200);
+      assert.equal((await post({capability:cap.capability,event:"partner_promotion_terms_click"})).status,404);
+      assert.equal(owner("select (withdrawn_at is not null)::text from marketing_v2_private.guest_measurement_receipts where admission_id='"+aid+"'"),"true");
+      assert.equal((await guestInvoke()).status,200,"display independent");
+      assert.equal(Number(owner("select count(*) from marketing_v2_private.measurement_events")),Number(before)+2);
+      assert.ok((await anon.rpc("marketing_record_guest_measurement",{p_country:"XY",p_path:path,p_meta:{},p_capability:cap.capability,p_event:imp.event})).error);
+      assert.equal(owner("select has_table_privilege('service_role','marketing_v2_private.guest_measurement_admissions','SELECT')::text"),"false");
+      const report=JSON.parse(owner("select coalesce(jsonb_agg(to_jsonb(r)),'[]') from marketing_v2_private.report_measurement(clock_timestamp()-interval '1 hour',clock_timestamp()) r"));
+      assert.ok(report.some(r=>r.campaign_id===cid&&r.placement==="promotion_directory"&&r.impressions>=1&&r.qualified_clicks>=1));
+      console.log("PASS: B06 guest optional consent, exact notice, late click, dedup, receipt and withdrawal through signed Pages/Edge/SQL");
+      // Rollback-only pressure, using the signed selection's actual RPC metadata.
+      assert.ok(lastGuestIssueArgs?.p_meta);
+      const gq=v=>"'"+String(v).replaceAll("'","''")+"'";
+      const pressureScope=randomUUID();
+      const guestIssueSql="marketing_v2_private.issue_guest_measurement("+[lastGuestIssueArgs.p_country,lastGuestIssueArgs.p_path].map(gq).join(",")+","+gq(JSON.stringify(lastGuestIssueArgs.p_meta))+"::jsonb,"+[pressureScope,gn.version,gn.sha256].map(gq).join(",")+")";
+      const guestPressure=(count,perScope)=>{
+       const rate=perScope?"encode(sha256(convert_to(jsonb_build_array('guest-v1',"+gq(pressureScope)+"::uuid,bucket)::text,'UTF8')),'hex')":"encode(sha256(convert_to(gen_random_uuid()::text,'UTF8')),'hex')";
+       return owner("begin;with instant as (select clock_timestamp() ts),buckets as (select ts,floor(extract(epoch from ts)/60)::bigint+delta bucket from instant cross join generate_series(0,1) delta) insert into marketing_v2_private.publisher_measurement_admissions(id,binding_sha256,scope_sha256,rate_bucket,rate_sha256,storage_epoch,issued_at,expires_at,retain_until) select gen_random_uuid(),repeat('a',64),encode(sha256(convert_to(gen_random_uuid()::text,'UTF8')),'hex'),bucket,"+rate+",gen_random_uuid(),ts,ts+interval '10 seconds',ts+interval '30 seconds' from buckets cross join generate_series(1,"+count+");select ("+guestIssueSql+" is null)::text;rollback;");
+      };
+      assert.equal(guestPressure(24,true),"true","guest scope rate ceiling");
+      assert.equal(guestPressure(120,false),"true","shared reservation ceiling");
+      const freshResponse=await post({...grantBody,scope:randomUUID()});assert.equal(freshResponse.status,200,"admission resumes without synthetic pressure");
+      const freshCap=await freshResponse.json();
+      const expiredResponse=await post({...grantBody,scope:randomUUID()});assert.equal(expiredResponse.status,200);
+      const expiredCap=await expiredResponse.json();
+      const admissionWhere=c=>" where capability_sha256=encode(sha256(convert_to("+gq(c)+",'UTF8')),'hex')";
+      const expiredId=owner("select id from marketing_v2_private.guest_measurement_admissions"+admissionWhere(expiredCap.capability));
+      const freshId=owner("select id from marketing_v2_private.guest_measurement_admissions"+admissionWhere(freshCap.capability));
+      assert.match(expiredId,/^[a-f0-9-]{36}$/);assert.match(freshId,/^[a-f0-9-]{36}$/);
+      // Age only synthetic rows, not the policy limits.
+      owner("update marketing_v2_private.guest_measurement_admissions set issued_at=now()-interval '6 minutes',expires_at=now()-interval '1 minute'"+admissionWhere(expiredCap.capability));
+      assert.equal((await post({capability:expiredCap.capability,event:imp.event})).status,404,"expired capability before purge");
+      assert.equal(owner("select count(*) from marketing_v2_private.measurement_events where admission_id="+gq(expiredId)),"0");
+      assert.ok(Number(owner("select marketing_v2_private.purge_guest_measurement(500,false)"))>=1);
+      assert.equal(owner("select count(*) from marketing_v2_private.guest_measurement_admissions where id="+gq(expiredId)),"0");
+      assert.equal(owner("select count(*) from marketing_v2_private.guest_measurement_admissions where id="+gq(freshId)),"1");
+      assert.equal(owner("select count(*) from marketing_v2_private.guest_measurement_receipts where admission_id="+gq(aid)),"1");
+      console.log("PASS: B06 guest shared rate reservations, expired capability denial and bounded admission purge");
+      const expiredReceipt=randomUUID(),freshReceipt=randomUUID();
+      const receiptResult=owner("begin;insert into marketing_v2_private.guest_measurement_receipts(admission_id,notice_version,notice_sha256,granted_at,retain_until) values ("+gq(expiredReceipt)+","+gq(gn.version)+","+gq(gn.sha256)+",now()-interval '31 days',now()-interval '2 days'),("+gq(freshReceipt)+","+gq(gn.version)+","+gq(gn.sha256)+",now(),now()+interval '1 day');select marketing_v2_private.run_publisher_retention();select count(*) from marketing_v2_private.guest_measurement_receipts where admission_id="+gq(expiredReceipt)+";select count(*) from marketing_v2_private.guest_measurement_receipts where admission_id="+gq(freshReceipt)+";rollback;").split("\n");
+      assert.ok(JSON.parse(receiptResult[0]).guestReceipts>=1);assert.equal(receiptResult[1],"0");assert.equal(receiptResult[2],"1");
+      console.log("PASS: B06 unified retention purges expired guest receipt and preserves fresh receipt");
+      await runProjectionBrowserQA({publisher:{contextual:true,guestMeasurement:true,events:()=>JSON.parse(owner("select coalesce(jsonb_agg(e.event_name order by e.occurred_at),'[]'::jsonb) from marketing_v2_private.measurement_events e join marketing_v2_private.guest_measurement_receipts r on r.admission_id=e.admission_id where r.admission_id<>'"+aid+"'"))},protectedTransport:async req=>{
+       const u=new URL(req.url);assert.equal(req.headers.get("authorization"),null);assert.equal(req.headers.get("x-sharkania-contextual"),"1");
+       assert.equal(u.searchParams.get("path"),path);
+       return guestInvoke(u.pathname.split("/api/marketing-v2/")[1],"XY",true,u.searchParams.get("device"),true,false,req.method==="POST"?await req.json():undefined,req.headers.get("user-agent")??"",transferHeaders(req));
+      }});
+     }finally{
+      owner("delete from marketing_v2_private.measurement_events where admission_id in (select id from marketing_v2_private.guest_measurement_admissions);delete from marketing_v2_private.publisher_measurement_admissions where id in (select id from marketing_v2_private.guest_measurement_admissions);delete from marketing_v2_private.guest_measurement_receipts;delete from marketing_v2_private.guest_measurement_admissions;update marketing_v2_private.guest_measurement_policy set enabled=false");
+      guestMeasurementLive=false;
+     }
+    }finally{guestProbe=false;contextualLive=false;tamper=false;owner("update marketing_v2_private.measurement_storage_control set enabled=false;update public.marketing_market_permissions set advertising='allowed'"+where+";update marketing_v2_private.publication_control set emergency_off=false");}
+
    }finally{
     if(restoredAsset)ok(await svc.storage.from("marketing-v2-drafts").remove([restoredPath]));
     owner("delete from marketing_v2_private.article_editorial_rules where article_id='"+articleId+"'; delete from public.marketing_assignments where id in ('"+newAssignment+"','"+overrideAssignment+"'); delete from public.blog_posts where id='"+articleId+"'; update public.marketing_placements set enabled="+restorePlacement+" where key='article_end'; update public.marketing_assignments set explicit_device_selection=false,desktop_creative_id=null,mobile_creative_id=null"+assignmentWhere+"; "+clearEditorial);

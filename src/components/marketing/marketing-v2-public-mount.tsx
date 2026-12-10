@@ -32,9 +32,11 @@ export function MarketingV2PublicMount({mode,transportEnabled,children}:{mode:un
   });
   return ()=>{active=false;subscription.unsubscribe();media.removeEventListener("change",changed);window.removeEventListener("sharkania-age-declared",declaration);window.removeEventListener("storage",declaration);};
  },[allowed]);
- const client=useMemo(()=>createIsolatedProtectedPreviewClient(request=>fetch(request),()=>identity.token,()=>declared,true),[identity.token,declared]);
+ const contextual=import.meta.env.VITE_MARKETING_V2_CONTEXTUAL==="true";
+ const guestMeasurement=contextual&&import.meta.env.VITE_MARKETING_V2_GUEST_MEASUREMENT==="true"&&!identity.token;
+ const client=useMemo(()=>createIsolatedProtectedPreviewClient(request=>fetch(request),()=>identity.token,()=>declared,true,contextual,guestMeasurement),[identity.token,declared,contextual,guestMeasurement]);
  // Invalidate projection immediately on session changes without remounting routes.
  // The provider owns cancellation, expiry and object URL cleanup.
  return <MarketingV2PagePreview scopeKey={String(identity.revision)} path={pathname} device={device}
-  mode={allowed&&identity.token&&declared?"v2":"off"} loadPage={client.loadPage} loadAsset={client.loadAsset} recordEvent={client.recordEvent}>{children}</MarketingV2PagePreview>;
+  mode={allowed&&(identity.token||contextual)&&declared?"v2":"off"} loadPage={client.loadPage} renewPage={contextual?client.renewPage:undefined} loadAsset={client.loadAsset} recordEvent={client.recordEvent} guestMeasurement={guestMeasurement?client:undefined}>{children}</MarketingV2PagePreview>;
 }
