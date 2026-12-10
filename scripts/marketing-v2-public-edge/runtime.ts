@@ -129,6 +129,13 @@ export function createPublisherEdgeHandler(config:Config,transport:typeof fetch=
   if(c.action==="asset"&&c.creative){
    const result=await asset(c.path,c.device,handle,c.creative,signal);
    if(!result||result.mime!=="image/png"||!current())return deny();
+   // The private asset gate has already downloaded, verified and reauthorized these exact bytes.
+   // A browser digest is only a transfer hint, never evidence of eligibility.
+   if(c.assetSha256){
+    const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new Uint8Array(result.bytes).buffer)),b=>b.toString(16).padStart(2,"0")).join("");
+    if(!current())return deny();
+    if(digest===c.assetSha256)return new Response(null,{status:204,headers:{...headers,"x-sharkania-asset-sha256":digest}});
+   }
    return new Response(new Uint8Array(result.bytes).buffer,{headers:{...headers,"content-type":"image/png"}});
   }
   if(c.action!=="page"&&c.action!=="event"&&c.action!=="grant")return deny();
@@ -177,7 +184,8 @@ export function createPublisherEdgeHandler(config:Config,transport:typeof fetch=
    const a=args(p);
    if(a&&measured&&current()){
     try{
-     const deadline=Math.min(projectionEnd,Date.parse(measured.validUntil));
+     // The fresh projection/evidence gates issue only now; SQL independently bounds the capability by live consent/session and 5 minutes.
+     const deadline=Math.min(Date.now()+300000,identity?.expiresAt??0);
      const {data,error}=await rpc("marketing_issue_publisher_measurement",{...a,p_scope:scope,p_deadline:new Date(deadline).toISOString()},signal);
      if(!error&&record(data)&&typeof data.capability==="string"&&UUID.test(data.capability)&&typeof data.expiresAt==="string"&&Date.parse(data.expiresAt)>Date.now()&&Date.parse(data.expiresAt)<=deadline)
       measurement={capability:data.capability,expiresAt:data.expiresAt};

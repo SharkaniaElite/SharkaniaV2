@@ -8,11 +8,11 @@ import type {Device,PlacementKey} from "../../lib/marketing-v2/core";
 import type {PreviewProjection,PreviewPiece} from "../../lib/marketing-v2/protected-preview-client";
 import {isolatedSurfacePolicy} from "../../lib/marketing-v2/surface-policy";
 import type {PublicationMode} from "../../lib/marketing-v2/surface-policy";
-type RenderPiece={piece:PreviewPiece;url:string;emit?:(event:EventName)=>void};
+type RenderPiece={piece:PreviewPiece;url:string;blob:Blob;emit?:(event:EventName)=>void};
 type View={key:string;deadline:number;pieces:RenderPiece[]};
 type GuestAPI={grantGuest:(path:string,device:Device,id:string,scope:string,version:string,digest:string,signal:AbortSignal)=>Promise<{capability:string;expiresAt:string}|null>;recordGuest:(path:string,device:Device,id:string,capability:string,event:EventName,signal:AbortSignal)=>Promise<boolean>;withdrawGuest:(path:string,device:Device,id:string,capability:string,signal:AbortSignal)=>Promise<boolean>};
 type GuestScope={api:GuestAPI;path:string;device:Device};
-type Props={guestMeasurement?:GuestAPI;path:string;device:Device;mode:PublicationMode;scopeKey?:string;loadPage:(path:string,device:Device,signal:AbortSignal)=>Promise<PreviewProjection>;renewPage?:(path:string,device:Device,signal:AbortSignal)=>Promise<PreviewProjection>;loadAsset:(path:string,device:Device,id:string,signal:AbortSignal)=>Promise<Blob|null>;recordEvent?:(path:string,device:Device,id:string,capability:string,event:EventName,signal:AbortSignal)=>Promise<boolean>;children:ReactNode};
+type Props={guestMeasurement?:GuestAPI;path:string;device:Device;mode:PublicationMode;scopeKey?:string;loadPage:(path:string,device:Device,signal:AbortSignal)=>Promise<PreviewProjection>;renewPage?:(path:string,device:Device,signal:AbortSignal)=>Promise<PreviewProjection>;loadAsset:(path:string,device:Device,id:string,signal:AbortSignal,prior?:Blob)=>Promise<Blob|null>;recordEvent?:(path:string,device:Device,id:string,capability:string,event:EventName,signal:AbortSignal)=>Promise<boolean>;children:ReactNode};
 const Slots=createContext<(placement:PlacementKey)=>ReactNode>(()=>null);
 const allowedMime=new Set(["image/png","image/jpeg","image/webp"]);
 /** Isolated preview only. One shared page request; no active links or direct Storage URLs. */
@@ -21,9 +21,10 @@ export function MarketingV2PagePreview({path,device,mode,scopeKey="",loadPage,re
  const [view,setView]=useState<View|null>(null);
  useEffect(()=>{
   const abort=new AbortController(),urls=new Set<string>();
+  let activePieces=new Map<string,RenderPiece>();
   let timer:ReturnType<typeof setTimeout>|undefined,renewTimer:ReturnType<typeof setTimeout>|undefined,deadline=0,disposed=false,busy=false,nextRenewAt=0;
   const clearTimers=()=>{if(timer!==undefined)clearTimeout(timer);if(renewTimer!==undefined)clearTimeout(renewTimer);};
-  const clear=()=>{clearTimers();for(const url of urls)URL.revokeObjectURL(url);urls.clear();deadline=0;if(!disposed)setView(null);};
+  const clear=()=>{clearTimers();for(const url of urls)URL.revokeObjectURL(url);urls.clear();activePieces.clear();deadline=0;if(!disposed)setView(null);};
   const expired=()=>{if(deadline&&Date.now()>=deadline){if(!renewPage)abort.abort();clear();}};
   const visibility=()=>{expired();if(renewPage&&!disposed&&!busy&&document.visibilityState==="visible"&&(!deadline||deadline-Date.now()<5000))void load(true);};
   setView(null);
@@ -46,15 +47,19 @@ export function MarketingV2PagePreview({path,device,mode,scopeKey="",loadPage,re
     if(!data.pieces.length)return;
     const loadOne=async(piece:PreviewPiece)=>{
      try{
-      const blob=await loadAsset(path,device,piece.creativeId,abort.signal);
+      const prior=renew?activePieces.get(piece.creativeId):undefined;
+      const blob=await loadAsset(path,device,piece.creativeId,abort.signal,prior?.blob);
       if(abort.signal.aborted||Date.now()>=nextDeadline||!blob||!allowedMime.has(blob.type)||blob.size<1||blob.size>2097152)return null;
-      const url=URL.createObjectURL(blob);nextUrls.add(url);
+      const sameBlob=prior?.blob===blob;
+      const url=sameBlob&&prior&&urls.has(prior.url)?prior.url:URL.createObjectURL(blob);nextUrls.add(url);
+      const withoutMeasurement=(p:PreviewPiece)=>JSON.stringify({...p,measurement:undefined});
+      const retainedEmit=sameBlob&&prior&&withoutMeasurement(prior.piece)===withoutMeasurement(piece)?prior.emit:undefined;
       const m=piece.measurement,seen=new Set<EventName>();
       const emit=m&&recordEvent? (event:EventName)=>{
-       if(abort.signal.aborted||disposed||Date.now()>=Math.min(nextDeadline,Date.parse(m.expiresAt))||seen.has(event)||document.visibilityState!=="visible"||navigator.webdriver||/bot|crawl|spider|headless|phantomjs/i.test(navigator.userAgent))return;
+       if(abort.signal.aborted||disposed||!deadline||Date.now()>=Math.min(deadline,Date.parse(m.expiresAt))||seen.has(event)||document.visibilityState!=="visible"||navigator.webdriver||/bot|crawl|spider|headless|phantomjs/i.test(navigator.userAgent))return;
        seen.add(event);void recordEvent(path,device,piece.creativeId,m.capability,event,abort.signal).catch(()=>{});
       }:undefined;
-      return {piece,url,...(emit?{emit}:{})};
+      return {piece,url,blob,...(emit||retainedEmit?{emit:emit??retainedEmit}:{})};
      }catch{return null;}
     };
     const loaded:(RenderPiece|null)[]=[];
@@ -65,7 +70,8 @@ export function MarketingV2PagePreview({path,device,mode,scopeKey="",loadPage,re
     }
     if(abort.signal.aborted||Date.now()>=nextDeadline)return;
     const selected=loaded.filter((p):p is RenderPiece=>p!==null);if(!selected.length)return;
-    clearTimers();for(const url of urls)URL.revokeObjectURL(url);urls.clear();for(const url of nextUrls)urls.add(url);
+    clearTimers();for(const url of urls)if(!nextUrls.has(url))URL.revokeObjectURL(url);urls.clear();for(const url of nextUrls)urls.add(url);
+    activePieces=new Map(selected.map(p=>[p.piece.creativeId,p]));
     adopted=true;deadline=nextDeadline;
     setView({key,deadline,pieces:selected});
     timer=setTimeout(()=>{if(!renewPage)abort.abort();clear();},Math.max(0,deadline-Date.now()));
@@ -73,10 +79,10 @@ export function MarketingV2PagePreview({path,device,mode,scopeKey="",loadPage,re
     // Never keep stale content beyond the existing server-issued authorization deadline.
     if(renewPage)renewTimer=setTimeout(()=>void load(true),Math.max(3000,deadline-Date.now()-5000));
    }catch{/* failed revalidation must not retain stale display */}
-   finally{busy=false;if(!adopted){for(const url of nextUrls)URL.revokeObjectURL(url);if(!disposed&&!abort.signal.aborted)clear();}}
+   finally{busy=false;if(!adopted){for(const url of nextUrls)if(!urls.has(url))URL.revokeObjectURL(url);if(!disposed&&!abort.signal.aborted)clear();}}
   }
   void load();
-  return ()=>{disposed=true;abort.abort();clearTimers();for(const url of urls)URL.revokeObjectURL(url);urls.clear();document.removeEventListener("visibilitychange",visibility);};
+  return ()=>{disposed=true;abort.abort();clearTimers();for(const url of urls)URL.revokeObjectURL(url);urls.clear();activePieces.clear();document.removeEventListener("visibilitychange",visibility);};
  },[key,path,device,mode,loadPage,renewPage,loadAsset,recordEvent]);
  const pieces=view?.key===key&&view.deadline>Date.now()&&mode==="v2"?view.pieces:[];
  return <Slots.Provider value={placement=>renderPreviewSlot(pieces,placement,key,guestMeasurement?{api:guestMeasurement,path,device}:undefined)}>{children}</Slots.Provider>;

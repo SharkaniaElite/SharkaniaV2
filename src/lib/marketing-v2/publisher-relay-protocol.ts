@@ -6,7 +6,7 @@ const JWT=/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 export type PublisherEvent="partner_promotion_impression"|"partner_promotion_click"|"partner_promotion_terms_click";
 export function publisherEvent(v:unknown):v is PublisherEvent{return v==="partner_promotion_impression"||v==="partner_promotion_click"||v==="partner_promotion_terms_click";}
 export type PublisherCommand={issued:number;country:string;path:string;device:"desktop"|"mobile";declaredAge:18;networkRisk:"unknown";measurementAllowed:boolean;contextual?:true}&
- ({action:"page";creative:null}|{action:"asset";creative:string}|{action:"event";creative:string;capability:string;event:PublisherEvent}|{action:"grant";creative:string;scope:string;version:string;noticeSha256:string}|{action:"withdraw";creative:string;capability:string});
+ ({action:"page";creative:null}|{action:"asset";creative:string;assetSha256?:string}|{action:"event";creative:string;capability:string;event:PublisherEvent}|{action:"grant";creative:string;scope:string;version:string;noticeSha256:string}|{action:"withdraw";creative:string;capability:string});
 export function publisherToken(v:unknown):v is string{return typeof v==="string"&&v.length<=8185&&JWT.test(v);}
 export function publisherCountry(v:unknown):v is string{return typeof v==="string"&&/^[A-Z]{2}$/.test(v)&&v!=="XX"&&v!=="ZZ";}
 export function publisherCommand(v:unknown,now=Date.now()):v is PublisherCommand{
@@ -16,7 +16,9 @@ export function publisherCommand(v:unknown,now=Date.now()):v is PublisherCommand
  const consentAction=x.action==="grant"||x.action==="withdraw";
  if(Object.prototype.hasOwnProperty.call(x,"contextual")&&!contextual||consentAction&&!contextual||contextual&&x.measurementAllowed!==(x.action==="event"||consentAction))return false;
  const base="action,country,creative,declaredAge,device,issued,measurementAllowed,networkRisk,path";
- const expected=x.action==="event"?"action,capability,country,creative,declaredAge,device,event,issued,measurementAllowed,networkRisk,path":x.action==="grant"?"action,country,creative,declaredAge,device,issued,measurementAllowed,networkRisk,noticeSha256,path,scope,version":x.action==="withdraw"?"action,capability,country,creative,declaredAge,device,issued,measurementAllowed,networkRisk,path":base;
+ const assetDigest=Object.prototype.hasOwnProperty.call(x,"assetSha256");
+ if(assetDigest&&(x.action!=="asset"||typeof x.assetSha256!=="string"||!/^[a-f0-9]{64}$/.test(x.assetSha256)))return false;
+ const expected=assetDigest?"action,assetSha256,country,creative,declaredAge,device,issued,measurementAllowed,networkRisk,path":x.action==="event"?"action,capability,country,creative,declaredAge,device,event,issued,measurementAllowed,networkRisk,path":x.action==="grant"?"action,country,creative,declaredAge,device,issued,measurementAllowed,networkRisk,noticeSha256,path,scope,version":x.action==="withdraw"?"action,capability,country,creative,declaredAge,device,issued,measurementAllowed,networkRisk,path":base;
  return Object.keys(x).filter(k=>k!=="contextual").sort().join(",")===expected&&typeof x.measurementAllowed==="boolean"&&
  typeof x.issued==="number"&&Number.isSafeInteger(x.issued)&&x.issued<=now&&x.issued>now-5000&&
  publisherCountry(x.country)&&(x.path==="/"||x.path==="/promociones"||typeof x.path==="string"&&x.path.length<=512&&/^\/(?:noticias|blog)\/[a-z0-9]+(?:-[a-z0-9]+)*$/.test(x.path))&&(x.device==="desktop"||x.device==="mobile")&&

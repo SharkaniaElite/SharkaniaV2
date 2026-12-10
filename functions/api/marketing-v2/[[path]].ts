@@ -42,15 +42,15 @@ type PublicRuntime<H> = {
     validUntil: string | null; legacyFallback: false;
   }>;
   event?: (path:string,device:"desktop"|"mobile",handle:H,id:string,capability:string,event:PublicEvent,signal:AbortSignal)=>Promise<boolean>;
-  asset: (path: string, device: "desktop" | "mobile", handle: H, id: string, signal: AbortSignal) => Promise<{
-    bytes: Uint8Array; mime: string;
+  asset: (path: string, device: "desktop" | "mobile", handle: H, id: string, signal: AbortSignal, digest?:string) => Promise<{
+    bytes?: Uint8Array; unchanged?:string; mime: string;
   } | null>;
 };
 const PUBLIC_PAGE = "/api/marketing-v2/page";
 const PUBLIC_ASSET = "/api/marketing-v2/asset/";
 const PUBLIC_EVENT="/api/marketing-v2/event/";
 const publicPath = (path: string) => path === PUBLIC_PAGE || path.startsWith(PUBLIC_ASSET)||path.startsWith(PUBLIC_EVENT);
-const publicHeaders = { ...headers, vary: "Authorization, X-Sharkania-Contextual, X-Sharkania-Age-Declaration", "cross-origin-resource-policy": "same-origin" };
+const publicHeaders = { ...headers, vary: "Authorization, X-Sharkania-Contextual, X-Sharkania-Age-Declaration, X-Sharkania-Asset-Sha256, X-Sharkania-Renewal", "cross-origin-resource-policy": "same-origin" };
 const publicDenied = () => new Response(JSON.stringify({error:"not_available"}), {status:404,headers:publicHeaders});
 const idPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const safeText = (value: unknown, max: number): value is string => typeof value === "string" && value.trim().length > 0 && value.length <= max;
@@ -68,6 +68,9 @@ export async function handleProtectedPublicRequest<H>(request: Request, runtime?
       (origin !== null && origin !== ORIGIN) || (site !== null && site !== "same-origin")) return publicDenied();
   const id = u.pathname === PUBLIC_PAGE ? null : u.pathname.slice(eventRoute?PUBLIC_EVENT.length:PUBLIC_ASSET.length);
   if (id !== null && !idPattern.test(id)) return publicDenied();
+  const digest=request.headers.get("x-sharkania-asset-sha256"),renewal=request.headers.get("x-sharkania-renewal");
+  if(digest!==null&&(runtime.mode!=="publisher"||id===null||eventRoute||!/^[a-f0-9]{64}$/.test(digest)))return publicDenied();
+  if(renewal!==null&&(runtime.mode!=="publisher"||id!==null||renewal!=="1"))return publicDenied();
   const keys = [...u.searchParams.keys()];
   const path = u.searchParams.get("path"), device = u.searchParams.get("device");
   if (keys.length !== 2 || u.searchParams.getAll("path").length !== 1 || u.searchParams.getAll("device").length !== 1 ||
@@ -112,8 +115,10 @@ export async function handleProtectedPublicRequest<H>(request: Request, runtime?
         return accepted===true&&current()?new Response('{"accepted":true}',{headers:publicHeaders}):publicDenied();
       }
       if (id !== null) {
-        const asset = await runtime.asset(path,device,handle,id,signal);
-        if (!asset || !current() || asset.mime !== "image/png" || !(asset.bytes instanceof Uint8Array) ||
+        const asset = await runtime.asset(path,device,handle,id,signal,digest??undefined);
+        if (!asset || !current() || asset.mime !== "image/png") return publicDenied();
+        if(asset.unchanged!==undefined)return digest!==null&&asset.unchanged===digest&&asset.bytes===undefined?new Response(null,{status:204,headers:{...publicHeaders,"x-sharkania-asset-sha256":digest}}):publicDenied();
+        if (!(asset.bytes instanceof Uint8Array) ||
             asset.bytes.byteLength < 1 || asset.bytes.byteLength > 2097152) return publicDenied();
         return new Response(new Uint8Array(asset.bytes).buffer,{headers:{...publicHeaders,"content-type":"image/png","content-length":String(asset.bytes.byteLength)}});
       }
@@ -138,7 +143,7 @@ export async function handleProtectedPublicRequest<H>(request: Request, runtime?
         }
         if(contextual&&p.measurement!==undefined)return publicDenied();
         const m=p.measurement;
-        const measurement=runtime.mode==="publisher"&&m&&typeof m.capability==="string"&&idPattern.test(m.capability)&&typeof m.expiresAt==="string"&&Date.parse(m.expiresAt)>Date.now()&&Date.parse(m.expiresAt)<=end?{capability:m.capability,expiresAt:m.expiresAt}:undefined;
+        const measurement=runtime.mode==="publisher"&&m&&typeof m.capability==="string"&&idPattern.test(m.capability)&&typeof m.expiresAt==="string"&&Date.parse(m.expiresAt)>Date.now()&&Date.parse(m.expiresAt)<=Date.now()+300000&&renewal===null?{capability:m.capability,expiresAt:m.expiresAt}:undefined;
         seen.add(p.creativeId);
         pieces.push({placement:p.placement,campaignId:p.campaignId,partnerId:p.partnerId,creativeId:p.creativeId,
           title:p.title,disclosure:p.disclosure,...(commercial?{commercial}:{}),...(measurement?{measurement}:{}),image:{src:PUBLIC_ASSET+p.creativeId+"?"+new URLSearchParams({path,device}),width:p.image.width,height:p.image.height,alt:p.image.alt}});

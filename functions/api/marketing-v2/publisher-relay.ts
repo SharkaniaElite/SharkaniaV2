@@ -14,17 +14,20 @@ export function createPublisherRelay(request:EdgeRequest,env:Env,transport:typeo
  if(!enabled()||!publisherCountry(country)||request.headers.get("x-sharkania-age-declaration")!=="18")return undefined;
  const ua=request.headers.get("user-agent")??"";
  // Only exclude positively observed automation indicators; this is not verified human identity.
+ const renewal=request.headers.get("x-sharkania-renewal")==="1";
  const guestMeasurement=contextual&&env.MARKETING_V2_GUEST_MEASUREMENT_ENABLED==="true";
  const humanSignal=ua.length>0&&ua.length<=512&&!/bot|crawl|spider|headless|phantomjs|curl|wget|python-requests/i.test(ua)&&request.cf?.botManagement?.verifiedBot!==true;
- const send=async(action:"page"|"asset"|"event"|"grant"|"withdraw",path:string,device:"desktop"|"mobile",token:string,creative:string|null,signal:AbortSignal,event?:{capability:string;event?:PublisherEvent}|{scope:string;version:string;noticeSha256:string})=>{
+ const send=async(action:"page"|"asset"|"event"|"grant"|"withdraw",path:string,device:"desktop"|"mobile",token:string,creative:string|null,signal:AbortSignal,event?:{capability:string;event?:PublisherEvent}|{scope:string;version:string;noticeSha256:string},assetSha256?:string)=>{
   const write=action==="event"||action==="grant"||action==="withdraw";
   if(!enabled()||signal.aborted||!publisherToken(token)||contextual&&(token!==apiKey||write&&(!guestMeasurement||action!=="withdraw"&&!humanSignal))||!contextual&&(action==="grant"||action==="withdraw"))return null;
-  const measurementAllowed=contextual?write:humanSignal;
-  const command={issued:Date.now(),country,path,device,action,creative,declaredAge:18,networkRisk:"unknown",measurementAllowed,...(contextual?{contextual:true as const}:{}),...(event??{})};
+  const measurementAllowed=contextual?write:humanSignal&&!(action==="page"&&renewal);
+  const command={issued:Date.now(),country,path,device,action,creative,declaredAge:18,networkRisk:"unknown",measurementAllowed,...(contextual?{contextual:true as const}:{}),...(event??{}),...(assetSha256?{assetSha256}:{})};
   if(!publisherCommand(command))return null;
   const body=JSON.stringify(command),signature=await signPublisherRelay(secret,body,token);
   const res=await transport(PUBLISHER_ORIGIN+PUBLISHER_EDGE_PATH,{method:"POST",headers:{apikey:apiKey,Authorization:"Bearer "+token,"Content-Type":"application/json","x-sharkania-relay-signature":signature},body,signal,redirect:"error",cache:"no-store"});
-  if(!res.ok||res.redirected||signal.aborted||res.headers.get("cache-control")!=="private, no-store, max-age=0"||!res.body)return null;
+  if(!res.ok||res.redirected||signal.aborted||res.headers.get("cache-control")!=="private, no-store, max-age=0" )return null;
+  if(res.status===204)return action==="asset"&&assetSha256&&res.headers.get("x-sharkania-asset-sha256")===assetSha256&&!res.body?{unchanged:assetSha256}:null;
+  if(!res.body)return null;
   const limit=action==="asset"?2097152:65536;
   const mime=res.headers.get("content-type")?.split(";")[0]?.trim();
   if(mime!==(action==="asset"?"image/png":"application/json"))return null;
@@ -49,9 +52,9 @@ export function createPublisherRelay(request:EdgeRequest,env:Env,transport:typeo
   },
   grantGuest:async(path:string,device:"desktop"|"mobile",token:string,id:string,scope:string,version:string,noticeSha256:string,signal:AbortSignal)=>send("grant",path,device,token,id,signal,{scope,version,noticeSha256}),
   withdrawGuest:async(path:string,device:"desktop"|"mobile",token:string,id:string,capability:string,signal:AbortSignal)=>{const r=await send("withdraw",path,device,token,id,signal,{capability});return r?.accepted===true;},
-  asset:async(path:string,device:"desktop"|"mobile",token:string,id:string,signal:AbortSignal)=>{
-   const bytes=await send("asset",path,device,token,id,signal);
-   return bytes instanceof Uint8Array?{bytes,mime:"image/png"}:null;
+  asset:async(path:string,device:"desktop"|"mobile",token:string,id:string,signal:AbortSignal,digest?:string)=>{
+   const result=await send("asset",path,device,token,id,signal,undefined,digest);
+   return result instanceof Uint8Array?{bytes:result,mime:"image/png"}:digest&&result?.unchanged===digest?{unchanged:digest,mime:"image/png"}:null;
   }
  };
 }
