@@ -10,7 +10,7 @@ const load=async(path,imports={})=>{
 const root="src/lib/marketing-v2/";
 const core=await load(root+"core.ts"),routes=await load(root+"page-routes.ts");
 const {createIsolatedProtectedPreviewClient}=await import(await load(root+"protected-preview-client.ts",{core,"page-routes":routes}));
-const {handleProtectedPublicRequest,onRequest}=await import(await load("functions/api/marketing-v2/[[path]].ts"));
+const {handleProtectedPublicRequest,onRequest,publisherPageDiagnosticGate}=await import(await load("functions/api/marketing-v2/[[path]].ts"));
 const ids=["00000000-0000-4000-8000-000000000001","00000000-0000-4000-8000-000000000002","00000000-0000-4000-8000-000000000003"];
 const token="fixture.only.token",signal=()=>new AbortController().signal;
 function fixture(){
@@ -85,4 +85,25 @@ test("publisher reuses only freshly confirmed identical bytes, including browser
  malicious=true;assert.equal(await client.loadAsset("/","desktop",ids[2],signal(),a),null);malicious=false;
  changed=true;const b=await client.loadAsset("/","desktop",ids[2],signal(),a);assert.ok(b&&b!==a&&b.size===9);
  f.disable();assert.equal(await client.loadAsset("/","desktop",ids[2],signal(),a),null);
+});
+
+test("B06 server diagnostic classifies only fixed gate codes and public denial is unchanged",async()=>{
+ const req=new Request("https://sharkania.com/api/marketing-v2/page?path=%2F&device=mobile",{headers:{"x-sharkania-contextual":"1","x-sharkania-age-declaration":"18","sec-fetch-site":"same-origin"}});
+ Object.defineProperty(req,"cf",{value:{country:"CL"}});
+ const env={MARKETING_V2_PUBLIC_ENABLED:"true",MARKETING_V2_CONTEXTUAL_ENABLED:"true",SUPABASE_URL:"https://nhpjzywfzljtlqaigzed.supabase.co",SUPABASE_ANON_KEY:"fixture.only.token",MARKETING_V2_PUBLIC_RELAY_SECRET_HEX:"a".repeat(64)};
+ for(const [patch,code] of [[{MARKETING_V2_PUBLIC_ENABLED:"false"},"PUBLIC_DISABLED"],[{MARKETING_V2_CONTEXTUAL_ENABLED:"false"},"CONTEXTUAL_DISABLED"],[{SUPABASE_ANON_KEY:"sb_publishable_fixture"},"ANON_KEY_FORMAT"],[{SUPABASE_URL:"https://wrong.example"},"PROJECT_URL"],[{MARKETING_V2_PUBLIC_RELAY_SECRET_HEX:"not-a-key"},"RELAY_KEY_FORMAT"],[{},"RELAY_INIT"]]){
+  assert.equal(publisherPageDiagnosticGate(req,{...env,...patch}),code);
+ }
+ const unknown=new Request(req);
+ assert.equal(publisherPageDiagnosticGate(unknown,env),"COUNTRY_UNAVAILABLE");
+ const original=console.warn;const messages=[];
+ try{
+  console.warn=(...args)=>messages.push(args);
+  const denied=await onRequest({request:req,env:{...env,MARKETING_V2_PUBLIC_ENABLED:"false"}});
+  assert.equal(denied.status,404);
+  assert.equal(await denied.text(),'{"error":"not_available"}');
+  assert.equal(denied.headers.get("cache-control"),"private, no-store, max-age=0");
+  assert.equal(denied.headers.get("cross-origin-resource-policy"),"same-origin");
+  assert.ok(messages.every(x=>x.length===1&&x[0]==="SHARKANIA_B06_DIAG PUBLIC_DISABLED"));
+ }finally{console.warn=original;}
 });
