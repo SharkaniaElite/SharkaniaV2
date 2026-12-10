@@ -26,7 +26,7 @@ export async function runProjectionBrowserQA({resolve,gate,owner,protectedTransp
   vite=await createServer({mode:"development",plugins:[{name:"qa-protected-preview",configureServer(v){
    v.middlewares.use("/__marketing-v2-protected",async(req,res)=>{
     try{
-     const contextual=publisher?.contextual===true&&req.headers["x-sharkania-contextual"]==="1"&&req.headers.authorization===undefined&&req.headers["x-sharkania-age-declaration"]==="18"&&req.method==="GET";
+     const contextual=publisher?.contextual===true&&req.headers["x-sharkania-contextual"]==="1"&&req.headers.authorization===undefined&&req.headers["x-sharkania-age-declaration"]==="18"&&(req.method==="GET"||publisher?.guestMeasurement===true&&req.method==="POST");
      if(process.env.GITHUB_ACTIONS!=="true"||process.env.QA_SUPABASE_URL!=="http://127.0.0.1:54321"||
         req.socket.remoteAddress!=="127.0.0.1"||req.headers.host!=="127.0.0.1:5173"||
         (req.method!=="GET"&&!(publisher&&req.method==="POST"))||(!contextual&&req.headers.authorization!=="Bearer qa."+token+".local")||
@@ -66,6 +66,34 @@ export async function runProjectionBrowserQA({resolve,gate,owner,protectedTransp
   await cdp("Page.enable");await cdp("Runtime.enable");
   await cdp("Page.addScriptToEvaluateOnNewDocument",{source:`window.__QA_PAGE_TOKEN=${JSON.stringify(token)};`});
   await cdp("Emulation.setDeviceMetricsOverride",{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
+  if(publisher?.guestMeasurement===true){
+   const url="http://127.0.0.1:5173/tests/fixtures/marketing-v2-page-browser.html?contextual=1&guestMeasurement=1";
+   const names=()=>publisher.events();
+   const trustedClick=async label=>{
+    const xy=await evaluate('(()=>{const a=[...document.querySelectorAll("[data-marketing-v2-slot] a,[data-marketing-v2-slot] button")].find(e=>e.textContent==='+JSON.stringify(label)+');if(!a)return null;a.scrollIntoView({block:"center"});const r=a.getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+r.height/2}})()');
+    assert.ok(xy);await cdp("Input.dispatchMouseEvent",{type:"mousePressed",...xy,button:"left",clickCount:1});await cdp("Input.dispatchMouseEvent",{type:"mouseReleased",...xy,button:"left",clickCount:1});
+   };
+   await cdp("Network.enable");await cdp("Network.setUserAgentOverride",{userAgent:"Mozilla/5.0 QA Guest Chromium"});
+   await cdp("Page.addScriptToEvaluateOnNewDocument",{source:"Object.defineProperty(navigator,'webdriver',{get:()=>false});"});
+   await cdp("Page.navigate",{url});await imageWidth(720);
+   await evaluate('document.getElementById("qa-publisher-hidden").remove();document.querySelector("[data-marketing-v2-slot] details").open=true');
+   await wait(1300);assert.deepEqual(await names(),[],"no consent, no measurement");
+   await click("Acepto esta medición");await wait(250);assert.deepEqual(await names(),[],"scripted grant denied");
+   await trustedClick("Acepto esta medición");
+   await eventually(()=>evaluate('[...document.querySelectorAll("button")].some(b=>b.textContent==="Retirar autorización")'),"guest grant accepted");
+   await evaluate('document.querySelector("[data-marketing-v2-slot] img").scrollIntoView({block:"center"})');
+   await eventually(async()=>(await names()).includes("partner_promotion_impression"),"guest stored impression",6000);
+   await wait(16000);
+   await trustedClick("Ver promoción");
+   await eventually(async()=>(await names()).includes("partner_promotion_click"),"guest late click",4000);
+   await evaluate('document.querySelector("[data-marketing-v2-slot] details").open=true');
+   await trustedClick("Retirar autorización");
+   await trustedClick("Consultar condiciones");await wait(300);
+   assert.deepEqual(await names(),["partner_promotion_impression","partner_promotion_click"]);
+   assert.equal(await evaluate('document.querySelector("[data-marketing-v2-slot] a")?.getAttribute("href")'),"https://partner.example/piece-only");
+   console.log("PASS: B06 real Chromium guest opt-in, renewal, late click, withdrawal and usable link");
+   return;
+  }
   if(publisher?.contextual===true){
    const url="http://127.0.0.1:5173/tests/fixtures/marketing-v2-page-browser.html?contextual=1";
    await cdp("Page.navigate",{url});await imageWidth(720);

@@ -3,7 +3,7 @@
  * No service role, public activation, uploads, commercial links or telemetry.
  * Deliberately separate from the loopback QA gateway. All public paths fail closed in onRequest.
  */
-type Env = { MARKETING_V2_ADMIN_READ_ENABLED?: string; MARKETING_V2_CONTEXTUAL_ENABLED?: string; MARKETING_V2_PUBLIC_ENABLED?:string; MARKETING_V2_PUBLIC_RELAY_SECRET_HEX?:string; SUPABASE_URL?: string; SUPABASE_ANON_KEY?: string };
+type Env = { MARKETING_V2_ADMIN_READ_ENABLED?: string; MARKETING_V2_CONTEXTUAL_ENABLED?: string; MARKETING_V2_GUEST_MEASUREMENT_ENABLED?: string; MARKETING_V2_PUBLIC_ENABLED?:string; MARKETING_V2_PUBLIC_RELAY_SECRET_HEX?:string; SUPABASE_URL?: string; SUPABASE_ANON_KEY?: string };
 type Context = { request: Request; env: Env };
 const ORIGIN = "https://sharkania.com";
 const BASE = "https://nhpjzywfzljtlqaigzed.supabase.co";
@@ -31,6 +31,9 @@ type PublicEvent="partner_promotion_impression"|"partner_promotion_click"|"partn
 type PublicRuntime<H> = {
   mode: "isolated" | "publisher";
   contextual?: true;
+  guestMeasurement?: boolean;
+  grantGuest?: (path:string,device:"desktop"|"mobile",handle:H,id:string,scope:string,version:string,noticeSha256:string,signal:AbortSignal)=>Promise<unknown>;
+  withdrawGuest?: (path:string,device:"desktop"|"mobile",handle:H,id:string,capability:string,signal:AbortSignal)=>Promise<boolean>;
   enabled: () => boolean;
   resolveSession: (jwt: string, signal: AbortSignal) => Promise<H | null>;
   page: (path: string, device: "desktop" | "mobile", handle: H, signal: AbortSignal) => Promise<{
@@ -72,7 +75,7 @@ export async function handleProtectedPublicRequest<H>(request: Request, runtime?
       (device !== "desktop" && device !== "mobile")) return publicDenied();
   const auth = request.headers.get("authorization") || "";
   const contextual=runtime.mode==="publisher"&&runtime.contextual===true;
-  if(contextual?(eventRoute||auth!==""||request.headers.get("x-sharkania-contextual")!=="1"||request.headers.get("x-sharkania-age-declaration")!=="18"):(request.headers.has("x-sharkania-contextual")||auth.length>8192||!/^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(auth)))return publicDenied();
+  if(contextual?(eventRoute&&runtime.guestMeasurement!==true||auth!==""||request.headers.get("x-sharkania-contextual")!=="1"||request.headers.get("x-sharkania-age-declaration")!=="18"):(request.headers.has("x-sharkania-contextual")||auth.length>8192||!/^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(auth)))return publicDenied();
   const controller = new AbortController();
   const signal = AbortSignal.any([request.signal,controller.signal]);
   const timer = setTimeout(() => controller.abort(),15000);
@@ -95,7 +98,16 @@ export async function handleProtectedPublicRequest<H>(request: Request, runtime?
         try{for(;;){const {done,value}=await reader.read();if(!current())return publicDenied();if(done)break;if(size+value.length>256)return publicDenied();bytes.set(value,size);size+=value.length;}}
         finally{void reader.cancel().catch(()=>{});reader.releaseLock();}
         const value=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes.subarray(0,size)));
-        if(!value||typeof value!=="object"||Array.isArray(value)||Object.keys(value).sort().join(",")!=="capability,event"||typeof value.capability!=="string"||!idPattern.test(value.capability)||!["partner_promotion_impression","partner_promotion_click","partner_promotion_terms_click"].includes(value.event))return publicDenied();
+        if(!value||typeof value!=="object"||Array.isArray(value))return publicDenied();
+        if(contextual&&runtime.guestMeasurement===true&&value.action==="grant"&&Object.keys(value).sort().join(",")==="action,noticeSha256,scope,version"&&typeof value.scope==="string"&&idPattern.test(value.scope)&&typeof value.version==="string"&&/^[a-z0-9-]{1,80}$/.test(value.version)&&typeof value.noticeSha256==="string"&&/^[a-f0-9]{64}$/.test(value.noticeSha256)&&runtime.grantGuest){
+          const grant=await runtime.grantGuest(path,device,handle,id,value.scope,value.version,value.noticeSha256,signal) as {capability?:unknown;expiresAt?:unknown}|null;
+          if(!current()||!grant||typeof grant.capability!=="string"||!idPattern.test(grant.capability)||typeof grant.expiresAt!=="string"||!Number.isFinite(Date.parse(grant.expiresAt))||Date.parse(grant.expiresAt)<=Date.now()||Date.parse(grant.expiresAt)>Date.now()+300000)return publicDenied();
+          return new Response(JSON.stringify({capability:grant.capability,expiresAt:grant.expiresAt}),{headers:publicHeaders});
+        }
+        if(contextual&&runtime.guestMeasurement===true&&value.action==="withdraw"&&Object.keys(value).sort().join(",")==="action,capability"&&typeof value.capability==="string"&&idPattern.test(value.capability)&&runtime.withdrawGuest){
+          return await runtime.withdrawGuest(path,device,handle,id,value.capability,signal)&&current()?new Response('{"accepted":true}',{headers:publicHeaders}):publicDenied();
+        }
+        if(Object.keys(value).sort().join(",")!=="capability,event"||typeof value.capability!=="string"||!idPattern.test(value.capability)||!["partner_promotion_impression","partner_promotion_click","partner_promotion_terms_click"].includes(value.event))return publicDenied();
         const accepted=await runtime.event(path,device,handle,id,value.capability,value.event,signal);
         return accepted===true&&current()?new Response('{"accepted":true}',{headers:publicHeaders}):publicDenied();
       }

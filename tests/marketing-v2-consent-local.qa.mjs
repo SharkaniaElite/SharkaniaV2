@@ -189,12 +189,14 @@ try{
    const {createPublisherEdgeHandler}=await bundle("../scripts/marketing-v2-public-edge/runtime.ts");
    const {handleMarketingV2Request}=await bundle("../functions/api/marketing-v2/[[path]].ts");
    const {CONSENT_NOTICES,noticeDigest}=await bundle("../src/lib/marketing-v2/consent-client.ts");
+   const {GUEST_MEASUREMENT_NOTICE:gn}=await bundle("../src/lib/marketing-v2/guest-measurement-notice.ts");
+   assert.equal(createHash("sha256").update(gn.text,"utf8").digest("hex"),gn.sha256);
    await build({entryPoints:[fileURLToPath(new URL("../scripts/marketing-v2-public-edge/index.ts",import.meta.url))],bundle:true,platform:"browser",format:"esm",target:"es2022",write:false,logLevel:"silent"});
    const host="https://nhpjzywfzljtlqaigzed.supabase.co",secret="7".repeat(64);
-   let live=true,lastIssueArgs,contextualLive=false,guestProbe=false;const guestReads=[];
-   const actualEdge=createPublisherEdgeHandler({url:host,anonKey,serviceKey,relaySecret:secret,enabled:()=>live,contextualEnabled:()=>contextualLive},async(input,init)=>{
+   let live=true,lastIssueArgs,contextualLive=false,guestProbe=false,guestMeasurementLive=false;const guestReads=[];
+   const actualEdge=createPublisherEdgeHandler({url:host,anonKey,serviceKey,relaySecret:secret,enabled:()=>live,contextualEnabled:()=>contextualLive,guestMeasurementEnabled:()=>guestMeasurementLive},async(input,init)=>{
     const u=new URL(input);assert.equal(u.origin,host);if(guestProbe)guestReads.push(u.pathname);
-    assert.match(u.pathname,/^\/(?:auth\/v1\/user|rest\/v1\/rpc\/marketing_(?:read_(?:consent|publisher_content|publisher_snapshot|declared_asset_proof)|issue_publisher_measurement|record_publisher_measurement)|storage\/v1\/object\/authenticated\/marketing-v2-drafts\/[a-f0-9-]{36}\/[a-f0-9-]{36}\.png)$/);
+    assert.match(u.pathname,/^\/(?:auth\/v1\/user|rest\/v1\/rpc\/marketing_(?:read_(?:consent|publisher_content|publisher_snapshot|declared_asset_proof)|issue_publisher_measurement|record_publisher_measurement|issue_guest_measurement|record_guest_measurement|withdraw_guest_measurement)|storage\/v1\/object\/authenticated\/marketing-v2-drafts\/[a-f0-9-]{36}\/[a-f0-9-]{36}\.png)$/);
     if(u.pathname==="/rest/v1/rpc/marketing_issue_publisher_measurement")lastIssueArgs=JSON.parse(init.body);
     return fetch(origin+u.pathname,init);
    });
@@ -212,10 +214,10 @@ try{
     if(country!==null)Object.defineProperty(request,"cf",{value:{country}});
     return handleMarketingV2Request({request,env:enabled?env:{}},relay);
    };
-   const guestInvoke=async(route="page",country="XY",declare=true,device="desktop",pagesEnabled=true,withAuth=false,eventBody)=>{
-    const request=new Request("https://sharkania.com/api/marketing-v2/"+route+"?"+new URLSearchParams({path,device}),{headers:{"x-sharkania-contextual":"1","cf-ipcountry":"XY","user-agent":"Mozilla/5.0 QA Guest",...(declare?{"x-sharkania-age-declaration":"18"}:{}),...(withAuth?{authorization:player.headers.Authorization}:{}),...(eventBody?{origin:"https://sharkania.com","content-type":"application/json"}:{})},...(eventBody?{method:"POST",body:JSON.stringify(eventBody)}:{})});
+   const guestInvoke=async(route="page",country="XY",declare=true,device="desktop",pagesEnabled=true,withAuth=false,eventBody,ua="Mozilla/5.0 QA Guest")=>{
+    const request=new Request("https://sharkania.com/api/marketing-v2/"+route+"?"+new URLSearchParams({path,device}),{headers:{"x-sharkania-contextual":"1","cf-ipcountry":"XY","user-agent":ua,...(declare?{"x-sharkania-age-declaration":"18"}:{}),...(withAuth?{authorization:player.headers.Authorization}:{}),...(eventBody?{origin:"https://sharkania.com","content-type":"application/json"}:{})},...(eventBody?{method:"POST",body:JSON.stringify(eventBody)}:{})});
     if(country!==null)Object.defineProperty(request,"cf",{value:{country}});
-    return handleMarketingV2Request({request,env:{...env,MARKETING_V2_CONTEXTUAL_ENABLED:pagesEnabled?"true":"false"}},relay);
+    return handleMarketingV2Request({request,env:{...env,MARKETING_V2_CONTEXTUAL_ENABLED:pagesEnabled?"true":"false",MARKETING_V2_GUEST_MEASUREMENT_ENABLED:guestMeasurementLive?"true":"false"}},relay);
    };
    const where=" where campaign_id='"+cid+"' and country_code='XY'";
    const articleId=randomUUID(),articleSlug="qa-publisher-"+articleId,articlePath="/noticias/"+articleSlug;
@@ -393,6 +395,58 @@ try{
      assert.ok(guestReads.length>0&&guestReads.every(p=>!p.includes("/auth/")&&!p.includes("consent")&&!p.includes("measurement")));
      assert.equal(owner(guestCounts),beforeGuest);
      console.log("PASS: B06 contextual signed Pages/Edge, no user/consent/event, private PNG, exact destination, device, country, tamper, OFF and market withdrawal");
+     // Separate optional measurement: test only in disposable SQL/Auth/Storage.
+     guestProbe=false;
+     owner("update marketing_v2_private.publication_control set emergency_off=false");
+     const post=(body,ua)=>guestInvoke("event/"+id,"XY",true,"desktop",true,false,body,ua);
+     const scope=randomUUID(),grantBody={action:"grant",scope,version:gn.version,noticeSha256:gn.sha256};
+     const before=owner("select count(*) from marketing_v2_private.measurement_events");
+     assert.equal((await post(grantBody)).status,404,"guest transport default OFF");
+     guestMeasurementLive=true;
+     assert.equal((await post(grantBody)).status,404,"guest DB policy default OFF");
+     assert.equal(owner("select notice_sha256 from marketing_v2_private.guest_measurement_policy where singleton"),gn.sha256);
+     owner("update marketing_v2_private.guest_measurement_policy set enabled=true");
+     const caps=[];
+     try{
+      assert.equal((await post({...grantBody,noticeSha256:"0".repeat(64)})).status,404);
+      assert.equal((await post(grantBody,"HeadlessBot")).status,404);
+      assert.equal((await post({capability:randomUUID(),event:"partner_promotion_impression"})).status,404);
+      const g=await post(grantBody);assert.equal(g.status,200);const cap=await g.json();caps.push(cap.capability);
+      assert.ok(Date.parse(cap.expiresAt)>Date.now()+15000&&Date.parse(cap.expiresAt)<=Date.now()+300000);
+      assert.equal((await post(grantBody)).status,404,"same navigation scope replay");
+      const imp={capability:cap.capability,event:"partner_promotion_impression"};
+      assert.equal((await post(imp)).status,404,"minimum visible interval");
+      await new Promise(r=>setTimeout(r,1100));
+      assert.equal((await post(imp)).status,200);
+      assert.equal((await post(imp)).status,404,"duplicate impression");
+      await new Promise(r=>setTimeout(r,16000));
+      const click={capability:cap.capability,event:"partner_promotion_click"};
+      assert.equal((await post(click)).status,200,"valid late click, fresh selection");
+      assert.equal((await post(click)).status,404);
+      const aid=owner("select id from marketing_v2_private.guest_measurement_admissions where capability_sha256=encode(sha256(convert_to('"+cap.capability+"','UTF8')),'hex')");
+      assert.match(aid,/^[a-f0-9-]{36}$/);
+      const events=JSON.parse(owner("select jsonb_agg(to_jsonb(e)) from marketing_v2_private.measurement_events e where admission_id='"+aid+"'"));
+      assert.equal(events.length,2);assert.ok(events.every(e=>e.impression_id===events.find(x=>x.event_name===imp.event).event_id));
+      assert.equal(owner("select count(*) from marketing_v2_private.guest_measurement_receipts where admission_id='"+aid+"'"),"1");
+      assert.equal((await post({action:"withdraw",capability:cap.capability})).status,200);
+      assert.equal((await post({capability:cap.capability,event:"partner_promotion_terms_click"})).status,404);
+      assert.equal(owner("select (withdrawn_at is not null)::text from marketing_v2_private.guest_measurement_receipts where admission_id='"+aid+"'"),"true");
+      assert.equal((await guestInvoke()).status,200,"display independent");
+      assert.equal(Number(owner("select count(*) from marketing_v2_private.measurement_events")),Number(before)+2);
+      assert.ok((await anon.rpc("marketing_record_guest_measurement",{p_country:"XY",p_path:path,p_meta:{},p_capability:cap.capability,p_event:imp.event})).error);
+      assert.equal(owner("select has_table_privilege('service_role','marketing_v2_private.guest_measurement_admissions','SELECT')::text"),"false");
+      const report=JSON.parse(owner("select coalesce(jsonb_agg(to_jsonb(r)),'[]') from marketing_v2_private.report_measurement(clock_timestamp()-interval '1 hour',clock_timestamp()) r"));
+      assert.ok(report.some(r=>r.campaign_id===cid&&r.placement==="promotion_directory"&&r.impressions>=1&&r.qualified_clicks>=1));
+      console.log("PASS: B06 guest optional consent, exact notice, late click, dedup, receipt and withdrawal through signed Pages/Edge/SQL");
+      await runProjectionBrowserQA({publisher:{contextual:true,guestMeasurement:true,events:()=>JSON.parse(owner("select coalesce(jsonb_agg(e.event_name order by e.occurred_at),'[]'::jsonb) from marketing_v2_private.measurement_events e join marketing_v2_private.guest_measurement_receipts r on r.admission_id=e.admission_id where r.admission_id<>'"+aid+"'"))},protectedTransport:async req=>{
+       const u=new URL(req.url);assert.equal(req.headers.get("authorization"),null);assert.equal(req.headers.get("x-sharkania-contextual"),"1");
+       assert.equal(u.searchParams.get("path"),path);
+       return guestInvoke(u.pathname.split("/api/marketing-v2/")[1],"XY",true,u.searchParams.get("device"),true,false,req.method==="POST"?await req.json():undefined,req.headers.get("user-agent")??"");
+      }});
+     }finally{
+      owner("delete from marketing_v2_private.measurement_events where admission_id in (select id from marketing_v2_private.guest_measurement_admissions);delete from marketing_v2_private.publisher_measurement_admissions where id in (select id from marketing_v2_private.guest_measurement_admissions);delete from marketing_v2_private.guest_measurement_receipts;delete from marketing_v2_private.guest_measurement_admissions;update marketing_v2_private.guest_measurement_policy set enabled=false");
+      guestMeasurementLive=false;
+     }
     }finally{guestProbe=false;contextualLive=false;tamper=false;owner("update marketing_v2_private.measurement_storage_control set enabled=false;update public.marketing_market_permissions set advertising='allowed'"+where+";update marketing_v2_private.publication_control set emergency_off=false");}
 
    }finally{

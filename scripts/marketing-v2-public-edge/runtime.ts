@@ -9,13 +9,14 @@ import {createBoundedEvidenceProjection,createBoundedEvidenceAssetGate} from "..
 import type {ContentContext,PublicPiece} from "../../src/lib/marketing-v2/page-projection.ts";
 import type {AssetProof} from "../../src/lib/marketing-v2/page-asset-gate.ts";
 import {CONSENT_NOTICES} from "../../src/lib/marketing-v2/consent-client.ts";
+import {GUEST_MEASUREMENT_NOTICE} from "../../src/lib/marketing-v2/guest-measurement-notice.ts";
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const headers={"cache-control":"private, no-store, max-age=0","x-content-type-options":"nosniff","x-robots-tag":"noindex, nofollow"};
 const deny=()=>new Response('{"error":"not_available"}',{status:404,headers:{...headers,"content-type":"application/json"}});
 const record=(v:unknown):v is Record<string,unknown>=>typeof v==="object"&&v!==null&&!Array.isArray(v);
 const now=()=>new Date().toISOString();
-type Config={url:string;anonKey:string;serviceKey:string;relaySecret:string;enabled:()=>boolean;contextualEnabled?:()=>boolean};
-const RPC=new Set(["marketing_read_consent","marketing_read_publisher_content","marketing_read_publisher_snapshot","marketing_read_declared_asset_proof","marketing_issue_publisher_measurement","marketing_record_publisher_measurement"]);
+type Config={url:string;anonKey:string;serviceKey:string;relaySecret:string;enabled:()=>boolean;contextualEnabled?:()=>boolean;guestMeasurementEnabled?:()=>boolean};
+const RPC=new Set(["marketing_read_consent","marketing_read_publisher_content","marketing_read_publisher_snapshot","marketing_read_declared_asset_proof","marketing_issue_publisher_measurement","marketing_record_publisher_measurement","marketing_issue_guest_measurement","marketing_record_guest_measurement","marketing_withdraw_guest_measurement"]);
 async function bounded(res:Response,limit:number,signal:AbortSignal):Promise<Uint8Array|null>{
  if(!res.ok||res.redirected||signal.aborted||!res.body)return null;
  const reader=res.body.getReader(),chunks:Uint8Array[]=[];let n=0;
@@ -68,10 +69,11 @@ export function createPublisherEdgeHandler(config:Config,transport:typeof fetch=
   // The JWT is not an eligibility assertion. Auth validates it on every evidence read;
   // the private consent RPC additionally checks that the session is still live.
   const contextual=c.contextual===true;
-  if(contextual&&(config.contextualEnabled?.()!==true||token!==config.anonKey||c.action==="event"||c.measurementAllowed!==false))return deny();
+  const guestWrite=contextual&&(c.action==="event"||c.action==="grant"||c.action==="withdraw");
+  if(contextual&&(config.contextualEnabled?.()!==true||token!==config.anonKey||guestWrite&&config.guestMeasurementEnabled?.()!==true))return deny();
   const identity=contextual?null:claims(token);if(!contextual&&!identity)return deny();
   const issued=Date.now(),end=Math.min(issued+14000,identity?.expiresAt??Infinity,c.issued+15000);
-  const current=()=>config.enabled()&&(!contextual||config.contextualEnabled?.()===true)&&!signal.aborted&&Date.now()>=issued&&Date.now()<end;
+  const current=()=>config.enabled()&&(!contextual||config.contextualEnabled?.()===true)&&(!guestWrite||config.guestMeasurementEnabled?.()===true)&&!signal.aborted&&Date.now()>=issued&&Date.now()<end;
   const api=(path:string,key:string,bearer:string,init:RequestInit={},parent?:AbortSignal)=>{
    if(!current())throw Error("closed");
    return transport(config.url+path,{...init,headers:{apikey:key,authorization:"Bearer "+bearer,...init.headers},
@@ -82,6 +84,11 @@ export function createPublisherEdgeHandler(config:Config,transport:typeof fetch=
    const res=await api("/rest/v1/rpc/"+name,config.serviceKey,config.serviceKey,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(args)},parent);
    return {data:await json(res,1048576,parent??signal),error:!res.ok};
   };
+  if(c.action==="withdraw"){
+   if(!guestWrite||!current())return deny();
+   const {data,error}=await rpc("marketing_withdraw_guest_measurement",{p_capability:c.capability},signal);
+   return !error&&data===true&&current()?new Response('{"accepted":true}',{headers:{...headers,"content-type":"application/json"}}):deny();
+  }
   const consent=createPersistedConsentReader(rpc),handle={};let requestMeasurement=false,displayGeneration:string|undefined;
   const source={now,read:async(h:typeof handle,parent:AbortSignal):Promise<EvidenceBundle|null>=>{
    if(h!==handle||!current()||!identity)return null;
@@ -124,7 +131,7 @@ export function createPublisherEdgeHandler(config:Config,transport:typeof fetch=
    if(!result||result.mime!=="image/png"||!current())return deny();
    return new Response(new Uint8Array(result.bytes).buffer,{headers:{...headers,"content-type":"image/png"}});
   }
-  if(c.action!=="page"&&c.action!=="event")return deny();
+  if(c.action!=="page"&&c.action!=="event"&&c.action!=="grant")return deny();
   const result=await page(c.path,c.device,handle,signal);
   if(!current()||!result.pieces.length||!result.validUntil)return deny();
   const projectionEnd=Date.parse(result.validUntil);
@@ -134,6 +141,20 @@ export function createPublisherEdgeHandler(config:Config,transport:typeof fetch=
    return {campaignId:p.campaignId,creativeId:p.creativeId,campaignRevision:p.telemetry.campaignRevision,creativeRevision:p.telemetry.creativeRevision,
     partner:p.telemetry.partner,placement:p.placement,family,device:c.device,destinationUrl:p.destinationUrl,sourceUrl:p.sourceUrl,affiliateHost:new URL(p.destinationUrl).hostname,termsHost:new URL(p.sourceUrl).hostname};
   };
+  if(guestWrite&&(c.action==="grant"||c.action==="event")){
+   const chosen=result.pieces.filter(p=>p.creativeId===c.creative);
+   const p_meta=chosen.length===1&&chosen[0]?meta(chosen[0]):null;
+   if(!p_meta||!current()||Date.now()>=projectionEnd)return deny();
+   const base={p_country:c.country,p_path:c.path,p_meta};
+   if(c.action==="grant"){
+    if(c.version!==GUEST_MEASUREMENT_NOTICE.version||c.noticeSha256!==GUEST_MEASUREMENT_NOTICE.sha256)return deny();
+    const {data,error}=await rpc("marketing_issue_guest_measurement",{...base,p_scope:c.scope,p_version:c.version,p_notice_sha256:c.noticeSha256},signal);
+    if(error||!current()||!record(data)||typeof data.capability!=="string"||!UUID.test(data.capability)||typeof data.expiresAt!=="string"||!Number.isFinite(Date.parse(data.expiresAt))||Date.parse(data.expiresAt)<=Date.now()||Date.parse(data.expiresAt)>Date.now()+300000)return deny();
+    return new Response(JSON.stringify({capability:data.capability,expiresAt:data.expiresAt}),{headers:{...headers,"content-type":"application/json"}});
+   }
+   const {data,error}=await rpc("marketing_record_guest_measurement",{...base,p_capability:c.capability,p_event:c.event},signal);
+   return !error&&data===true&&current()?new Response('{"accepted":true}',{headers:{...headers,"content-type":"application/json"}}):deny();
+  }
   requestMeasurement=!contextual&&c.measurementAllowed;
   const measured=requestMeasurement?await evidence.readMeasurement(handle,signal):null;
   const eligible=measured&&measured.displayGeneration===displayGeneration&&UUID.test(measured.displayGeneration??"")&&UUID.test(measured.measurementGeneration??"")&&current()&&Date.now()<projectionEnd;

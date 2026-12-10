@@ -76,13 +76,13 @@ function parse(value:unknown,path:string,device:Device,publisher:boolean):Previe
  return {pieces,validUntil:value.validUntil,cacheControl:CACHE,legacyFallback:false};
 }
 /** Explicit injected transport only. No default fetch, runtime flag, token storage, or production mount. */
-export function createIsolatedProtectedPreviewClient(transport:(request:Request)=>Promise<Response>,getToken:()=>string|null,getDeclaration?:()=>boolean,publisher=false,contextual=false){
+export function createIsolatedProtectedPreviewClient(transport:(request:Request)=>Promise<Response>,getToken:()=>string|null,getDeclaration?:()=>boolean,publisher=false,contextual=false,guestMeasurement=false){
  let selection:{key:string;guest:boolean}|null=null;
  const selectionKey=(path:string,device:Device)=>path+"|"+device;
  const request=async(route:string,path:string,device:Device,signal:AbortSignal,body?:string,guest=false)=>{
   if(signal.aborted||!scope(path,device))return null;
   const token=guest?null:getToken();
-  if(guest?(!publisher||!contextual||body!==undefined||getDeclaration?.()!==true):(!token||token.length>8185||!JWT.test(token)))return null;
+  if(guest?(!publisher||!contextual||body!==undefined&&!guestMeasurement||getDeclaration?.()!==true):(!token||token.length>8185||!JWT.test(token)))return null;
   const r=await transport(new Request(url(route,path,device),{method:body?"POST":"GET",headers:{...(guest?{"x-sharkania-contextual":"1"}:{Authorization:"Bearer "+token}),...(getDeclaration?.()===true?{"x-sharkania-age-declaration":"18"}:{}),...(body?{"Content-Type":"application/json"}:{})},...(body?{body}:{}),
     cache:"no-store",redirect:"error",credentials:"omit",signal}));
   if(signal.aborted||!r.ok||r.redirected||r.headers.get("cache-control")!==CACHE||
@@ -104,7 +104,26 @@ export function createIsolatedProtectedPreviewClient(transport:(request:Request)
   if(!signal.aborted)selection={key:selectionKey(path,device),guest};
   return result;
  };
+ const guestWrite=async(path:string,device:Device,creativeId:string,body:Record<string,unknown>,signal:AbortSignal,withdraw=false)=>{
+  if(!guestMeasurement||getToken()||!id(creativeId)||!withdraw&&(selection?.key!==selectionKey(path,device)||!selection.guest))return null;
+  try{const r=await request("event/"+creativeId,path,device,signal,JSON.stringify(body),true);if(!r||mime(r)!=="application/json")return null;
+   const bytes=await bounded(r,256,signal);return bytes&&!signal.aborted?JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes)):null;
+  }catch{return null;}
+ };
  return {
+  async grantGuest(path:string,device:Device,creativeId:string,scopeId:string,version:string,noticeSha256:string,signal:AbortSignal){
+   if(!id(scopeId)||!/^[a-z0-9-]{1,80}$/.test(version)||!/^[a-f0-9]{64}$/.test(noticeSha256))return null;
+   const r=await guestWrite(path,device,creativeId,{action:"grant",scope:scopeId,version,noticeSha256},signal);
+   return record(r)&&keys(r,["capability","expiresAt"])&&id(r.capability)&&typeof r.expiresAt==="string"&&Number.isFinite(Date.parse(r.expiresAt))&&Date.parse(r.expiresAt)>Date.now()&&Date.parse(r.expiresAt)<=Date.now()+300000?{capability:r.capability,expiresAt:r.expiresAt}:null;
+  },
+  async recordGuest(path:string,device:Device,creativeId:string,capability:string,event:EventName,signal:AbortSignal){
+   if(!id(capability)||!["partner_promotion_impression","partner_promotion_click","partner_promotion_terms_click"].includes(event))return false;
+   return (await guestWrite(path,device,creativeId,{capability,event},signal))?.accepted===true;
+  },
+  async withdrawGuest(path:string,device:Device,creativeId:string,capability:string,signal:AbortSignal){
+   if(!id(capability))return false;
+   return (await guestWrite(path,device,creativeId,{action:"withdraw",capability},signal,true))?.accepted===true;
+  },
   loadPage:(path:string,device:Device,signal:AbortSignal)=>project(path,device,signal),
   // A renewal extends display through fresh eligibility checks only; never issues another measurement admission.
   renewPage:(path:string,device:Device,signal:AbortSignal)=>contextual?project(path,device,signal,true):Promise.resolve(empty()),

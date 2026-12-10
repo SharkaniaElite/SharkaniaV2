@@ -1,6 +1,6 @@
 import {PUBLISHER_EDGE_PATH,PUBLISHER_ORIGIN,publisherCommand,publisherCountry,publisherToken,signPublisherRelay} from "../../../src/lib/marketing-v2/publisher-relay-protocol";
-import type {PublisherCommand,PublisherEvent} from "../../../src/lib/marketing-v2/publisher-relay-protocol";
-type Env={MARKETING_V2_CONTEXTUAL_ENABLED?:string;MARKETING_V2_PUBLIC_ENABLED?:string;MARKETING_V2_PUBLIC_RELAY_SECRET_HEX?:string;SUPABASE_URL?:string;SUPABASE_ANON_KEY?:string};
+import type {PublisherEvent} from "../../../src/lib/marketing-v2/publisher-relay-protocol";
+type Env={MARKETING_V2_GUEST_MEASUREMENT_ENABLED?:string;MARKETING_V2_CONTEXTUAL_ENABLED?:string;MARKETING_V2_PUBLIC_ENABLED?:string;MARKETING_V2_PUBLIC_RELAY_SECRET_HEX?:string;SUPABASE_URL?:string;SUPABASE_ANON_KEY?:string};
 type EdgeRequest=Request&{cf?:{country?:unknown;botManagement?:{verifiedBot?:unknown}}};
 /** Actual Pages-to-Edge adapter. All browser-shaped values are untrusted declarations.
  * Only request.cf supplies location, never HTTP headers. No service_role or owner credential.
@@ -14,12 +14,15 @@ export function createPublisherRelay(request:EdgeRequest,env:Env,transport:typeo
  if(!enabled()||!publisherCountry(country)||request.headers.get("x-sharkania-age-declaration")!=="18")return undefined;
  const ua=request.headers.get("user-agent")??"";
  // Only exclude positively observed automation indicators; this is not verified human identity.
- const measurementAllowed=!contextual&&ua.length>0&&ua.length<=512&&!/bot|crawl|spider|headless|phantomjs|curl|wget|python-requests/i.test(ua)&&request.cf?.botManagement?.verifiedBot!==true;
- const send=async(action:"page"|"asset"|"event",path:string,device:"desktop"|"mobile",token:string,creative:string|null,signal:AbortSignal,event?:{capability:string;event:PublisherEvent})=>{
-  if(!enabled()||signal.aborted||!publisherToken(token)||contextual&&(action==="event"||token!==apiKey))return null;
+ const guestMeasurement=contextual&&env.MARKETING_V2_GUEST_MEASUREMENT_ENABLED==="true";
+ const humanSignal=ua.length>0&&ua.length<=512&&!/bot|crawl|spider|headless|phantomjs|curl|wget|python-requests/i.test(ua)&&request.cf?.botManagement?.verifiedBot!==true;
+ const send=async(action:"page"|"asset"|"event"|"grant"|"withdraw",path:string,device:"desktop"|"mobile",token:string,creative:string|null,signal:AbortSignal,event?:{capability:string;event?:PublisherEvent}|{scope:string;version:string;noticeSha256:string})=>{
+  const write=action==="event"||action==="grant"||action==="withdraw";
+  if(!enabled()||signal.aborted||!publisherToken(token)||contextual&&(token!==apiKey||write&&(!guestMeasurement||action!=="withdraw"&&!humanSignal))||!contextual&&(action==="grant"||action==="withdraw"))return null;
+  const measurementAllowed=contextual?write:humanSignal;
   const command={issued:Date.now(),country,path,device,action,creative,declaredAge:18,networkRisk:"unknown",measurementAllowed,...(contextual?{contextual:true as const}:{}),...(event??{})};
   if(!publisherCommand(command))return null;
-  const body=JSON.stringify(command satisfies PublisherCommand),signature=await signPublisherRelay(secret,body,token);
+  const body=JSON.stringify(command),signature=await signPublisherRelay(secret,body,token);
   const res=await transport(PUBLISHER_ORIGIN+PUBLISHER_EDGE_PATH,{method:"POST",headers:{apikey:apiKey,Authorization:"Bearer "+token,"Content-Type":"application/json","x-sharkania-relay-signature":signature},body,signal,redirect:"error",cache:"no-store"});
   if(!res.ok||res.redirected||signal.aborted||res.headers.get("cache-control")!=="private, no-store, max-age=0"||!res.body)return null;
   const limit=action==="asset"?2097152:65536;
@@ -34,7 +37,7 @@ export function createPublisherRelay(request:EdgeRequest,env:Env,transport:typeo
   }finally{void reader.cancel().catch(()=>{});reader.releaseLock();}
  };
  return {
-  mode:"publisher" as const,enabled,...(contextual?{contextual:true as const}:{}),
+  mode:"publisher" as const,enabled,...(contextual?{contextual:true as const,guestMeasurement}:{}),
   // Authentication is performed by the Edge backend, not inferred here.
   resolveSession:async(token:string,signal:AbortSignal)=>enabled()&&!signal.aborted?(contextual?(token===""?apiKey:null):publisherToken(token)?token:null):null,
   page:async(path:string,device:"desktop"|"mobile",token:string,signal:AbortSignal)=>{
@@ -44,6 +47,8 @@ export function createPublisherRelay(request:EdgeRequest,env:Env,transport:typeo
   event:async(path:string,device:"desktop"|"mobile",token:string,id:string,capability:string,event:PublisherEvent,signal:AbortSignal)=>{
    const value=await send("event",path,device,token,id,signal,{capability,event});return value?.accepted===true;
   },
+  grantGuest:async(path:string,device:"desktop"|"mobile",token:string,id:string,scope:string,version:string,noticeSha256:string,signal:AbortSignal)=>send("grant",path,device,token,id,signal,{scope,version,noticeSha256}),
+  withdrawGuest:async(path:string,device:"desktop"|"mobile",token:string,id:string,capability:string,signal:AbortSignal)=>{const r=await send("withdraw",path,device,token,id,signal,{capability});return r?.accepted===true;},
   asset:async(path:string,device:"desktop"|"mobile",token:string,id:string,signal:AbortSignal)=>{
    const bytes=await send("asset",path,device,token,id,signal);
    return bytes instanceof Uint8Array?{bytes,mime:"image/png"}:null;

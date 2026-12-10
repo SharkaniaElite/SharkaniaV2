@@ -29,7 +29,8 @@ const releaseBoundary = loadTs("src/components/marketing/marketing-v2-release-bo
 
 const previewCore = loadTs("src/lib/marketing-v2/core.ts");
 const visibilitySensor = loadTs("src/lib/marketing-v2/analytics-visibility.ts");
-const publicPreview = loadTs("src/components/marketing/marketing-v2-page-preview.tsx", {"../../lib/marketing-v2/core":previewCore,"../../lib/marketing-v2/surface-policy":surfacePolicy,"../../lib/marketing-v2/analytics-visibility":visibilitySensor});
+const guestNotice = loadTs("src/lib/marketing-v2/guest-measurement-notice.ts");
+const publicPreview = loadTs("src/components/marketing/marketing-v2-page-preview.tsx", {"../../lib/marketing-v2/core":previewCore,"../../lib/marketing-v2/surface-policy":surfacePolicy,"../../lib/marketing-v2/analytics-visibility":visibilitySensor,"../../lib/marketing-v2/guest-measurement-notice":guestNotice});
 
 function renderHome(responses = {}, now = "2026-11-22T12:00:00Z", postsByCategory = {}, configuredMode = undefined) {
   const exports = {};
