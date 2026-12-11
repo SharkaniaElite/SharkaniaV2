@@ -26,7 +26,7 @@ const nonempty=(v:unknown):v is string=>typeof v==="string"&&!!v.trim();
 function one<T>(rows:readonly T[],predicate:(r:T)=>boolean):T|null{const matches=rows.filter(predicate);return matches.length===1?(matches[0]??null):null;}
 export function createIsolatedPageProjection<Handle>(config:IsolatedConfig,providers:Providers<Handle>){
  return async(path:string,device:Device,handle:Handle):Promise<PageProjection>=>{
-  if(typeof window!=="undefined"||(config.mode!=="isolated"&&config.mode!=="publisher")||config.enabled!==true||config.emergencyOff!==false)return empty();
+  if((typeof document!=="undefined"||(typeof window!=="undefined"&&!(window===globalThis&&typeof (globalThis as {Deno?:{serve?:unknown}}).Deno?.serve==="function")))||(config.mode!=="isolated"&&config.mode!=="publisher")||config.enabled!==true||config.emergencyOff!==false)return empty();
   const route=classifyMarketingPath(path);
   if(!route.placements.length||!["desktop","mobile"].includes(device))return empty();
   try{

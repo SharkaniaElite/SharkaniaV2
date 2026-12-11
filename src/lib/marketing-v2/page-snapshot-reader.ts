@@ -8,7 +8,7 @@ const uuid=(s:unknown):s is string=>typeof s==="string"&&/^[0-9a-f]{8}-[0-9a-f]{
  */
 export function createIsolatedSnapshotReader(rpc:ServerRpc,assetOrigin:"https://assets.example"|"https://sharkania.com"="https://assets.example"){
  return async(scope:QueryScope,signal?:AbortSignal):Promise<Snapshot|null>=>{
-  if(typeof window!=="undefined")return null;
+  if((typeof document!=="undefined"||(typeof window!=="undefined"&&!(window===globalThis&&typeof (globalThis as {Deno?:{serve?:unknown}}).Deno?.serve==="function"))))return null;
   try{
    const declared=scope.declaredAgeThreshold!==undefined;
    if(declared&&(scope.declaredAgeThreshold!==18||scope.verifiedAgeThreshold!==null)||scope.locationOnly===true&&!declared)return null;

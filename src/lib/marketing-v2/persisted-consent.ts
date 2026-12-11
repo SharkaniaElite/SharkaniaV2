@@ -14,7 +14,7 @@ const rec=(x:unknown):x is Record<string,unknown>=>typeof x==="object"&&x!==null
 const instant=(x:unknown):x is string=>typeof x==="string"&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(x)&&Number.isFinite(Date.parse(x))&&new Date(Date.parse(x)).toISOString()===x;
 export function createPersistedConsentReader(rpc:Rpc){
  return async <P extends ConsentPurpose>(identity:ConsentIdentity,purpose:P,signal?:AbortSignal):Promise<PersistedConsent<P>|null>=>{
-  if(typeof window!=="undefined"||signal?.aborted||!uuid(identity?.userId)||!uuid(identity?.sessionId)||!["commercial_display","commercial_measurement"].includes(purpose))return null;
+  if((typeof document!=="undefined"||(typeof window!=="undefined"&&!(window===globalThis&&typeof (globalThis as {Deno?:{serve?:unknown}}).Deno?.serve==="function")))||signal?.aborted||!uuid(identity?.userId)||!uuid(identity?.sessionId)||!["commercial_display","commercial_measurement"].includes(purpose))return null;
   try{
    const {data,error}=await rpc("marketing_read_consent",{p_subject:identity.userId,p_session:identity.sessionId,p_purpose:purpose},signal);
    if(error||signal?.aborted||!rec(data)||Object.keys(data).length!==9||data.sessionId!==identity.sessionId||

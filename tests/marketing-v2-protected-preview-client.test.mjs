@@ -271,3 +271,45 @@ test("B06 hosted modern API keys preserve exact legacy contextual JWT pin and se
   }
  }finally{console.warn=originalWarn;}
 });
+
+
+test("B06 signed hosted projection and private asset survive a Deno server alias but reject DOM, foreign alias, OFF and invalid proof",async()=>{
+ const {build}=await import("esbuild"),{fileURLToPath}=await import("node:url"),{createHash}=await import("node:crypto");
+ const code=(await build({entryPoints:[fileURLToPath(new URL("../scripts/marketing-v2-public-edge/index.ts",import.meta.url))],bundle:true,platform:"browser",format:"esm",target:"es2022",write:false,logLevel:"silent"})).outputFiles[0].text;
+ const {signPublisherRelay,PUBLISHER_ORIGIN,PUBLISHER_EDGE_PATH}=await import(await load(root+"publisher-relay-protocol.ts"));
+ const legacy="fixture.only.token",secret="a".repeat(64),service="sb_secret_fixture",sha=v=>createHash("sha256").update(v).digest("hex");
+ const id="00000000-0000-4000-8000-000000000001",partner="00000000-0000-4000-8000-000000000002",creative="00000000-0000-4000-8000-000000000003",assignment="00000000-0000-4000-8000-000000000004";
+ const start=new Date(Date.now()-86400000).toISOString(),end=new Date(Date.now()+86400000).toISOString(),url="https://example.invalid/";
+ const bytes=Uint8Array.from([137,80,78,71,13,10,26,10]),assetPath=id+"/"+creative+".png";
+ const snapshot={partners:[{id:partner,slug:"wptglobal",active:true,approvedDestinationHosts:["example.invalid"]}],campaigns:[{id,partnerId:partner,title:"fixture",disclosure:"fixture",sourceUrl:url,destinationUrl:url,startsAt:start,endsAt:end,verifiedAt:start,reviewDueAt:end,documentedIndefinite:false,minAge:18,status:"approved",revision:8}],permissions:[{campaignId:id,countryCode:"CL",advertising:"allowed",operatorEligible:true,evidenceUrl:url,legalReviewedAt:start,legalReviewDueAt:end,ageControlMethod:"declared_18",networkRiskMethod:"wpt_location_only"}],creatives:[{id:creative,campaignId:id,device:"desktop",format:"compact",width:728,height:90,alt:"fixture",approved:true,revision:3,publisherEditorial:{title:"fixture",description:"fixture",customText:"",customCode:"TEST",destinationUrl:url,sourceUrl:url,reviewUntil:end}}],assignments:[{id:assignment,campaignId:id,creativeId:creative,enabled:true,priority:0,placement:"home_featured"}],enabledPlacements:["home_featured"]};
+ const env={SUPABASE_URL:PUBLISHER_ORIGIN,SUPABASE_ANON_KEY:"sb_publishable_fixture",SUPABASE_SERVICE_ROLE_KEY:service,MARKETING_V2_CONTEXTUAL_ANON_SHA256:sha(legacy),MARKETING_V2_PUBLIC_RELAY_SECRET_HEX:secret,MARKETING_V2_PUBLIC_ENABLED:"true",MARKETING_V2_CONTEXTUAL_ENABLED:"true"};
+ const request=async(action="page")=>{const body=JSON.stringify({action,country:"CL",creative:action==="asset"?creative:null,declaredAge:18,device:"desktop",issued:Date.now(),measurementAllowed:false,networkRisk:"unknown",path:"/",contextual:true});return new Request(PUBLISHER_ORIGIN+PUBLISHER_EDGE_PATH,{method:"POST",headers:{"content-type":"application/json",authorization:"Bearer "+legacy,"x-sharkania-relay-signature":await signPublisherRelay(secret,body,legacy)},body});};
+ let handler,badProof=false;const calls=[];
+ const transport=async(target,init)=>{
+  const h=new Headers(init.headers);assert.equal(h.get("apikey"),service);assert.equal(h.get("authorization"),null);calls.push(target);
+  if(target===PUBLISHER_ORIGIN+"/rest/v1/rpc/marketing_read_publisher_snapshot")return Response.json(snapshot);
+  if(target===PUBLISHER_ORIGIN+"/rest/v1/rpc/marketing_read_declared_asset_proof")return Response.json({id:creative,campaignId:id,path:assetPath,sha256:badProof?"0".repeat(64):sha(bytes),bytes:bytes.length,mime:"image/png",revision:3});
+  if(target===PUBLISHER_ORIGIN+"/storage/v1/object/authenticated/marketing-v2-drafts/"+assetPath)return new Response(bytes,{headers:{"content-type":"image/png"}});
+  throw Error("unexpected fixture transport");
+ };
+ const globals=["Deno","window","document","fetch"],original=Object.fromEntries(globals.map(k=>[k,Object.getOwnPropertyDescriptor(globalThis,k)])),warn=console.warn;
+ const set=(k,value)=>Object.defineProperty(globalThis,k,{value,configurable:true,writable:true});
+ try{
+  console.warn=()=>{};set("Deno",{env:{get:k=>env[k]},serve:h=>{handler=h;}});set("fetch",transport);
+  delete globalThis.window;delete globalThis.document;
+  // The preceding test imports the same bundle. A distinct module URL forces entrypoint evaluation with this fixture.
+  await import("data:text/javascript;base64,"+Buffer.from(code).toString("base64")+"#b06-server-realm");
+  assert.equal(typeof handler,"function");
+  const signedPage=await request(),signedAsset=await request("asset");
+  set("window",globalThis);
+  const page=await handler(signedPage.clone());assert.equal(page.status,200);assert.equal((await page.json()).pieces[0].creativeId,creative);
+  assert.ok(calls.some(x=>x.endsWith("/marketing_read_publisher_snapshot")));
+  const asset=await handler(signedAsset.clone());assert.equal(asset.status,200);assert.equal(asset.headers.get("content-type"),"image/png");assert.deepEqual(new Uint8Array(await asset.arrayBuffer()),bytes);
+  badProof=true;assert.equal((await handler(signedAsset.clone())).status,404);badProof=false;
+  set("document",{});calls.length=0;assert.equal((await handler(signedPage.clone())).status,404);assert.equal(calls.length,0);delete globalThis.document;
+  set("window",{});calls.length=0;assert.equal((await handler(signedPage.clone())).status,404);assert.equal(calls.length,0);
+  // Retain the entrypoint env provider while removing its Deno server marker.
+  set("window",globalThis);set("Deno",{env:{get:k=>env[k]}});calls.length=0;assert.equal((await handler(signedPage.clone())).status,404);assert.equal(calls.length,0);
+  set("Deno",{env:{get:k=>env[k]},serve:h=>{handler=h;}});env.MARKETING_V2_PUBLIC_ENABLED="false";calls.length=0;assert.equal((await handler(signedPage.clone())).status,404);assert.equal(calls.length,0);
+ }finally{console.warn=warn;for(const k of globals){if(original[k])Object.defineProperty(globalThis,k,original[k]);else delete globalThis[k];}}
+});

@@ -16,7 +16,7 @@ function parseProof(x:unknown,id:string):AssetProof|null{
 }
 export function createIsolatedAssetProofReader(rpc:Rpc){
  return async(scope:QueryScope,id:string,signal?:AbortSignal):Promise<AssetProof|null>=>{
-  if(typeof window!=="undefined"||!uuid(id))return null;
+  if((typeof document!=="undefined"||(typeof window!=="undefined"&&!(window===globalThis&&typeof (globalThis as {Deno?:{serve?:unknown}}).Deno?.serve==="function")))||!uuid(id))return null;
   try{
    const declared=scope.declaredAgeThreshold!==undefined;
    if(declared&&(scope.declaredAgeThreshold!==18||scope.verifiedAgeThreshold!==null)||scope.locationOnly===true&&!declared)return null;
@@ -37,7 +37,7 @@ export type AssetResult={bytes:Uint8Array;mime:AssetProof["mime"];cacheControl:"
  */
 export function createIsolatedAssetGate<Handle>(config:IsolatedConfig,providers:AssetProviders<Handle>,projectionFactory:typeof createIsolatedPageProjection=createIsolatedPageProjection){
  return async(path:string,device:Device,handle:Handle,id:string):Promise<AssetResult|null>=>{
-  if(typeof window!=="undefined"||(config.mode!=="isolated"&&config.mode!=="publisher")||!uuid(id)||config.enabled!==true||config.emergencyOff!==false)return null;
+  if((typeof document!=="undefined"||(typeof window!=="undefined"&&!(window===globalThis&&typeof (globalThis as {Deno?:{serve?:unknown}}).Deno?.serve==="function")))||(config.mode!=="isolated"&&config.mode!=="publisher")||!uuid(id)||config.enabled!==true||config.emergencyOff!==false)return null;
   async function authorize(){
    const state:{scope?:QueryScope}={};
    const projection=await projectionFactory(config,{...providers,readSnapshot:async scope=>{state.scope=scope;return providers.readSnapshot(scope);}})(path,device,handle);
