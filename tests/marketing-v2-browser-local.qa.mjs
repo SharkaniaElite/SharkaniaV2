@@ -82,7 +82,18 @@ try{
   const chileInput=iso=>{const p=Object.fromEntries(new Intl.DateTimeFormat("en-GB",{timeZone:"America/Santiago",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(new Date(iso)).map(({type,value})=>[type,value]));return p.year+"-"+p.month+"-"+p.day+"T"+p.hour+":"+p.minute;};
   await cdp("Emulation.setTimezoneOverride",{timezoneId:"Asia/Tokyo"});
   await set("Inicio oficial",chileInput(start));await set("Fin oficial",chileInput(end));await set("Próxima revisión",chileInput(end));
-  assert.equal(await evaluate("(()=>{const l=[...document.querySelectorAll('label')].find(x=>x.textContent.trim()==='Artículo · Mitad');const c=l?.querySelector('input[type=checkbox]');if(!c||c.disabled)return false;c.click();return c.checked})()"),true);
+  // Every proposed placement advertises its actual device-specific upload sizes.
+  const expectedSizes=[
+   ["Inicio · Destacado","728 × 90","320 × 100"],["Inicio · Directorio","720 × 405","720 × 405"],
+   ["Ranking · Bloque informativo","728 × 90","320 × 100"],["Calendario · Bloque informativo","728 × 90","320 × 100"],
+   ["Torneo · Bloque informativo","728 × 90","320 × 100"],["Club · Bloque informativo","728 × 90","320 × 100"],
+   ["Liga · Bloque informativo","728 × 90","320 × 100"],["Noticias · Directorio","720 × 405","720 × 405"],
+   ["Artículo · Mitad","970 × 250","640 × 200"],["Artículo · Final","970 × 250","640 × 200"],
+   ["Artículo · Lateral (solo PC)","300 × 250","no disponible"],["Contenido educativo · Final","728 × 90","320 × 100"],
+   ["Promociones · Directorio","720 × 405","720 × 405"],["Promoción · Detalle","728 × 90","320 × 100"]
+  ].map(([label,pc,mobile])=>label+" (PC: "+pc+" · Celular: "+mobile+")");
+  assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('fieldset')).find(f=>f.querySelector('legend')?.textContent==='3. Ubicaciones propuestas · deshabilitadas') ? Array.from(Array.from(document.querySelectorAll('fieldset')).find(f=>f.querySelector('legend')?.textContent==='3. Ubicaciones propuestas · deshabilitadas').querySelectorAll('label')).map(l=>l.textContent.trim()) : []"),expectedSizes);
+  assert.equal(await evaluate("(()=>{const l=[...document.querySelectorAll('label')].find(x=>x.textContent.trim()==='Artículo · Mitad (PC: 970 × 250 · Celular: 640 × 200)');const c=l?.querySelector('input[type=checkbox]');if(!c||c.disabled)return false;c.click();return c.checked})()"),true);
   await click("Guardar borrador");await has("Borrador guardado");await has("Artículo · Mitad · Escritorio");
   const campaign=ok(await admin.c.from("marketing_campaigns").select("id,revision,status,source_url,destination_url,starts_at,ends_at,review_due_at").eq("title",title).single());
   assert.equal(campaign.revision,1);assert.equal(campaign.status,"draft");assert.equal(campaign.destination_url,"https://example.test/destination");assert.equal(campaign.source_url,"https://example.test/source");
@@ -140,7 +151,7 @@ try{
    assert.equal(await evaluate("Array.from(document.querySelectorAll('button')).find(x=>x.textContent.trim()==='Previsualizar propuesta Móvil').disabled"),true);
    await set("Imagen específica · Móvil",mb);await click("Guardar propuesta por artículo");await has("Propuesta por artículo guardada");assert.deepEqual(await scoped(),a);
    await cdp("Page.navigate",{url:route});await has("Catálogo consultado");await set("Campañas guardadas",campaign.id);await has("Versión guardada consultada");
-   assert.equal(await evaluate("Array.from(document.querySelectorAll('label')).find(x=>x.textContent.trim()==='Artículo · Final').querySelector('input').checked"),false);
+   assert.equal(await evaluate("Array.from(document.querySelectorAll('label')).find(x=>x.textContent.trim()==='Artículo · Final (PC: 970 × 250 · Celular: 640 × 200)').querySelector('input').checked"),false);
    await click("Consultar detalles editoriales");await has("Datos editoriales privados consultados");
    await set("Propuestas guardadas",a.id);assert.equal(await fieldValue("Imagen específica · PC"),pc);assert.equal(await fieldValue("Imagen específica · Móvil"),mb);
    await set("Pieza editorial",pc);assert.equal(await fieldValue("Código personalizado"),"PC-QA");assert.equal(await fieldValue("Destino privado de pieza HTTPS"),"https://example.test/pc");
@@ -214,7 +225,7 @@ try{
    for(const [path,w,h] of [[cardFile,720,405],[compactPC,728,90],[compactMB,320,100]]){
     assert.equal(spawnSync(python,["-c","from PIL import Image;import sys;Image.new('RGB',(int(sys.argv[2]),int(sys.argv[3])),(25,80,100)).save(sys.argv[1])",path,String(w),String(h)]).status,0);
    }
-   const toggleHome=async(label,checked)=>assert.equal(await evaluate("(()=>{const l=[...document.querySelectorAll('label')].find(x=>x.textContent.trim()==="+JSON.stringify(label)+");const c=l?.querySelector('input[type=checkbox]');if(!c||c.disabled)return null;c.click();return c.checked})()"),checked);
+   const toggleHome=async(label,checked)=>assert.equal(await evaluate("(()=>{const l=[...document.querySelectorAll('label')].find(x=>x.textContent.trim().startsWith("+JSON.stringify(label+" (PC:")+"));const c=l?.querySelector('input[type=checkbox]');if(!c||c.disabled)return null;c.click();return c.checked})()"),checked);
    const openInventory=async()=>{await evaluate("(()=>{const d=document.querySelector('details[aria-label=\\\"Inventario privado de inicio\\\"]');if(d)d.open=true})()");await has("Dos ubicaciones canónicas");};
    const rows=[["left","Inicio · Destacado","card",cardFile,cardFile,720,720],["right","Inicio · Destacado","compact",compactPC,compactMB,728,320],...Array.from({length:4},(_,i)=>["grid"+(i+1),"Inicio · Directorio","card",cardFile,cardFile,720,720])];
    // Respect the real fixed-minute quota, including earlier editorial uploads.
