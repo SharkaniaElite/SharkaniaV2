@@ -31,7 +31,7 @@ async function loadAsset(path:string,device:Device,id:string,signal:AbortSignal)
 }
 function Harness(){
  const query=new URLSearchParams(location.search),listPath=query.get("listPath");
- const list=publisherMode&&listPath!==null&&["/ranking","/calendar","/noticias"].includes(listPath);
+ const list=publisherMode&&listPath!==null&&["/ranking","/calendar","/noticias","/noticias/qa-sidebar"].includes(listPath);
  const [path,setPath]=useState(list?listPath!:publisherMode?"/promociones":"/noticias/qa"),[device,setDevice]=useState<Device>(list&&query.get("listDevice")==="mobile"?"mobile":"desktop"),[mode,setMode]=useState<PublicationMode>("v2");
  const policy=isolatedSurfacePolicy(mode);
  return <main className="mx-auto max-w-[1180px] p-3 sm:p-8">

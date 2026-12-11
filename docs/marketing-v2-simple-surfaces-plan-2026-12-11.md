@@ -23,3 +23,7 @@ La ampliación de tres páginas estáticas es el primer incremento, no una liber
 Para cada ruta: vista, resolver contenido, relay, snapshot, admin publication, proof, medición Auth/guest, persistencia y reporte, negativas de ámbito, dispositivo/país, OFF, expiración, revocación, render real PC/móvil. Mantener candidatos separados del piloto productivo hasta validación. No forzar todas las asignaciones aprobadas si una ubicación sigue sin soporte: informar la causa. 
 ## ELO
 Pausa explícita mientras se resuelve este pedido. Árbol candidato 8c37b3141930b951b568fd7451ee11e3e07f9c52 intacto; Issue #98 único tablero ELO. Reconciliar sólo delta final Marketing una vez cerrado. 
+
+## Desktop sidebar increment (candidate, NO GO)
+- Prior list delta exact 8f4cab83 passed 8/8, 12/12 signed HTTP/Chromium Auth/guest cases. New delta retains all limits and adds article_sidebar only for long canonical public articles, PC 300x250. Existing mid/end precedence, duplicate-partner prevention and two-piece maximum remain. No mobile substitute or expansion of partners/territories.
+- Admin generic and article-specific proposal/editorial simulation support; exact specific winner and no unrelated exclusive partner. Eight guarded private SQL definitions with preactivation rollback and no public ACL changes. Real local admin RPC + signed Page/Edge + private PNG/desktop Chromium auth/guest regression added; short/missing/exclusive other/mobile denial. Actual App transport-active layout remains separately pending. Do not declare PASS until exact CI. No hosted changes.

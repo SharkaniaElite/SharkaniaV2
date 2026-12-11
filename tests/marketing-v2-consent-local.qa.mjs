@@ -636,12 +636,12 @@ try{
  {
   const admin=await identity(),cid=randomUUID(),kid=randomUUID(),cardId=randomUUID(),testPartner=randomUUID(),key=cid+"/"+kid+".png",cardKey=cid+"/"+cardId+".png";
   const wpt=JSON.parse(owner("select to_jsonb(p) from public.marketing_partners p where slug='wptglobal'"));
-  const slots=JSON.parse(owner("select jsonb_agg(to_jsonb(p) order by key) from public.marketing_placements p where key in ('home_featured','ranking_info','calendar_info','news_directory')"));
+  const slots=JSON.parse(owner("select jsonb_agg(to_jsonb(p) order by key) from public.marketing_placements p where key in ('home_featured','ranking_info','calendar_info','news_directory','article_sidebar')"));
   const editor=owner("select enabled::text from marketing_v2_private.editor_control where singleton");
   const publication=JSON.parse(owner("select to_jsonb(p) from marketing_v2_private.publication_control p where singleton"));
   const q=x=>"'"+String(x).replaceAll("'","''")+"'";
   const restoreBool=x=>x?"true":"false";
-  let uploaded=false,cardUploaded=false;const mobileKeys=[],mobileCompactId=randomUUID(),mobileCardId=randomUUID();
+  let uploaded=false,cardUploaded=false;const mobileKeys=[],mobileCompactId=randomUUID(),mobileCardId=randomUUID(),sidebarId=randomUUID(),sidebarArticle=randomUUID(),sidebarShort=randomUUID(),sidebarOther=randomUUID();
   try{
    ok(await svc.from("profiles").insert({id:admin.userId,role:"super_admin"}));
    owner("update marketing_v2_private.editor_control set enabled=true; update marketing_v2_private.publication_control set enabled=false,emergency_off=true");
@@ -663,13 +663,30 @@ try{
     owner("insert into public.marketing_creatives(id,campaign_id,device,format,storage_path,width,height,alt,checksum,verified_mime,verified_bytes,verified_at,verified_by,registration_expected_revision,editorial_title,editorial_source_url,editorial_destination_url,editorial_verified_on,editorial_review_by) values("+[q(piece),q(cid),"'mobile'",q(format),q(key),width,height,"'Synthetic mobile'",q(digest),"'image/png'",png.stdout.length,"now()",q(admin.userId),3,"'Synthetic mobile editorial'","'https://source.example/terms'",q("https://affiliate.example/"+dest+"-mobile"),"(now() at time zone 'UTC')::date","(now() at time zone 'UTC')::date+4"].join(",")+")");
    }
    for(const [place,piece,mobile] of [["ranking_info",kid,mobileCompactId],["calendar_info",kid,mobileCompactId],["news_directory",cardId,mobileCardId]])owner("insert into public.marketing_assignments(campaign_id,placement_key,explicit_device_selection,desktop_creative_id,mobile_creative_id) values("+q(cid)+","+q(place)+",true,"+q(piece)+","+q(mobile)+")");
-   const input={p_id:cid,p_expected_revision:1,p_action:"approve",p_countries:["XY","XZ"],p_evidence:"https://source.example/approval",p_hosts:["affiliate.example"],p_disclosure:"Synthetic affiliate disclosure",p_reason:"Synthetic isolated approval",p_confirmed:true};
+   const sideKey=cid+"/"+sidebarId+".png",sidePng=spawnSync(process.env.QA_MARKETING_PYTHON,["-c","from PIL import Image;import sys;Image.new('RGB',(300,250),(70,130,150)).save(sys.stdout.buffer,format='PNG')"],{maxBuffer:2097152});
+   assert.equal(sidePng.status,0);const sideDigest=createHash("sha256").update(sidePng.stdout).digest("hex");
+   ok(await svc.storage.from("marketing-v2-drafts").upload(sideKey,sidePng.stdout,{contentType:"image/png",upsert:false}));mobileKeys.push(sideKey);
+   owner("insert into public.marketing_creatives(id,campaign_id,device,format,storage_path,width,height,alt,checksum,verified_mime,verified_bytes,verified_at,verified_by,registration_expected_revision,editorial_title,editorial_source_url,editorial_destination_url,editorial_verified_on,editorial_review_by) values("+[q(sidebarId),q(cid),"'desktop'","'rectangle'",q(sideKey),300,250,"'Synthetic sidebar'",q(sideDigest),"'image/png'",sidePng.stdout.length,"now()",q(admin.userId),4,"'Synthetic sidebar editorial'","'https://source.example/terms'","'https://affiliate.example/sidebar'","(now() at time zone 'UTC')::date","(now() at time zone 'UTC')::date+4"].join(",")+")");
+   const longBody=JSON.stringify([1,2,3].map(i=>({type:"h2",content:"Synthetic "+i})));
+   for(const [id,slug,body] of [[sidebarArticle,"qa-sidebar",longBody],[sidebarShort,"qa-sidebar-short","[]"],[sidebarOther,"qa-sidebar-exclusive",longBody]])owner("insert into public.blog_posts(id,slug,title,category,published,body) values("+[q(id),q(slug),"'Synthetic sidebar article'","'Noticias'","true",q(body)].join(",")+")");
+   owner("insert into marketing_v2_private.article_editorial_rules(article_id,partner_id,revision) values("+q(sidebarOther)+","+q(wpt.id)+",1)");
+   const proposal={p_campaign:cid,p_expected_revision:1,p_article:sidebarArticle,p_placement:"article_sidebar",p_priority:50,p_desktop:sidebarId,p_mobile:null,p_remove:false};
+   for(const client of [anon,svc,player.client])assert.ok((await client.rpc("marketing_save_article_proposal",proposal)).error);
+   assert.ok((await admin.client.rpc("marketing_save_article_proposal",{...proposal,p_mobile:mobileCardId})).error,"sidebar rejects mobile");
+   assert.ok((await admin.client.rpc("marketing_save_article_proposal",{...proposal,p_desktop:kid})).error,"sidebar rejects wrong format");
+   assert.ok((await admin.client.rpc("marketing_save_article_proposal",{...proposal,p_article:sidebarOther})).error,"exclusive partner mismatch");
+   const saved=ok(await admin.client.rpc("marketing_save_article_proposal",proposal));assert.equal(saved.revision,2);assert.ok(saved.assignmentId);
+   const preview=ok(await admin.client.rpc("marketing_read_article_editorial_preview",{p_article:sidebarArticle,p_placement:"article_sidebar"}));
+   assert.ok(preview.proposals.some(a=>a.id===saved.assignmentId&&a.desktop===sidebarId&&a.mobile===null));
+   assert.ok(preview.pieces.some(k=>k.id===sidebarId&&k.width===300&&k.height===250&&!Object.hasOwn(k.editorial,"destinationUrl")));
+   console.log("PASS: isolated sidebar editorial administrator, exact PC rectangle, no mobile, no competitor, redacted preview");
+   const input={p_id:cid,p_expected_revision:2,p_action:"approve",p_countries:["XY","XZ"],p_evidence:"https://source.example/approval",p_hosts:["affiliate.example"],p_disclosure:"Synthetic affiliate disclosure",p_reason:"Synthetic isolated approval",p_confirmed:true};
    const invoke=(client=admin.client,patch={})=>client.rpc("marketing_admin_publication",{...input,...patch});
    for(const client of [anon,svc,player.client])assert.ok((await invoke(client)).error);
    for(const patch of [{p_confirmed:false},{p_expected_revision:0},{p_hosts:["unrelated.example"]},{p_countries:[]},{p_evidence:"http://source.example/approval"}])assert.ok((await invoke(admin.client,patch)).error);
-   assert.equal(owner("select status||':'||revision from public.marketing_campaigns where id="+q(cid)),"draft:1");
+   assert.equal(owner("select status||':'||revision from public.marketing_campaigns where id="+q(cid)),"draft:2");
    assert.equal(owner("select count(*) from public.marketing_market_permissions where campaign_id="+q(cid)),"0");
-   assert.deepEqual(ok(await invoke()),{id:cid,revision:2,status:"approved"});
+   assert.deepEqual(ok(await invoke()),{id:cid,revision:3,status:"approved"});
    assert.equal(owner("select count(*) from public.marketing_market_permissions where campaign_id="+q(cid)+" and advertising='allowed' and age_control_method='declared_18' and network_risk_method='wpt_location_only' and publisher_territorial_scope='location_only'"),"2");
    assert.equal(owner("select approved::text from public.marketing_creatives where id="+q(kid)),"true");
    assert.equal(owner("select bool_and(enabled)::text from public.marketing_assignments where campaign_id="+q(cid)),"true");
@@ -698,22 +715,28 @@ try{
     const card=placement==="news_directory",mobile=device==="mobile";
     return {placement,family,path,device,id:card?(mobile?mobileCardId:cardId):(mobile?mobileCompactId:kid),width:card?720:mobile?320:728,height:card?405:mobile?100:90,destination:"https://affiliate.example/"+(card?"card":"piece")+(mobile?"-mobile":"")};
    }));
-   await runListSurfacePublisherQA({owner,svc,identity,anonKey,serviceKey,campaignId:cid,cases:listCases});
+   const sidebarScope={...snapArgs,p_placements:["article_mid","article_end","article_sidebar"],p_content_id:sidebarArticle};
+   const side=ok(await svc.rpc("marketing_read_publisher_snapshot",sidebarScope));
+   assert.ok(side.assignments.some(a=>a.creativeId===sidebarId&&a.placement==="article_sidebar"));
+   assert.equal(ok(await svc.rpc("marketing_read_publisher_snapshot",{...sidebarScope,p_device:"mobile"})),null);
+   assert.equal(ok(await svc.rpc("marketing_read_publisher_snapshot",{...sidebarScope,p_content_id:null})),null);
+   listCases.push({placement:"article_sidebar",family:"article",path:"/noticias/qa-sidebar",device:"desktop",id:sidebarId,width:300,height:250,destination:"https://affiliate.example/sidebar"});
+   await runListSurfacePublisherQA({owner,svc,identity,anonKey,serviceKey,campaignId:cid,cases:listCases,deniedPaths:["/noticias/qa-sidebar-short","/noticias/qa-sidebar-exclusive","/noticias/qa-sidebar-missing"]});
    assert.ok((await invoke(admin.client,{p_action:"pause",p_expected_revision:1})).error);
-   assert.deepEqual(ok(await invoke(admin.client,{p_action:"pause",p_expected_revision:2})),{id:cid,revision:3,status:"paused"});
+   assert.deepEqual(ok(await invoke(admin.client,{p_action:"pause",p_expected_revision:3})),{id:cid,revision:4,status:"paused"});
    assert.equal(owner("select bool_or(enabled)::text from public.marketing_assignments where campaign_id="+q(cid)),"false");
    assert.ok(!ok(await svc.rpc("marketing_read_publisher_snapshot",snapArgs)).assignments.some(a=>a.campaignId===cid));
-   assert.deepEqual(ok(await invoke(admin.client,{p_expected_revision:3,p_countries:["XY"]})),{id:cid,revision:4,status:"approved"});
+   assert.deepEqual(ok(await invoke(admin.client,{p_expected_revision:4,p_countries:["XY"]})),{id:cid,revision:5,status:"approved"});
    assert.equal(owner("select advertising from public.marketing_market_permissions where campaign_id="+q(cid)+" and country_code='XZ'"),"denied");
-   assert.deepEqual(ok(await invoke(admin.client,{p_action:"archive",p_expected_revision:4})),{id:cid,revision:5,status:"archived"});
-   assert.ok((await invoke(admin.client,{p_expected_revision:5})).error);
-   assert.equal(owner("select count(*) from public.marketing_change_log where entity='campaign' and entity_id="+q(cid)),"4");
+   assert.deepEqual(ok(await invoke(admin.client,{p_action:"archive",p_expected_revision:5})),{id:cid,revision:6,status:"archived"});
+   assert.ok((await invoke(admin.client,{p_expected_revision:6})).error);
+   assert.equal(owner("select count(*) from public.marketing_change_log where entity='campaign' and entity_id="+q(cid)),"5");
    const hdr={...admin.headers};ok(await admin.client.auth.signOut());
-   const denied=await fetch(origin+"/rest/v1/rpc/marketing_admin_publication",{method:"POST",headers:{...hdr,"Content-Type":"application/json"},body:JSON.stringify({...input,p_expected_revision:5,p_action:"archive"})});assert.ok(!denied.ok);
+   const denied=await fetch(origin+"/rest/v1/rpc/marketing_admin_publication",{method:"POST",headers:{...hdr,"Content-Type":"application/json"},body:JSON.stringify({...input,p_expected_revision:6,p_action:"archive"})});assert.ok(!denied.ok);
    console.log("PASS: B06 admin publication lifecycle, exact approval, market withdrawal, OFF, selection, pause/archive, revision and live role/session guards");
   }finally{
    // Restore the pre-test shared controls/catalog, then remove only the synthetic object and rows.
-   owner("begin; delete from public.marketing_change_log where entity_id="+q(cid)+"; delete from public.marketing_assignments where campaign_id="+q(cid)+"; delete from public.marketing_market_permissions where campaign_id="+q(cid)+"; delete from public.marketing_creatives where campaign_id="+q(cid)+"; delete from public.marketing_campaigns where id="+q(cid)+"; delete from public.marketing_partners where id="+q(testPartner)+"; update public.marketing_partners set slug='wptglobal' where id="+q(wpt.id)+"; "+slots.map(slot=>"update public.marketing_placements set enabled="+restoreBool(slot.enabled)+",revision="+slot.revision+" where key="+q(slot.key)+";").join("")+" update marketing_v2_private.editor_control set enabled="+editor+"; update marketing_v2_private.publication_control set enabled="+restoreBool(publication.enabled)+",emergency_off="+restoreBool(publication.emergency_off)+"; commit");
+   owner("begin; delete from public.marketing_change_log where entity_id="+q(cid)+"; delete from public.marketing_assignments where campaign_id="+q(cid)+"; delete from marketing_v2_private.article_editorial_rules where article_id="+q(sidebarOther)+"; delete from public.blog_posts where id in ("+[sidebarArticle,sidebarShort,sidebarOther].map(q).join(",")+"); delete from public.marketing_market_permissions where campaign_id="+q(cid)+"; delete from public.marketing_creatives where campaign_id="+q(cid)+"; delete from public.marketing_campaigns where id="+q(cid)+"; delete from public.marketing_partners where id="+q(testPartner)+"; update public.marketing_partners set slug='wptglobal' where id="+q(wpt.id)+"; "+slots.map(slot=>"update public.marketing_placements set enabled="+restoreBool(slot.enabled)+",revision="+slot.revision+" where key="+q(slot.key)+";").join("")+" update marketing_v2_private.editor_control set enabled="+editor+"; update marketing_v2_private.publication_control set enabled="+restoreBool(publication.enabled)+",emergency_off="+restoreBool(publication.emergency_off)+"; commit");
    if(uploaded)ok(await svc.storage.from("marketing-v2-drafts").remove([key]));if(cardUploaded)ok(await svc.storage.from("marketing-v2-drafts").remove([cardKey]));if(mobileKeys.length)ok(await svc.storage.from("marketing-v2-drafts").remove(mobileKeys));await svc.auth.admin.deleteUser(admin.userId);
   }
  }

@@ -48,7 +48,7 @@ export function createIsolatedPageProjection<Handle>(config:IsolatedConfig,provi
    if(route.family==="article"&&content?.articleLength!=="short"&&content?.articleLength!=="long")return empty();
    if(route.family==="education"&&content?.editoriallyRelevant!==true)return empty();
    const exclusive=sponsor?.kind==="exclusive"?sponsor.partnerId:undefined;
-   const requested=route.placements.filter(p=>!(config.mode==="publisher"&&p==="article_sidebar")&&!(device==="mobile"&&p==="article_sidebar")&&!(content?.articleLength==="short"&&p!=="article_end"));
+   const requested=route.placements.filter(p=>!(device==="mobile"&&p==="article_sidebar")&&!(content?.articleLength==="short"&&p!=="article_end"));
    if(!requested.length)return empty();
    const scope:QueryScope={countryCode:audience.countryCode,verifiedAgeThreshold:audience.verifiedAgeThreshold,...(audience.declaredAgeThreshold===18?{declaredAgeThreshold:18 as const}:{}),...(audience.networkRisk!==undefined?{networkRisk:audience.networkRisk}:{}),device,placements:requested,contentId:content?.contentId,category:content?.category,exclusivePartnerId:exclusive,exclusivePartnerSlug:sponsor?.kind==="exclusive"?sponsor.partnerSlug:undefined};
    const snapshot=await providers.readSnapshot(scope);

@@ -39,3 +39,15 @@ test("explicit common metadata fills only empty fields and preserves individual 
  assert.throws(()=>fillMissingPieceEditorial(blank,{...common,sourceUrl:"javascript:alert(1)"},"2026-12-11"));
  assert.throws(()=>fillMissingPieceEditorial({...blank,reviewBy:"2026-12-10"},common,"2026-12-11"));
 });
+
+ test("sidebar editorial rectangle is PC-only and preserves exact partner and proposal priority",()=>{
+ const a={...generic,placement:"article_sidebar"},b={...exact,placement:"article_sidebar"};
+ const pc=r=>({...piece(r),format:"rectangle",width:300,height:250});
+ const i={...input,placement:"article_sidebar",proposals:[a,b],pieces:[pc(a),pc(b)]};
+ assert.equal(editorialPreviewIntent(i).pieceId,b.desktop);
+ assert.equal(editorialPreviewIntent({...i,device:"mobile"}).kind,"empty");
+ assert.equal(editorialPreviewIntent({...i,exclusivePartnerId:a.partnerId}).kind,"empty");
+ assert.equal(editorialPreviewIntent({...i,pieces:[pc(a),piece(b)]}).kind,"blocked");
+ assert.equal(editorialPreviewIntent({...i,proposals:[a,{...b,desktop:null}]}).kind,"empty");
+ assert.throws(()=>parseEditorialProposal({...b,mobile:id(20)}));
+ });

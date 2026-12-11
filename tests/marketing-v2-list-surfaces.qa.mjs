@@ -5,7 +5,7 @@ import {build} from "esbuild";
 import {fileURLToPath} from "node:url";
 import {runProjectionBrowserQA} from "./marketing-v2-page-browser.qa.mjs";
 
-export async function runListSurfacePublisherQA({owner,svc,identity,anonKey,serviceKey,campaignId,cases}){
+export async function runListSurfacePublisherQA({owner,svc,identity,anonKey,serviceKey,campaignId,cases,deniedPaths=[]}){
  assert.equal(process.env.GITHUB_ACTIONS,"true");
  assert.equal(process.env.QA_SUPABASE_URL,"http://127.0.0.1:54321");
  assert.equal(process.env.PGHOST,"127.0.0.1");assert.equal(process.env.PGPORT,"55432");
@@ -68,6 +68,11 @@ export async function runListSurfacePublisherQA({owner,svc,identity,anonKey,serv
    assert.equal((await request({...c,guest,country:"ZZ"})).status,404);
    assert.equal((await request({...c,guest,path:"/ranking/qa"})).status,404);
    assert.equal((await request({...c,guest,path:"/blog"})).status,404);
+  }
+  for(const guest of [false,true])for(const path of deniedPaths){
+   const sidebar=cases.find(c=>c.placement==="article_sidebar");assert.ok(sidebar);
+   assert.equal((await request({...sidebar,path,guest})).status,404);
+   assert.equal((await request({...sidebar,path,guest,route:"asset/"+sidebar.id})).status,404);
   }
   live=false;for(const guest of [false,true])assert.equal((await request({...cases[0],guest})).status,404);live=true;
   console.log("PASS: list Pages/Edge signed reads, exact private PC/mobile PNG, destination, country/device/path and OFF denials");

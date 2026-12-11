@@ -140,7 +140,7 @@ export function MarketingV2EditorialWorkspace({draft,pieces,busy,editable,run,on
    <div className="border-t border-sk-border-2 pt-3 space-y-2">
     <h5 className="font-semibold text-sk-text-1">Propuestas específicas de artículos · {workspace.proposals.length}</h5>
     {workspace.proposals.length>0&&<label className="block min-w-0 text-sm text-sk-text-1">Propuestas guardadas<select className={field} disabled={busy||dirty} value={existing?.id??""} onChange={e=>{const p=workspace.proposals.find(x=>x.id===e.target.value);if(p?.contentId)selectScope(p.contentId,p.placement);else setProposal(emptyProposal());}}>
-     <option value="">Elegir propuesta</option>{workspace.proposals.map(p=><option key={p.id} value={p.id}>{articleLabel(p.contentId)} · {p.placement==="article_mid"?"Mitad":"Final"}</option>)}
+     <option value="">Elegir propuesta</option>{workspace.proposals.map(p=><option key={p.id} value={p.id}>{articleLabel(p.contentId)} · {p.placement==="article_mid"?"Mitad":p.placement==="article_end"?"Final":"Lateral PC"}</option>)}
     </select></label>}
     <div className="flex flex-wrap items-end gap-2">
      <label className="flex-1 min-w-0 text-sm text-sk-text-1">Buscar artículo por título o ID<input className={field} maxLength={120} value={term} disabled={busy} onChange={e=>setTerm(e.target.value)}/></label>
@@ -151,21 +151,22 @@ export function MarketingV2EditorialWorkspace({draft,pieces,busy,editable,run,on
      <option value="">Selecciona un artículo</option>{proposal.articleId&&!allArticles.some(a=>a.id===proposal.articleId)&&<option value={proposal.articleId}>{proposal.articleId} · no encontrado</option>}
      {allArticles.map(a=><option key={a.id} value={a.id}>{a.title} · {a.published?"Publicado":"Borrador"}</option>)}
     </select></label>
-    <label className="block min-w-0 text-sm text-sk-text-1">Ubicación específica<select className={field} disabled={busy||dirty} value={proposal.placement} onChange={e=>selectScope(proposal.articleId,e.target.value as EditorialPlacement)}><option value="article_mid">Artículo · Mitad</option><option value="article_end">Artículo · Final</option></select></label>
+    <label className="block min-w-0 text-sm text-sk-text-1">Ubicación específica<select className={field} disabled={busy||dirty} value={proposal.placement} onChange={e=>selectScope(proposal.articleId,e.target.value as EditorialPlacement)}><option value="article_mid">Artículo · Mitad</option><option value="article_end">Artículo · Final</option><option value="article_sidebar">Artículo · Lateral PC (300 × 250)</option></select></label>
     <fieldset className="grid min-w-0 gap-2 sm:grid-cols-2" disabled={!canWrite||!proposal.articleId||pieceDirty||ruleDirty}>
      <legend className="text-sm text-sk-text-2">Propuesta deshabilitada</legend>
      <label className="text-sm text-sk-text-1">Prioridad específica<input type="number" min={0} max={100} step={1} className={field} value={proposal.priority} onChange={e=>setProposal(p=>({...p,priority:Number(e.target.value)}))}/></label>
-     {(["desktop","mobile"] as const).map(device=><label key={device} className="text-sm text-sk-text-1">Imagen específica · {device==="desktop"?"PC":"Móvil"}<select className={field} value={proposal[device]??""} onChange={e=>setProposal(p=>({...p,[device]:e.target.value||null}))}><option value="">Sin imagen</option>{pieces.filter(p=>p.device===device&&p.format==="billboard"&&workspace.pieces.some(x=>x.id===p.id&&!x.approved)).map(p=><option key={p.id} value={p.id}>{pieceLabel(p)}</option>)}</select></label>)}
+     {(["desktop","mobile"] as const).filter(device=>device==="desktop"||proposal.placement!=="article_sidebar").map(device=><label key={device} className="text-sm text-sk-text-1">Imagen específica · {device==="desktop"?"PC":"Móvil"}<select className={field} value={proposal[device]??""} onChange={e=>setProposal(p=>({...p,[device]:e.target.value||null}))}><option value="">Sin imagen</option>{pieces.filter(p=>p.device===device&&p.format===(proposal.placement==="article_sidebar"?"rectangle":"billboard")&&workspace.pieces.some(x=>x.id===p.id&&!x.approved)).map(p=><option key={p.id} value={p.id}>{pieceLabel(p)}</option>)}</select></label>)}
      <div className="flex flex-wrap gap-2 sm:col-span-2">
       <button className={action} disabled={!allArticles.some(a=>a.id===proposal.articleId)||!Number.isInteger(proposal.priority)||proposal.priority<0||proposal.priority>100} onClick={()=>void updateScope()}>Guardar propuesta por artículo</button>
       {existing&&<button className={action} disabled={proposalDirty} onClick={()=>void updateScope(true)}>Retirar propuesta específica</button>}
      </div>
     </fieldset>
     {proposalDirty&&<button className={action} disabled={busy} onClick={()=>setProposal(savedProposal)}>Descartar cambios de propuesta</button>}
-    {existing&&<div className="flex flex-wrap gap-2">{(["desktop","mobile"] as const).map(device=>{
+    {existing&&<div className="flex flex-wrap gap-2">{(["desktop","mobile"] as const).filter(device=>device==="desktop"||existing.placement!=="article_sidebar").map(device=>{
      const p=pieces.find(x=>x.id===existing[device]);return <button key={device} className={action} disabled={busy||!p} onClick={()=>{if(p)onPreview(p);}}>Previsualizar propuesta {device==="desktop"?"PC":"Móvil"}</button>;
     })}</div>}
     {proposal.articleId&&allArticles.some(a=>a.id===proposal.articleId)&&<MarketingV2ArticleSimulation key={proposal.articleId+":"+proposal.placement+":"+draft.revision} articleId={proposal.articleId} placement={proposal.placement} busy={busy} editable={canWrite&&!pieceDirty&&!proposalDirty} blocked={pieceDirty||proposalDirty} onDirtyChange={setRuleDirty} run={run} onMessage={onMessage} onPreview={onPreview}/>}
+    {proposal.placement==="article_sidebar"&&<p className="text-sm text-sk-text-2">Sólo PC y artículos largos. La publicación conserva el límite y la prioridad de los bloques intermedio y final.</p>}
     <p className="text-sm text-sk-text-2">La propuesta específica no hereda la imagen de otro dispositivo. La vista previa usa la pieza guardada, sin enlace comercial.</p>
    </div>
   </>}

@@ -462,7 +462,14 @@ export default function BlogPostPage() {
             </div>
           )}
 
-          <style>{`.blog-grid { max-width: 800px; margin: 0 auto; padding: 0 1.5rem; }`}</style>
+          <style>{`.blog-grid { max-width: 800px; margin: 0 auto; padding: 0 1.5rem; }
+          .shark-article-ad-sidebar { display: none; min-width: 0; }
+          @media (min-width: 768px) {
+            .blog-grid:has(> .shark-article-ad-sidebar [data-marketing-v2-slot="article_sidebar"]) {
+              max-width: 1120px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(200px, min(30vw, 300px)); gap: 24px; align-items: start;
+            }
+            .shark-article-ad-sidebar:has([data-marketing-v2-slot="article_sidebar"]) { display: block; padding-top: 3rem; }
+          }`}</style>
 
           <div className="blog-grid shark-article-page">
             <div style={{ minWidth: 0 }}>
@@ -641,6 +648,7 @@ export default function BlogPostPage() {
                 </div>
               </div>
             </div>
+            <aside className="shark-article-ad-sidebar" aria-label="Publicidad lateral del artículo"><MarketingV2PreviewSlot placement="article_sidebar" /></aside>
           </div>
         </>
       )}

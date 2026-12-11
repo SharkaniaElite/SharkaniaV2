@@ -29,7 +29,7 @@ test("B06 actual App mounts existing and three new list slots and retains OFF de
  assert.match(mount,/if\(!allowed\)/);assert.match(mount,/subscription\.unsubscribe\(\)/);
  assert.match(mount,/scopeKey=\{String\(identity\.revision\)\}/);
  assert.match(preview,/const key=path\+"\|"\+device\+"\|"\+mode\+"\|"\+scopeKey/);
- for(const [path,slots] of [["src/pages/arena-home.tsx",["home_featured","home_directory"]],["src/pages/blog-post.tsx",["article_mid","article_end"]],["src/pages/promotions.tsx",["promotion_directory"]],["src/pages/ranking.tsx",["ranking_info"]],["src/pages/calendar.tsx",["calendar_info"]],["src/pages/noticias.tsx",["news_directory"]]]){
+ for(const [path,slots] of [["src/pages/arena-home.tsx",["home_featured","home_directory"]],["src/pages/blog-post.tsx",["article_mid","article_end","article_sidebar"]],["src/pages/promotions.tsx",["promotion_directory"]],["src/pages/ranking.tsx",["ranking_info"]],["src/pages/calendar.tsx",["calendar_info"]],["src/pages/noticias.tsx",["news_directory"]]]){
   const source=read(path);
   for(const slot of slots)assert.equal(source.split('<MarketingV2PreviewSlot placement="'+slot+'" />').length,2);
  }
