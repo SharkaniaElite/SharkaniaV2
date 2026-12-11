@@ -150,6 +150,13 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-simple-surfaces-candidate.sql
           psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-reviewed-contexts-candidate.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/marketing-v2-reviewed-contexts-smoke.sql
+          psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-reviewed-contexts-admin-candidate.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/marketing-v2-reviewed-contexts-smoke.sql
+          psql -X -v ON_ERROR_STOP=1 -c "NOTIFY pgrst, 'reload schema';"
+          sleep 2
+          node --check tests/marketing-v2-reviewed-contexts-admin-local.qa.mjs
+          node tests/marketing-v2-reviewed-contexts-admin-local.qa.mjs
+          psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-reviewed-contexts-admin-rollback.NO-GO.sql
           psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-reviewed-contexts-rollback.NO-GO.sql
           psql -X -v ON_ERROR_STOP=1 -c "NOTIFY pgrst, 'reload schema';"
           sleep 2

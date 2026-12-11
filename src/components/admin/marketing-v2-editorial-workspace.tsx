@@ -6,6 +6,7 @@ import type {ArticleOption,EditorialWorkspace,ProposalInput,EditorialPreviewPiec
 import {fillMissingPieceEditorial,pieceEditorialMissing} from "../../lib/marketing-v2/editorial-draft-contract";
 import type {PieceEditorial,EditorialPlacement} from "../../lib/marketing-v2/editorial-draft-contract";
 import {MarketingV2ArticleSimulation} from "./marketing-v2-article-simulation";
+import {MarketingV2SurfaceReviews} from "./marketing-v2-surface-reviews";
 
 const field="w-full min-w-0 rounded-lg border border-sk-border-2 bg-sk-bg-1 p-2 text-sk-text-1";
 const action="rounded-lg border border-sk-border-2 px-3 py-2 text-sm text-sk-accent disabled:opacity-40";
@@ -22,18 +23,19 @@ type Props={
 };
 export function MarketingV2EditorialWorkspace({draft,pieces,busy,editable,run,onDirtyChange,onRevision,onMessage,onPreview}:Props){
  const [workspace,setWorkspace]=useState<EditorialWorkspace|null>(null);
+ const [contextOpen,setContextOpen]=useState(false);
  const [pieceId,setPieceId]=useState(""),[pieceForm,setPieceForm]=useState<PieceEditorial>(blankEditorial);
  const [term,setTerm]=useState(""),[found,setFound]=useState<ArticleOption[]>([]),[more,setMore]=useState(false);
  const [proposal,setProposal]=useState<ProposalInput>(emptyProposal),[ruleDirty,setRuleDirty]=useState(false);
  const [bulkOpen,setBulkOpen]=useState(false),[bulkIds,setBulkIds]=useState<string[]>([]),[bulkVerified,setBulkVerified]=useState(""),[bulkReview,setBulkReview]=useState(""),[bulkConfirmed,setBulkConfirmed]=useState(false);
  const loaded=!!workspace&&workspace.revision===draft.revision;
- const bulkCanWrite=loaded&&editable&&!busy;
+ const bulkCanWrite=loaded&&editable&&!busy&&!contextOpen;
  const canWrite=bulkCanWrite&&!bulkOpen;
  const selectedPiece=workspace?.pieces.find(p=>p.id===pieceId),existing=workspace?.proposals.find(p=>p.contentId===proposal.articleId&&p.placement===proposal.placement);
  const savedProposal:ProposalInput=existing?{articleId:proposal.articleId,placement:proposal.placement,priority:existing.priority,desktop:existing.desktop,mobile:existing.mobile}:{...emptyProposal(),articleId:proposal.articleId,placement:proposal.placement};
  const pieceDirty=!!selectedPiece&&JSON.stringify(pieceForm)!==JSON.stringify(selectedPiece.editorial);
  const proposalDirty=!!workspace&&!!proposal.articleId&&JSON.stringify(proposal)!==JSON.stringify(savedProposal);
- const dirty=pieceDirty||proposalDirty||ruleDirty||bulkOpen;
+ const dirty=pieceDirty||proposalDirty||ruleDirty||bulkOpen||contextOpen;
  const bulkEligible=(workspace?.pieces??[]).filter(p=>!p.approved&&pieceEditorialMissing(p.editorial)&&pieces.some(k=>k.id===p.id));
  useEffect(()=>{onDirtyChange(dirty);},[dirty,onDirtyChange]);
  useEffect(()=>()=>onDirtyChange(false),[onDirtyChange]);
@@ -106,6 +108,9 @@ export function MarketingV2EditorialWorkspace({draft,pieces,busy,editable,run,on
  return <section aria-label="Editorial privada por pieza y artículo" className="space-y-3 min-w-0 rounded-lg border border-sk-border-2 p-3">
   <h4 className="font-bold text-sk-text-1">Editorial por pieza y artículo</h4>
   <p className="text-sm text-sk-text-2">Solo propuestas privadas. No modifica los banners antiguos ni autoriza publicación.</p>
+  {!contextOpen&&<button className={action} disabled={busy||dirty||!editable} onClick={()=>setContextOpen(true)}>Revisar contextos de otras ubicaciones</button>}
+  {contextOpen&&<MarketingV2SurfaceReviews busy={busy} run={run} onClose={()=>setContextOpen(false)}/>}
+  <fieldset disabled={contextOpen} className="min-w-0 space-y-3">
   <button className={action} disabled={busy||dirty} onClick={()=>void load()}>Consultar detalles editoriales</button>
   {dirty&&<p role="status" className="text-sm text-sk-text-2">Hay cambios editoriales sin guardar. Guarda o descarta antes de cambiar de pieza, artículo o campaña.</p>}
   {loaded&&!editable&&draft.status==="draft"&&<p className="text-sm text-sk-text-2">Guarda los cambios generales o resuelve el conflicto antes de editar datos específicos.</p>}
@@ -170,5 +175,6 @@ export function MarketingV2EditorialWorkspace({draft,pieces,busy,editable,run,on
     <p className="text-sm text-sk-text-2">La propuesta específica no hereda la imagen de otro dispositivo. La vista previa usa la pieza guardada, sin enlace comercial.</p>
    </div>
   </>}
+  </fieldset>
  </section>;
 }
