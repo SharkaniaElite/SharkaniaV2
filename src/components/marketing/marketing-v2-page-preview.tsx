@@ -144,27 +144,48 @@ function PreviewFigure({selected,guest}:{selected:RenderPiece;guest?:GuestScope}
    if(now-since>=1000){done=true;emit("partner_promotion_impression");}
   });
  },[url,emit]);
- return <figure data-marketing-v2-slot={placement} className="mx-auto my-4 min-w-0 overflow-hidden rounded-xl border border-sk-border-2 bg-sk-bg-2" style={{maxWidth:piece.image.width}}>
-  <p className="px-3 py-1 text-xs text-sk-text-2">{piece.commercial?"Publicidad · enlace de afiliado":"Simulación · contenido comercial"}</p>
-  <img ref={image} src={url} width={piece.image.width} height={piece.image.height} alt={piece.image.alt} className="block h-auto w-full" decoding="async"/>
-  <figcaption className="space-y-1 p-3 text-sm text-sk-text-1"><strong>{piece.title}</strong><p className="text-sk-text-2">{piece.disclosure}</p>{piece.commercial?<CommercialDetails commercial={piece.commercial} emit={emit}/>:<p className="text-xs text-sk-text-2">Vista previa sin enlaces activos.</p>}
-  {guest&&piece.commercial&&<details className="text-xs text-sk-text-2"><summary className="cursor-pointer">Medición opcional de este anuncio</summary><p className="my-2">{GUEST_MEASUREMENT_NOTICE.text}</p>{status==="idle"&&<span className="flex flex-wrap gap-2"><button type="button" onClick={e=>void grant(e)} className="rounded border px-2 py-1">Acepto esta medición</button><button type="button" onClick={()=>setStatus("finished")} className="rounded border px-2 py-1">No autorizo</button></span>}{status==="pending"&&<p role="status">Consultando autorización…</p>}{status==="active"&&<button type="button" onClick={e=>void withdraw(e)} className="rounded border px-2 py-1">Retirar autorización</button>}{status==="finished"&&<p role="status">Medición detenida para este anuncio.</p>}{status==="unavailable"&&<p role="status">Medición no disponible. Puede seguir navegando.</p>}</details>}</figcaption>
+ const bannerImage=<img ref={image} src={url} width={piece.image.width} height={piece.image.height} alt={piece.image.alt} className="block h-auto w-full" decoding="async"/>;
+ // Only a publisher-authorized projection has a commercial destination. The
+ // simulation remains inert, including its image. Disclosure is never folded.
+ return <figure data-marketing-v2-slot={placement} className={piece.commercial?"mx-auto my-4 w-full min-w-0":"mx-auto my-4 min-w-0 overflow-hidden rounded-xl border border-sk-border-2 bg-sk-bg-2"} style={{maxWidth:piece.image.width}}>
+  <p className={piece.commercial?"px-1 pb-1 text-xs text-sk-text-2":"px-3 py-1 text-xs text-sk-text-2"}>{piece.commercial?"Publicidad · enlace de afiliado":"Simulación · contenido comercial"}</p>
+  {piece.commercial?<a data-marketing-v2-banner-link href={piece.commercial.destinationUrl} target="_blank" rel="sponsored noopener noreferrer" aria-label={"Ver promoción: "+piece.title} onClick={e=>{
+   const img=image.current;
+   if(!img||!img.complete||img.naturalWidth<1||!commercialElementVisible(img))return;
+   commercialClick(e,"partner_promotion_click",emit);
+  }} className="block rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sk-accent">{bannerImage}</a>:bannerImage}
+  <figcaption className={piece.commercial?"space-y-1 px-1 pt-1 text-xs text-sk-text-2":"space-y-1 p-3 text-sm text-sk-text-1"}>
+   {!piece.commercial&&<strong>{piece.title}</strong>}
+   <p data-marketing-v2-disclosure className="text-sk-text-2 break-words">{piece.disclosure}</p>
+   <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
+    {piece.commercial?<CommercialDetails title={piece.title} commercial={piece.commercial} emit={emit}/>:<p className="text-xs text-sk-text-2">Vista previa sin enlaces activos.</p>}
+    {guest&&piece.commercial&&<details data-marketing-v2-measurement className="text-xs text-sk-text-2 open:w-full"><summary className="cursor-pointer py-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sk-accent">Medición opcional de este anuncio</summary><p className="my-2">{GUEST_MEASUREMENT_NOTICE.text}</p>{status==="idle"&&<span className="flex flex-wrap gap-2"><button type="button" onClick={e=>void grant(e)} className="rounded border px-2 py-1 min-h-8 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sk-accent">Acepto esta medición</button><button type="button" onClick={()=>setStatus("finished")} className="rounded border px-2 py-1 min-h-8 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sk-accent">No autorizo</button></span>}{status==="pending"&&<p role="status">Consultando autorización…</p>}{status==="active"&&<button type="button" onClick={e=>void withdraw(e)} className="rounded border px-2 py-1 min-h-8 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sk-accent">Retirar autorización</button>}{status==="finished"&&<p role="status">Medición detenida para este anuncio.</p>}{status==="unavailable"&&<p role="status">Medición no disponible. Puede seguir navegando.</p>}</details>}
+   </div>
+  </figcaption>
  </figure>;
 }
 
-function CommercialDetails({commercial,emit}:{commercial:NonNullable<PreviewPiece["commercial"]>;emit?:(event:EventName)=>void}){
- const click=(e:MouseEvent<HTMLAnchorElement>,event:EventName)=>{
-  if(!emit||!e.nativeEvent.isTrusted||document.visibilityState!=="visible")return;
-  if(typeof e.currentTarget.checkVisibility!=="function"||!e.currentTarget.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))return;
-  const r=e.currentTarget.getBoundingClientRect();if(r.width>0&&r.height>0&&r.bottom>0&&r.right>0&&r.top<innerHeight&&r.left<innerWidth)emit(event);
- };
+function commercialElementVisible(element:HTMLElement){
+ if(typeof element.checkVisibility!=="function"||!element.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))return false;
+ const r=element.getBoundingClientRect();
+ return r.width>0&&r.height>0&&r.bottom>0&&r.right>0&&r.top<innerHeight&&r.left<innerWidth;
+}
+function commercialClick(e:MouseEvent<HTMLAnchorElement>,event:EventName,emit?:((event:EventName)=>void)){
+ if(!emit||!e.nativeEvent.isTrusted||document.visibilityState!=="visible"||!commercialElementVisible(e.currentTarget))return;
+ emit(event);
+}
+
+function CommercialDetails({title,commercial,emit}:{title:string;commercial:NonNullable<PreviewPiece["commercial"]>;emit?:(event:EventName)=>void}){
  return <>
-  {commercial.description&&<p>{commercial.description}</p>}
-  {commercial.customText&&<p>{commercial.customText}</p>}
-  {commercial.customCode&&<p>Código: <strong>{commercial.customCode}</strong></p>}
-  <div className="flex flex-wrap gap-3">
-   <a onClick={e=>click(e,"partner_promotion_click")} href={commercial.destinationUrl} target="_blank" rel="sponsored noopener noreferrer" className="font-semibold underline">Ver promoción</a>
-   <a onClick={e=>click(e,"partner_promotion_terms_click")} href={commercial.sourceUrl} target="_blank" rel="noopener noreferrer" className="text-xs underline">Consultar condiciones</a>
-  </div>
+  <a onClick={e=>commercialClick(e,"partner_promotion_terms_click",emit)} href={commercial.sourceUrl} target="_blank" rel="noopener noreferrer" className="py-1 underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-sk-accent">Consultar condiciones</a>
+  <details data-marketing-v2-commercial-details className="text-xs text-sk-text-2 open:w-full">
+   <summary className="cursor-pointer py-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sk-accent">Información del anuncio</summary>
+   <div className="space-y-1 pb-1 break-words">
+    <strong className="text-sk-text-1">{title}</strong>
+    {commercial.description&&<p>{commercial.description}</p>}
+    {commercial.customText&&<p>{commercial.customText}</p>}
+    {commercial.customCode&&<p>Código: <strong>{commercial.customCode}</strong></p>}
+   </div>
+  </details>
  </>;
 }
