@@ -6,6 +6,7 @@ import type {PageProjection,PublicPiece} from "./page-projection";
 
 /** Isolated preview consumes only the protected HTTP DTO. No active links or telemetry. */
 export type PreviewPiece=Omit<PublicPiece,"sourceUrl"|"destinationUrl"|"telemetry"|"editorial">&{commercial?:{destinationUrl:string;sourceUrl:string;description:string;customText:string;customCode:string};measurement?:{capability:string;expiresAt:string}};
+export type GuestPermission={capability:string;expiresAt:string;deadline:number};
 export type PreviewProjection=Omit<PageProjection,"pieces">&{pieces:readonly PreviewPiece[]};
 const CACHE="private, no-store, max-age=0";
 const BASE="https://sharkania.com/api/marketing-v2/";
@@ -104,17 +105,28 @@ export function createIsolatedProtectedPreviewClient(transport:(request:Request)
   if(!signal.aborted)selection={key:selectionKey(path,device),guest};
   return result;
  };
- const guestWrite=async(path:string,device:Device,creativeId:string,body:Record<string,unknown>,signal:AbortSignal,withdraw=false)=>{
+ const guestWrite=async(path:string,device:Device,creativeId:string,body:Record<string,unknown>,signal:AbortSignal,withdraw=false,grant=false)=>{
   if(!guestMeasurement||getToken()||!id(creativeId)||!withdraw&&(selection?.key!==selectionKey(path,device)||!selection.guest))return null;
   try{const r=await request("event/"+creativeId,path,device,signal,JSON.stringify(body),true);if(!r||mime(r)!=="application/json")return null;
-   const bytes=await bounded(r,256,signal);return bytes&&!signal.aborted?JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes)):null;
+   const bytes=await bounded(r,256,signal);if(!bytes||signal.aborted)return null;
+   const value=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));
+   return grant?{value,serverTime:r.headers.get("x-sharkania-grant-time")}:value;
   }catch{return null;}
  };
  return {
   async grantGuest(path:string,device:Device,creativeId:string,scopeId:string,version:string,noticeSha256:string,signal:AbortSignal){
    if(!id(scopeId)||!/^[a-z0-9-]{1,80}$/.test(version)||!/^[a-f0-9]{64}$/.test(noticeSha256))return null;
-   const r=await guestWrite(path,device,creativeId,{action:"grant",scope:scopeId,version,noticeSha256},signal);
-   return record(r)&&keys(r,["capability","expiresAt"])&&id(r.capability)&&typeof r.expiresAt==="string"&&Number.isFinite(Date.parse(r.expiresAt))&&Date.parse(r.expiresAt)>Date.now()&&Date.parse(r.expiresAt)<=Date.now()+300000?{capability:r.capability,expiresAt:r.expiresAt}:null;
+   const started=performance.now();
+   const response=await guestWrite(path,device,creativeId,{action:"grant",scope:scopeId,version,noticeSha256},signal,false,true);
+   const received=performance.now(),r=response?.value,serverTime=response?.serverTime;
+   if(signal.aborted||!record(r)||!keys(r,["capability","expiresAt"])||!id(r.capability)||typeof r.expiresAt!=="string"||
+      typeof serverTime!=="string"||!/^[1-9][0-9]{12}$/.test(serverTime))return null;
+   const remaining=Date.parse(r.expiresAt)-Number(serverTime);
+   // Charge the entire round trip and parsing time against the server's remaining
+   // lifetime. Never use the browser wall clock to extend a guest authorization.
+   const deadline=started+remaining;
+   if(!Number.isFinite(started)||!Number.isFinite(received)||received<started||!Number.isFinite(remaining)||remaining<=0||remaining>300000||deadline<=received)return null;
+   return {capability:r.capability,expiresAt:r.expiresAt,deadline} satisfies GuestPermission;
   },
   async recordGuest(path:string,device:Device,creativeId:string,capability:string,event:EventName,signal:AbortSignal){
    if(!id(capability)||!["partner_promotion_impression","partner_promotion_click","partner_promotion_terms_click"].includes(event))return false;
