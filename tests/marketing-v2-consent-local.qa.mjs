@@ -10,6 +10,7 @@ import {fileURLToPath} from "node:url";
 import {boundedRead} from "../scripts/marketing-v2-local/bounded-read.mjs";
 import {runProjectionBrowserQA} from "./marketing-v2-page-browser.qa.mjs";
 import {runListSurfacePublisherQA} from "./marketing-v2-list-surfaces.qa.mjs";
+import {runReviewedPublisherQA} from "./marketing-v2-reviewed-publisher.qa.mjs";
 assert.equal(process.env.GITHUB_ACTIONS,"true");
 assert.equal(process.env.QA_SUPABASE_URL,"http://127.0.0.1:54321");
 assert.equal(process.env.PGHOST,"127.0.0.1");assert.equal(process.env.PGPORT,"55432");assert.equal(process.env.PGDATABASE,"postgres");
@@ -705,6 +706,7 @@ try{
    owner("update marketing_v2_private.publication_control set enabled=true,emergency_off=false");
    const snap=ok(await svc.rpc("marketing_read_publisher_snapshot",snapArgs));
    assert.ok(snap.assignments.some(a=>a.campaignId===cid&&a.creativeId===kid),"approved exact piece selected");
+   await runReviewedPublisherQA({owner,svc,anon,player:player.client,campaign:cid,partner:testPartner,desktop:kid,mobile:mobileCompactId,wrongCreative:cardId});
    for(const [place,piece,family,path,dest] of [["ranking_info",kid,"ranking","/ranking","https://affiliate.example/piece"],["calendar_info",kid,"calendar","/calendar","https://affiliate.example/piece"],["news_directory",cardId,"news_index","/noticias","https://affiliate.example/card"]]){
     const a={...snapArgs,p_placements:[place]},result=ok(await svc.rpc("marketing_read_publisher_snapshot",a));
     assert.ok(result.assignments.some(x=>x.campaignId===cid&&x.creativeId===piece&&x.placement===place));

@@ -156,12 +156,17 @@ jobs:
           sleep 2
           node --check tests/marketing-v2-reviewed-contexts-admin-local.qa.mjs
           node tests/marketing-v2-reviewed-contexts-admin-local.qa.mjs
-          psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-reviewed-contexts-admin-rollback.NO-GO.sql
-          psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-reviewed-contexts-rollback.NO-GO.sql
+          psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-reviewed-publisher-candidate.sql
+          node --check tests/marketing-v2-reviewed-publisher.qa.mjs
           psql -X -v ON_ERROR_STOP=1 -c "NOTIFY pgrst, 'reload schema';"
           sleep 2
           node --check tests/marketing-v2-consent-local.qa.mjs
           node tests/marketing-v2-consent-local.qa.mjs
+          psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-reviewed-publisher-rollback.NO-GO.sql
+          psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-reviewed-contexts-admin-rollback.NO-GO.sql
+          psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-reviewed-contexts-rollback.NO-GO.sql
+          psql -X -v ON_ERROR_STOP=1 -c "NOTIFY pgrst, 'reload schema';"
+          sleep 2
           node --check tests/marketing-v2-partner-editor-local.qa.mjs
           node tests/marketing-v2-partner-editor-local.qa.mjs
       - name: Retrieve same-run validated WASM artifact
