@@ -6,12 +6,14 @@ import type {PlacementKey} from "../../lib/marketing-v2/core";
 
 type Campaign={id:string;title:string;revision:number;status:"draft"|"paused"|"approved";source_url:string|null;destination_url:string|null;starts_at:string|null;ends_at:string|null;review_due_at:string|null;disclosure:string|null;marketing_partners:{slug:string}|null};
 type Assignment={placement_key:PlacementKey;content_id:string|null;desktop_creative_id:string|null;mobile_creative_id:string|null;explicit_device_selection:boolean};
-type Piece={id:string;alt:string;editorial_title:string|null;editorial_source_url:string|null;editorial_destination_url:string|null;editorial_review_by:string|null};
+type Piece={id:string;alt:string;editorial_title:string|null;editorial_source_url:string|null;editorial_destination_url:string|null;editorial_review_by:string|null;editorial_verified_on:string|null};
 type Market={country_code:string;advertising:string;evidence_url:string|null};
 type Review={campaign:Campaign;assignments:Assignment[];pieces:Piece[];markets:Market[]};
 const field="w-full min-w-0 rounded-lg border border-sk-border-2 bg-sk-bg-1 p-2";
 const button="rounded-lg border border-sk-border-2 px-3 py-2 text-sk-accent disabled:opacity-40";
 const labels={draft:"Borrador",paused:"Pausada",approved:"Aprobada"};
+// Mirrors the current hosted admin_publication pilot; informational only, never grants permission.
+const currentPublisherSlots=new Set<PlacementKey>(["home_featured","home_directory","promotion_directory","article_mid","article_end"]);
 function checked<T>(r:{data:T;error:{message?:string;code?:string}|null}):NonNullable<T>{
  if(r.error||r.data==null)throw new EditorError(r.error?.code==="40001"?"Conflicto de revisión. Recarga la campaña.":r.error?.message??"Operación no disponible.",r.error?.code==="40001");
  return r.data as NonNullable<T>;
@@ -33,7 +35,7 @@ export function MarketingV2Publication({blocked,run,onChanged}:{blocked:boolean;
  async function open(id:string){await run(async current=>{const epoch=local.current;const list=await catalog(),c=list.find(x=>x.id===id);if(!c)throw new EditorError("Campaña no disponible.");
   const [a,k,m]=await Promise.all([
    supabase.from("marketing_assignments").select("placement_key,content_id,desktop_creative_id,mobile_creative_id,explicit_device_selection").eq("campaign_id",id).limit(201),
-   supabase.from("marketing_creatives").select("id,alt,editorial_title,editorial_source_url,editorial_destination_url,editorial_review_by").eq("campaign_id",id).limit(101),
+   supabase.from("marketing_creatives").select("id,alt,editorial_title,editorial_source_url,editorial_destination_url,editorial_review_by,editorial_verified_on").eq("campaign_id",id).limit(101),
    supabase.from("marketing_market_permissions").select("country_code,advertising,evidence_url").eq("campaign_id",id).limit(101)
   ]);const assignments=checked(a) as unknown as Assignment[],pieces=checked(k) as unknown as Piece[],markets=checked(m) as unknown as Market[];
   const latest=checked(await supabase.from("marketing_campaigns").select("revision,status").eq("id",id).single());
@@ -41,6 +43,8 @@ export function MarketingV2Publication({blocked,run,onChanged}:{blocked:boolean;
   if(current()&&epoch===local.current){setRows(list);setReview({campaign:c,assignments,pieces,markets});setCountries(markets.filter(x=>x.advertising==="allowed").map(x=>x.country_code).join(", "));setEvidence("");setDisclosure(c.disclosure??"");setReason("");setConfirmed(false);}
  });}
  const selected=review?review.pieces.filter(k=>review.assignments.some(a=>a.desktop_creative_id===k.id||a.mobile_creative_id===k.id)):[];
+ const unsupported=review?[...new Set(review.assignments.filter(a=>!currentPublisherSlots.has(a.placement_key)).map(a=>a.placement_key))]:[];
+ const missingMetadata=selected.filter(k=>!k.editorial_title?.trim()||!host(k.editorial_source_url)||!host(k.editorial_destination_url)||!k.editorial_review_by||!k.editorial_verified_on);
  const hosts=Array.from(new Set([host(review?.campaign.destination_url??null),...selected.map(k=>host(k.editorial_destination_url))].filter((h):h is string=>!!h))).sort();
  const codes=countries.split(",").map(s=>s.trim().toUpperCase()).filter(Boolean);
  const canApprove=!!review&&review.campaign.status!=="approved"&&review.campaign.marketing_partners?.slug==="wptglobal"&&selected.length>0&&codes.length>0&&codes.length<=30&&codes.every(c=>/^[A-Z]{2}$/.test(c))&&new Set(codes).size===codes.length&&!!host(evidence)&&!!disclosure.trim()&&hosts.length>0;
@@ -59,6 +63,8 @@ export function MarketingV2Publication({blocked,run,onChanged}:{blocked:boolean;
  <p>Fuente: {review.campaign.source_url??"Pendiente"}</p><p className="break-all">Destino: {review.campaign.destination_url??"Pendiente"}</p>
  <p>Inicio: {review.campaign.starts_at??"Pendiente"} · Fin: {review.campaign.ends_at??"Pendiente"} · Revisión: {review.campaign.review_due_at??"Pendiente"} (UTC)</p>
  <p className="font-semibold">Asignaciones y piezas exactas</p>
+ {review.campaign.status!=="approved"&&unsupported.length>0&&<p role="alert" className="text-amber-400">Todavía sin soporte de publicación: {unsupported.map(p=>PLACEMENT_LABELS[p]??p).join(", ")}. La aprobación actual rechaza estas propuestas; conserva el borrador hasta habilitar las superficies.</p>}
+ {review.campaign.status!=="approved"&&missingMetadata.length>0&&<p className="text-amber-400">{missingMetadata.length} imágenes seleccionadas con metadatos incompletos. Usa «Completar metadatos comunes de imágenes» en el editor y vuelve a consultar la campaña.</p>}
  {review.assignments.map(a=><div className="border rounded p-2" key={a.placement_key+":"+(a.content_id??"general")}><p>{PLACEMENT_LABELS[a.placement_key]??a.placement_key} · {a.content_id??"General"}</p>{(["desktop","mobile"] as const).map(d=>{const k=review.pieces.find(p=>p.id===(d==="desktop"?a.desktop_creative_id:a.mobile_creative_id));return <div key={d} className="break-all"><strong>{d==="desktop"?"PC":"Móvil"}:</strong> {k?<>{k.alt} · {k.editorial_title??"Título pendiente"} · {k.editorial_destination_url??"Destino pendiente"} · fuente {k.editorial_source_url??"Pendiente"} · revisión {k.editorial_review_by??"Pendiente"}</>:"Sin imagen"}</div>;})}</div>)}
  <p>Permisos registrados: {review.markets.map(m=>m.country_code+" "+m.advertising).join(", ")||"Ninguno"}</p>
  {review.campaign.status!=="approved"?<><label className="block">Países expresamente autorizados (ISO de dos letras, separados por coma)<input className={field} value={countries} onChange={e=>{setCountries(e.target.value);setConfirmed(false);}} placeholder="CL"/></label>

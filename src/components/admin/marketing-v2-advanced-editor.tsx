@@ -23,6 +23,10 @@ type DateKey=typeof dateFields[number][0];
 const stateLabels={draft:"Borrador",paused:"Pausada",archived:"Archivada"};
 const formatLabels:Record<Format,string>={billboard:"Editorial horizontal",compact:"Compacto",rectangle:"Rectángulo lateral",card:"Tarjeta"};
 const deviceLabels:Record<Device,string>={desktop:"Escritorio",mobile:"Móvil"};
+const placementSizeLabel=(p:PlacementKey)=>{
+ const rule=PLACEMENTS[p],sizes=CREATIVE_SIZES[rule.format];
+ return `PC: ${sizes.desktop.join(" × ")}${rule.desktopOnly?" · Celular: no disponible":` · Celular: ${sizes.mobile.join(" × ")}`}`;
+};
 export function MarketingV2AdvancedEditor({metadataOnly=false,exitGuard}:{metadataOnly?:boolean;exitGuard?:BannerExitGuard}={}){
  const imagesEnabled=!metadataOnly||CAN_USE_RELEASE_IMAGES;
  const [draft,setDraft]=useState<EditorDraft>(fresh),[catalog,setCatalog]=useState<EditorDraft[]>([]),[partners,setPartners]=useState<Partner[]>([]);
@@ -147,7 +151,7 @@ export function MarketingV2AdvancedEditor({metadataOnly=false,exitGuard}:{metada
    })}
    {datesOutOfOrder&&<p role="alert" className="text-sm text-red-400 sm:col-span-2">El fin debe ser posterior al inicio.</p>}
   </fieldset>
-  <fieldset disabled={!editable} className="grid min-w-0 gap-2 sm:grid-cols-2"><legend className="font-bold text-sk-text-1">3. Ubicaciones propuestas · deshabilitadas</legend>{(Object.keys(PLACEMENTS) as PlacementKey[]).map(p=><label key={p} className="flex gap-2 text-sm text-sk-text-1"><input type="checkbox" checked={draft.placements.includes(p)} onChange={e=>edit({placements:e.target.checked?[...draft.placements,p]:draft.placements.filter(x=>x!==p)})}/>{PLACEMENT_LABELS[p]}</label>)}</fieldset>
+  <fieldset disabled={!editable} className="grid min-w-0 gap-2 sm:grid-cols-2"><legend className="font-bold text-sk-text-1">3. Ubicaciones propuestas · deshabilitadas</legend>{(Object.keys(PLACEMENTS) as PlacementKey[]).map(p=><label key={p} className="flex gap-2 text-sm text-sk-text-1"><input type="checkbox" checked={draft.placements.includes(p)} onChange={e=>edit({placements:e.target.checked?[...draft.placements,p]:draft.placements.filter(x=>x!==p)})}/><span className="min-w-0">{PLACEMENT_LABELS[p]} <span className="text-sk-text-2">({placementSizeLabel(p)})</span></span></label>)}</fieldset>
   <div className="flex flex-wrap gap-2"><button className={action} disabled={!editable||conflict||dateInvalid||datesOutOfOrder||!draft.title.trim()||!draft.partner} onClick={()=>void save()}>Guardar borrador</button>
    {dirty&&!conflict&&<button className={action} disabled={busy||!!pending||editorialDirty} onClick={()=>{if(draft.persistedId)void open(draft.persistedId);else reset(fresh());}}>Descartar cambios</button>}
    {conflict&&draft.persistedId&&<button className={action} disabled={busy||!!pending||editorialDirty} onClick={()=>void open(draft.persistedId!,true)}>Conservar copia y recargar revisión</button>}

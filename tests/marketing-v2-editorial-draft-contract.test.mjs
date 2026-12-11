@@ -3,7 +3,7 @@ import {test} from "node:test";
 import {readFileSync} from "node:fs";
 import ts from "typescript";
 const src=readFileSync(new URL("../src/lib/marketing-v2/editorial-draft-contract.ts",import.meta.url),"utf8");
-const {parsePieceEditorial,parseRedactedPieceEditorial,parseEditorialProposal,editorialPreviewIntent}=await import("data:text/javascript;base64,"+Buffer.from(ts.transpileModule(src,{compilerOptions:{target:ts.ScriptTarget.ES2023,module:ts.ModuleKind.ESNext}}).outputText).toString("base64"));
+const {parsePieceEditorial,parseRedactedPieceEditorial,parseEditorialProposal,editorialPreviewIntent,fillMissingPieceEditorial,pieceEditorialMissing}=await import("data:text/javascript;base64,"+Buffer.from(ts.transpileModule(src,{compilerOptions:{target:ts.ScriptTarget.ES2023,module:ts.ModuleKind.ESNext}}).outputText).toString("base64"));
 const id=n=>"00000000-0000-0000-0000-"+String(n).padStart(12,"0");
 const metadata={title:"Pieza",description:"Texto",sourceUrl:"https://example.test/fuente",destinationUrl:"https://example.test/pc",verifiedOn:"2026-12-01",reviewBy:"2026-12-31",customText:"Texto propio",customCode:""};
 const generic={id:id(1),campaignId:id(2),partnerId:id(3),placement:"article_mid",contentId:null,priority:100,desktop:id(4),mobile:null,enabled:false};
@@ -25,3 +25,17 @@ test("article_end distinct and invalid context rejected",()=>{assert.equal(edito
 test("private piece destination is independent of source and never inherited",()=>{const a=piece(generic);a.editorial.destinationUrl="https://example.test/other";const b=piece(exact);b.editorial.destinationUrl="";assert.equal(editorialPreviewIntent({...input,pieces:[a,b]}).editorial.destinationUrl,"");assert.equal(parsePieceEditorial({...metadata,destinationUrl:"https://example.test/mobile"}).destinationUrl,"https://example.test/mobile");});
 
 test("raw snapshot must omit destination even when empty; internal sentinel cannot authorize a link",()=>{const redacted={...metadata};delete redacted.destinationUrl;assert.equal(parseRedactedPieceEditorial(redacted).destinationUrl,"");assert.throws(()=>parseRedactedPieceEditorial(metadata));assert.throws(()=>parseRedactedPieceEditorial({...redacted,destinationUrl:""}));});
+
+
+test("explicit common metadata fills only empty fields and preserves individual destination and code",()=>{
+ const blank={title:"",description:"Individual",sourceUrl:"",destinationUrl:"https://example.test/individual",verifiedOn:"",reviewBy:"",customText:"Own",customCode:"OWN"};
+ const common={title:"Campaign",sourceUrl:"https://example.test/source",destinationUrl:"https://example.test/common",verifiedOn:"2026-12-11",reviewBy:"2026-12-29"};
+ assert.equal(pieceEditorialMissing(blank),true);
+ const result=fillMissingPieceEditorial(blank,common,"2026-12-11");
+ assert.deepEqual(result,{...blank,title:"Campaign",sourceUrl:common.sourceUrl,verifiedOn:common.verifiedOn,reviewBy:common.reviewBy});
+ assert.equal(pieceEditorialMissing(result),false);
+ assert.throws(()=>fillMissingPieceEditorial(blank,{...common,verifiedOn:"2026-12-12"},"2026-12-11"));
+ assert.throws(()=>fillMissingPieceEditorial(blank,{...common,reviewBy:"2026-12-11"},"2026-12-11"));
+ assert.throws(()=>fillMissingPieceEditorial(blank,{...common,sourceUrl:"javascript:alert(1)"},"2026-12-11"));
+ assert.throws(()=>fillMissingPieceEditorial({...blank,reviewBy:"2026-12-10"},common,"2026-12-11"));
+});
