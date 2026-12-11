@@ -670,6 +670,7 @@ try{
    const longBody=JSON.stringify([1,2,3].map(i=>({type:"h2",content:"Synthetic "+i})));
    for(const [id,slug,body] of [[sidebarArticle,"qa-sidebar",longBody],[sidebarShort,"qa-sidebar-short","[]"],[sidebarOther,"qa-sidebar-exclusive",longBody]])owner("insert into public.blog_posts(id,slug,title,category,published,body) values("+[q(id),q(slug),"'Synthetic sidebar article'","'Noticias'","true",q(body)].join(",")+")");
    owner("insert into marketing_v2_private.article_editorial_rules(article_id,partner_id,revision) values("+q(sidebarOther)+","+q(wpt.id)+",1)");
+   owner("insert into public.marketing_assignments(campaign_id,placement_key,explicit_device_selection,desktop_creative_id) values("+q(cid)+",'article_sidebar',true,"+q(sidebarId)+")");
    const proposal={p_campaign:cid,p_expected_revision:1,p_article:sidebarArticle,p_placement:"article_sidebar",p_priority:50,p_desktop:sidebarId,p_mobile:null,p_remove:false};
    for(const client of [anon,svc,player.client])assert.ok((await client.rpc("marketing_save_article_proposal",proposal)).error);
    assert.ok((await admin.client.rpc("marketing_save_article_proposal",{...proposal,p_mobile:mobileCardId})).error,"sidebar rejects mobile");
@@ -717,7 +718,9 @@ try{
    }));
    const sidebarScope={...snapArgs,p_placements:["article_mid","article_end","article_sidebar"],p_content_id:sidebarArticle};
    const side=ok(await svc.rpc("marketing_read_publisher_snapshot",sidebarScope));
-   assert.ok(side.assignments.some(a=>a.creativeId===sidebarId&&a.placement==="article_sidebar"));
+   assert.ok(side.assignments.some(a=>a.id===saved.assignmentId&&a.creativeId===sidebarId&&a.placement==="article_sidebar"));
+   assert.equal(owner("begin; update public.marketing_assignments set desktop_creative_id=null where id="+q(saved.assignmentId)+"; select (not exists(select 1 from jsonb_array_elements(marketing_v2_private.read_publisher_snapshot('XY',18,'desktop',array['article_mid','article_end','article_sidebar'],"+q(sidebarArticle)+",null,null,null)->'assignments') a where a->>'placement'='article_sidebar'))::text; rollback"),"true","explicit empty sidebar never inherits generic");
+   console.log("PASS: exact sidebar intent precedes generic; explicit empty denies generic fallback");
    assert.equal(ok(await svc.rpc("marketing_read_publisher_snapshot",{...sidebarScope,p_device:"mobile"})),null);
    assert.equal(ok(await svc.rpc("marketing_read_publisher_snapshot",{...sidebarScope,p_content_id:null})),null);
    listCases.push({placement:"article_sidebar",family:"article",path:"/noticias/qa-sidebar",device:"desktop",id:sidebarId,width:300,height:250,destination:"https://affiliate.example/sidebar"});

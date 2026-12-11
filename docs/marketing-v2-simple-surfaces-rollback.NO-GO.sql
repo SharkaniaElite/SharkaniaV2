@@ -5,6 +5,7 @@ SET LOCAL statement_timeout='60s';
 DO $guard$
 BEGIN
  IF EXISTS(SELECT 1 FROM public.marketing_placements WHERE key IN ('ranking_info','calendar_info','news_directory','article_sidebar') AND enabled) OR EXISTS(SELECT 1 FROM public.marketing_assignments WHERE placement_key IN ('ranking_info','calendar_info','news_directory','article_sidebar') AND enabled) OR EXISTS(SELECT 1 FROM marketing_v2_private.measurement_events WHERE placement IN ('ranking_info','calendar_info','news_directory','article_sidebar')) THEN RAISE EXCEPTION 'No destructive rollback after activation; preserve events and use reviewed forward correction'; END IF;
+ IF EXISTS(SELECT 1 FROM public.marketing_assignments WHERE placement_key='article_sidebar' AND content_id IS NOT NULL) THEN RAISE EXCEPTION 'Sidebar editorial drafts exist; preserve and use reviewed forward correction'; END IF;
  IF pg_get_functiondef(to_regprocedure('marketing_v2_private.admin_publication(uuid,integer,text,text[],text,text[],text,text,boolean)')) IS DISTINCT FROM $expected$CREATE OR REPLACE FUNCTION marketing_v2_private.admin_publication(p_id uuid, p_expected_revision integer, p_action text, p_countries text[], p_evidence text, p_hosts text[], p_disclosure text, p_reason text, p_confirmed boolean)
  RETURNS jsonb
  LANGUAGE plpgsql
