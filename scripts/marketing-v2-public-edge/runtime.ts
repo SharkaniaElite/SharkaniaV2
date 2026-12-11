@@ -12,11 +12,6 @@ import {CONSENT_NOTICES} from "../../src/lib/marketing-v2/consent-client.ts";
 import {GUEST_MEASUREMENT_NOTICE} from "../../src/lib/marketing-v2/guest-measurement-notice.ts";
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const headers={"cache-control":"private, no-store, max-age=0","x-content-type-options":"nosniff","x-robots-tag":"noindex, nofollow"};
-// Temporary production diagnosis. Fixed codes only; never log inputs or credentials.
-// Expire automatically and bound emission per handler/isolate.
-type EdgeDiagnosticCode="ENV_DISABLED"|"ENV_URL"|"ENV_KEYS"|"ENV_RELAY_FORMAT"|"REQUEST_SHAPE"|"TOKEN_FORMAT"|"BODY_REJECTED"|"SIGNATURE"|"SIGNATURE_MISSING"|"SIGNATURE_FORMAT"|"SIGNATURE_CRYPTO"|"COMMAND"|"CONTEXTUAL_DISABLED"|"ANON_MISMATCH"|"GUEST_WRITE_DISABLED"|"SNAPSHOT_HTTP"|"SNAPSHOT_EMPTY"|"SNAPSHOT_EXCEPTION"|"PROJECTION_EMPTY"|"EXPIRED"|"HANDLER_EXCEPTION";
-const edgeDiagnosticUntil=Date.parse("2026-12-12T00:00:00Z");
-export function edgeDiagnosticActive(now:number){return now<edgeDiagnosticUntil;}
 const deny=()=>new Response('{"error":"not_available"}',{status:404,headers:{...headers,"content-type":"application/json"}});
 const record=(v:unknown):v is Record<string,unknown>=>typeof v==="object"&&v!==null&&!Array.isArray(v);
 const now=()=>new Date().toISOString();
@@ -49,52 +44,46 @@ function claims(token:string){
  * No browser credential, global permission change, public Storage URL or raw identity persistence.
  */
 export function createPublisherEdgeHandler(config:Config,transport:typeof fetch=fetch){
- let lastDiagnostic=0;
  return async(request:Request):Promise<Response>=>{
   const target=new URL(request.url);
   const eligible=request.method==="POST"&&[PUBLISHER_EDGE_PATH,"/marketing-v2-public"].includes(target.pathname)&&!target.search;
-  const report=(code:EdgeDiagnosticCode)=>{
-   const time=Date.now();if(!eligible||!edgeDiagnosticActive(time)||time-lastDiagnostic<30000)return;
-   lastDiagnostic=time;try{console.warn("SHARKANIA_B06_EDGE_DIAG "+code);}catch{/* diagnostic must not change authorization */}
-  };
-  const rejected=(code:EdgeDiagnosticCode)=>{report(code);return deny();};
-  if(!config.enabled())return rejected("ENV_DISABLED");
-  if(config.url!==PUBLISHER_ORIGIN)return rejected("ENV_URL");
-  if(!config.anonKey||!config.serviceKey)return rejected("ENV_KEYS");
-  if(!/^[a-f0-9]{64}$/.test(config.relaySecret))return rejected("ENV_RELAY_FORMAT");
-  if(!eligible||request.headers.get("content-type")!=="application/json")return rejected("REQUEST_SHAPE");
+  if(!config.enabled())return deny();
+  if(config.url!==PUBLISHER_ORIGIN)return deny();
+  if(!config.anonKey||!config.serviceKey)return deny();
+  if(!/^[a-f0-9]{64}$/.test(config.relaySecret))return deny();
+  if(!eligible||request.headers.get("content-type")!=="application/json")return deny();
   const auth=request.headers.get("authorization")??"",token=auth.startsWith("Bearer ")?auth.slice(7):"";
-  if(!publisherToken(token))return rejected("TOKEN_FORMAT");
+  if(!publisherToken(token))return deny();
   const controller=new AbortController(),signal=AbortSignal.any([controller.signal,request.signal]);
   const timer=setTimeout(()=>controller.abort(),14000);
   try{
-   const reader=request.body?.getReader();if(!reader)return rejected("BODY_REJECTED");
+   const reader=request.body?.getReader();if(!reader)return deny();
    const chunks:Uint8Array[]=[];let size=0;
-   try{for(;;){const {done,value}=await reader.read();if(signal.aborted)return rejected("BODY_REJECTED");if(done)break;size+=value.length;if(size>1024)return rejected("BODY_REJECTED");chunks.push(value);}}
+   try{for(;;){const {done,value}=await reader.read();if(signal.aborted)return deny();if(done)break;size+=value.length;if(size>1024)return deny();chunks.push(value);}}
    finally{void reader.cancel().catch(()=>{});reader.releaseLock();}
    const input=new Uint8Array(size);let offset=0;for(const c of chunks){input.set(c,offset);offset+=c.length;}
    const body=new TextDecoder("utf-8",{fatal:true}).decode(input);
-   if(!await verifyPublisherRelay(config.relaySecret,body,token,request.headers.get("x-sharkania-relay-signature")??"",report))return deny();
-   const command:unknown=JSON.parse(body);if(!publisherCommand(command)||!config.enabled())return rejected("COMMAND");
-   const result=await resolve(command,token,signal,command.contextual===true&&command.action==="page"&&command.path==="/"?report:()=>{});
-   return !config.enabled()||command.contextual===true&&config.contextualEnabled?.()!==true||signal.aborted?rejected("EXPIRED"):result;
-  }catch{return rejected("HANDLER_EXCEPTION");}finally{clearTimeout(timer);controller.abort();}
+   if(!await verifyPublisherRelay(config.relaySecret,body,token,request.headers.get("x-sharkania-relay-signature")??""))return deny();
+   const command:unknown=JSON.parse(body);if(!publisherCommand(command)||!config.enabled())return deny();
+   const result=await resolve(command,token,signal);
+   return !config.enabled()||command.contextual===true&&config.contextualEnabled?.()!==true||signal.aborted?deny():result;
+  }catch{return deny();}finally{clearTimeout(timer);controller.abort();}
  };
- async function resolve(c:PublisherCommand,token:string,signal:AbortSignal,report:(code:EdgeDiagnosticCode)=>void):Promise<Response>{
+ async function resolve(c:PublisherCommand,token:string,signal:AbortSignal):Promise<Response>{
   // The JWT is not an eligibility assertion. Auth validates it on every evidence read;
   // the private consent RPC additionally checks that the session is still live.
   const contextual=c.contextual===true;
   const guestWrite=contextual&&(c.action==="event"||c.action==="grant"||c.action==="withdraw");
-  if(contextual&&config.contextualEnabled?.()!==true){report("CONTEXTUAL_DISABLED");return deny();}
+  if(contextual&&config.contextualEnabled?.()!==true)return deny();
   if(contextual){
    // Hosted Edge may inject a modern publishable key. Pin the exact legacy relay JWT
    // independently, without logging or storing the raw public credential in source.
    const pin=config.contextualAnonSha256;
    const matches=pin===undefined?token===config.anonKey:
     /^[a-f0-9]{64}$/.test(pin)&&Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(token))),b=>b.toString(16).padStart(2,"0")).join("")===pin;
-   if(!matches){report("ANON_MISMATCH");return deny();}
+   if(!matches)return deny();
   }
-  if(guestWrite&&config.guestMeasurementEnabled?.()!==true){report("GUEST_WRITE_DISABLED");return deny();}
+  if(guestWrite&&config.guestMeasurementEnabled?.()!==true)return deny();
   const identity=contextual?null:claims(token);if(!contextual&&!identity)return deny();
   const issued=Date.now(),end=Math.min(issued+14000,identity?.expiresAt??Infinity,c.issued+15000);
   const current=()=>config.enabled()&&(!contextual||config.contextualEnabled?.()===true)&&(!guestWrite||config.guestMeasurementEnabled?.()===true)&&!signal.aborted&&Date.now()>=issued&&Date.now()<end;
@@ -110,12 +99,8 @@ export function createPublisherEdgeHandler(config:Config,transport:typeof fetch=
    try{
     const res=await api("/rest/v1/rpc/"+name,config.serviceKey,config.serviceKey,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(args)},parent);
     const data=await json(res,1048576,parent??signal);
-    if(name==="marketing_read_publisher_snapshot"){
-     if(!res.ok)report("SNAPSHOT_HTTP");
-     else if(!record(data)||!Array.isArray(data.assignments)||!data.assignments.length)report("SNAPSHOT_EMPTY");
-    }
     return {data,error:!res.ok};
-   }catch(error){if(name==="marketing_read_publisher_snapshot")report("SNAPSHOT_EXCEPTION");throw error;}
+   }catch(error){throw error;}
   };
   if(c.action==="withdraw"){
    if(!guestWrite||!current())return deny();
@@ -173,7 +158,7 @@ export function createPublisherEdgeHandler(config:Config,transport:typeof fetch=
   }
   if(c.action!=="page"&&c.action!=="event"&&c.action!=="grant")return deny();
   const result=await page(c.path,c.device,handle,signal);
-  if(!current()||!result.pieces.length||!result.validUntil){report(!current()?"EXPIRED":"PROJECTION_EMPTY");return deny();}
+  if(!current()||!result.pieces.length||!result.validUntil)return deny();
   const projectionEnd=Date.parse(result.validUntil);
   const meta=(p:PublicPiece)=>{
    if(!p.telemetry||!p.editorial)return null;
