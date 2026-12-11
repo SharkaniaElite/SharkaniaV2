@@ -10,7 +10,7 @@ const load=async(path,imports={})=>{
 const root="src/lib/marketing-v2/";
 const core=await load(root+"core.ts"),routes=await load(root+"page-routes.ts");
 const {createIsolatedProtectedPreviewClient}=await import(await load(root+"protected-preview-client.ts",{core,"page-routes":routes}));
-const {handleProtectedPublicRequest,onRequest,publisherPageDiagnosticGate}=await import(await load("functions/api/marketing-v2/[[path]].ts"));
+const {handleProtectedPublicRequest,onRequest}=await import(await load("functions/api/marketing-v2/[[path]].ts"));
 const ids=["00000000-0000-4000-8000-000000000001","00000000-0000-4000-8000-000000000002","00000000-0000-4000-8000-000000000003"];
 const token="fixture.only.token",signal=()=>new AbortController().signal;
 function fixture(){
@@ -87,25 +87,22 @@ test("publisher reuses only freshly confirmed identical bytes, including browser
  f.disable();assert.equal(await client.loadAsset("/","desktop",ids[2],signal(),a),null);
 });
 
-test("B06 server diagnostic classifies only fixed gate codes and public denial is unchanged",async()=>{
+test("B06 Pages retains private denials without temporary diagnostics",async()=>{
  const req=new Request("https://sharkania.com/api/marketing-v2/page?path=%2F&device=mobile",{headers:{"x-sharkania-contextual":"1","x-sharkania-age-declaration":"18","sec-fetch-site":"same-origin"}});
  Object.defineProperty(req,"cf",{value:{country:"CL"}});
- const env={MARKETING_V2_PUBLIC_ENABLED:"true",MARKETING_V2_CONTEXTUAL_ENABLED:"true",SUPABASE_URL:"https://nhpjzywfzljtlqaigzed.supabase.co",SUPABASE_ANON_KEY:"fixture.only.token",MARKETING_V2_PUBLIC_RELAY_SECRET_HEX:"a".repeat(64)};
- for(const [patch,code] of [[{MARKETING_V2_PUBLIC_ENABLED:"false"},"PUBLIC_DISABLED"],[{MARKETING_V2_CONTEXTUAL_ENABLED:"false"},"CONTEXTUAL_DISABLED"],[{SUPABASE_ANON_KEY:"sb_publishable_fixture"},"ANON_KEY_FORMAT"],[{SUPABASE_URL:"https://wrong.example"},"PROJECT_URL"],[{MARKETING_V2_PUBLIC_RELAY_SECRET_HEX:"not-a-key"},"RELAY_KEY_FORMAT"],[{},"RELAY_INIT"]]){
-  assert.equal(publisherPageDiagnosticGate(req,{...env,...patch}),code);
- }
- const unknown=new Request(req);
- assert.equal(publisherPageDiagnosticGate(unknown,env),"COUNTRY_UNAVAILABLE");
- const original=console.warn;const messages=[];
+ const env={MARKETING_V2_PUBLIC_ENABLED:"false"};
+ const original=console.warn,messages=[];
  try{
   console.warn=(...args)=>messages.push(args);
-  const denied=await onRequest({request:req,env:{...env,MARKETING_V2_PUBLIC_ENABLED:"false"}});
+  const denied=await onRequest({request:req,env});
   assert.equal(denied.status,404);
   assert.equal(await denied.text(),'{"error":"not_available"}');
   assert.equal(denied.headers.get("cache-control"),"private, no-store, max-age=0");
   assert.equal(denied.headers.get("cross-origin-resource-policy"),"same-origin");
-  assert.ok(messages.every(x=>x.length===1&&x[0]==="SHARKANIA_B06_DIAG PUBLIC_DISABLED"));
+  assert.deepEqual(messages,[]);
  }finally{console.warn=original;}
+ const source=readFileSync(new URL("../functions/api/marketing-v2/[[path]].ts",import.meta.url),"utf8");
+ assert.doesNotMatch(source,/SHARKANIA_B06_DIAG|publisherDiagnosticUntil|publisherPageDiagnosticGate/);
 });
 
 test("B06 Pages 2024-01-01 relay uses private signed POST without unsupported fetch options and rejects redirects",async()=>{
@@ -148,10 +145,10 @@ test("B06 Pages 2024-01-01 relay uses private signed POST without unsupported fe
  privacy="private, no-store, max-age=0";redirected=true;assert.equal((await read()).transportProof,undefined);
 });
 
-test("B06 Edge diagnosis emits only bounded fixed codes and preserves private denials",async()=>{
+test("B06 Edge retains all private denials without temporary diagnostic emission",async()=>{
  const {build}=await import("esbuild"),{fileURLToPath}=await import("node:url");
  const bundled=await build({entryPoints:[fileURLToPath(new URL("../scripts/marketing-v2-public-edge/runtime.ts",import.meta.url))],bundle:true,platform:"browser",format:"esm",target:"es2022",write:false,logLevel:"silent"});
- const {createPublisherEdgeHandler,edgeDiagnosticActive}=await import("data:text/javascript;base64,"+Buffer.from(bundled.outputFiles[0].text).toString("base64"));
+ const {createPublisherEdgeHandler}=await import("data:text/javascript;base64,"+Buffer.from(bundled.outputFiles[0].text).toString("base64"));
  const {signPublisherRelay,PUBLISHER_ORIGIN,PUBLISHER_EDGE_PATH}=await import(await load(root+"publisher-relay-protocol.ts"));
  const secret="a".repeat(64),anonKey="fixture.only.token",serviceKey="fixture.service.token";
  const config={url:PUBLISHER_ORIGIN,anonKey,serviceKey,relaySecret:secret,enabled:()=>true,contextualEnabled:()=>true};
@@ -161,14 +158,12 @@ test("B06 Edge diagnosis emits only bounded fixed codes and preserves private de
   const signature=signatureOverride??(signatureInvalid?"0".repeat(64):await signPublisherRelay(secret,body,token));
   return new Request(PUBLISHER_ORIGIN+PUBLISHER_EDGE_PATH,{method:"POST",headers:{"content-type":"application/json","authorization":"Bearer "+token,"x-sharkania-relay-signature":signature},body});
  };
- assert.equal(edgeDiagnosticActive(Date.parse("2026-12-11T23:59:59Z")),true);
- assert.equal(edgeDiagnosticActive(Date.parse("2026-12-12T00:00:00Z")),false);
  const original=console.warn,messages=[];
  let upstream=0;
  const rejectTransport=async()=>{upstream++;return new Response('{"error":"fixture"}',{status:401,headers:{"content-type":"application/json"}});};
  try{
   console.warn=(...args)=>messages.push(args);
-  for(const [patch,options,code] of [[{enabled:()=>false},{},"ENV_DISABLED"],[{url:"https://wrong.example"},{},"ENV_URL"],[{serviceKey:""},{},"ENV_KEYS"],[{relaySecret:"invalid"},{},"ENV_RELAY_FORMAT"],[{}, {signatureInvalid:true},"SIGNATURE"],[{}, {signatureOverride:""},"SIGNATURE_MISSING"],[{}, {signatureOverride:"not-hex"},"SIGNATURE_FORMAT"],[{}, {bodyInvalid:true},"COMMAND"],[{contextualEnabled:()=>false},{},"CONTEXTUAL_DISABLED"],[{anonKey:"other.fixture.token"},{},"ANON_MISMATCH"],[{},{},"SNAPSHOT_HTTP"]]){
+  for(const [patch,options] of [[{enabled:()=>false},{},"ENV_DISABLED"],[{url:"https://wrong.example"},{},"ENV_URL"],[{serviceKey:""},{},"ENV_KEYS"],[{relaySecret:"invalid"},{},"ENV_RELAY_FORMAT"],[{}, {signatureInvalid:true},"SIGNATURE"],[{}, {signatureOverride:""},"SIGNATURE_MISSING"],[{}, {signatureOverride:"not-hex"},"SIGNATURE_FORMAT"],[{}, {bodyInvalid:true},"COMMAND"],[{contextualEnabled:()=>false},{},"CONTEXTUAL_DISABLED"],[{anonKey:"other.fixture.token"},{},"ANON_MISMATCH"],[{},{},"SNAPSHOT_HTTP"]]){
    const handler=createPublisherEdgeHandler({...config,...patch},rejectTransport);
    const before=messages.length;
    for(let i=0;i<2;i++){
@@ -176,10 +171,11 @@ test("B06 Edge diagnosis emits only bounded fixed codes and preserves private de
     assert.equal(await response.text(),'{"error":"not_available"}');
     assert.equal(response.headers.get("cache-control"),"private, no-store, max-age=0");
    }
-   assert.deepEqual(messages.slice(before),edgeDiagnosticActive(Date.now())?[["SHARKANIA_B06_EDGE_DIAG "+code]]:[]);
+   assert.deepEqual(messages.slice(before),[]);
   }
   assert.ok(upstream>0);
  }finally{console.warn=original;}
+ assert.doesNotMatch(bundled.outputFiles[0].text,/SHARKANIA_B06_EDGE_DIAG|edgeDiagnosticUntil|edgeDiagnosticActive/);
 });
 
 test("B06 relay accepts a Deno server window alias but never a DOM realm; signature failures stay private",async()=>{
@@ -189,15 +185,13 @@ test("B06 relay accepts a Deno server window alias but never a DOM realm; signat
  const globals=["window","document","Deno"];
  const original=Object.fromEntries(globals.map(k=>[k,Object.getOwnPropertyDescriptor(globalThis,k)]));
  const set=(k,v)=>Object.defineProperty(globalThis,k,{value:v,configurable:true,writable:true});
- const failures=[];
  try{
   set("window",globalThis);set("Deno",{serve(){}});
   assert.equal(await signPublisherRelay(secret,body,jwt),signature);
   assert.equal(await verifyPublisherRelay(secret,body,jwt,signature),true);
   set("document",{});
   await assert.rejects(signPublisherRelay(secret,body,jwt));
-  assert.equal(await verifyPublisherRelay(secret,body,jwt,signature,c=>failures.push(c)),false);
-  assert.deepEqual(failures,["SIGNATURE_CRYPTO"]);
+  assert.equal(await verifyPublisherRelay(secret,body,jwt,signature),false);
   delete globalThis.document;delete globalThis.Deno;
   await assert.rejects(signPublisherRelay(secret,body,jwt));
   assert.equal(await verifyPublisherRelay(secret,body,jwt,signature),false);
@@ -205,7 +199,7 @@ test("B06 relay accepts a Deno server window alias but never a DOM realm; signat
   for(const k of globals){if(original[k])Object.defineProperty(globalThis,k,original[k]);else delete globalThis[k];}
  }
  assert.equal(await verifyPublisherRelay(secret,body,jwt,signature),true);
- assert.equal(await verifyPublisherRelay(secret,body,jwt,"0".repeat(64),()=>{throw Error("fixture");}),false);
+ assert.equal(await verifyPublisherRelay(secret,body,jwt,"0".repeat(64)),false);
 });
 
 
