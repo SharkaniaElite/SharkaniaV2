@@ -14,7 +14,7 @@ const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const headers={"cache-control":"private, no-store, max-age=0","x-content-type-options":"nosniff","x-robots-tag":"noindex, nofollow"};
 // Temporary production diagnosis. Fixed codes only; never log inputs or credentials.
 // Expire automatically and bound emission per handler/isolate.
-type EdgeDiagnosticCode="ENV_DISABLED"|"ENV_URL"|"ENV_KEYS"|"ENV_RELAY_FORMAT"|"REQUEST_SHAPE"|"TOKEN_FORMAT"|"BODY_REJECTED"|"SIGNATURE"|"COMMAND"|"CONTEXTUAL_DISABLED"|"ANON_MISMATCH"|"GUEST_WRITE_DISABLED"|"SNAPSHOT_HTTP"|"SNAPSHOT_EMPTY"|"SNAPSHOT_EXCEPTION"|"PROJECTION_EMPTY"|"EXPIRED"|"HANDLER_EXCEPTION";
+type EdgeDiagnosticCode="ENV_DISABLED"|"ENV_URL"|"ENV_KEYS"|"ENV_RELAY_FORMAT"|"REQUEST_SHAPE"|"TOKEN_FORMAT"|"BODY_REJECTED"|"SIGNATURE"|"SIGNATURE_MISSING"|"SIGNATURE_FORMAT"|"SIGNATURE_CRYPTO"|"COMMAND"|"CONTEXTUAL_DISABLED"|"ANON_MISMATCH"|"GUEST_WRITE_DISABLED"|"SNAPSHOT_HTTP"|"SNAPSHOT_EMPTY"|"SNAPSHOT_EXCEPTION"|"PROJECTION_EMPTY"|"EXPIRED"|"HANDLER_EXCEPTION";
 const edgeDiagnosticUntil=Date.parse("2026-12-12T00:00:00Z");
 export function edgeDiagnosticActive(now:number){return now<edgeDiagnosticUntil;}
 const deny=()=>new Response('{"error":"not_available"}',{status:404,headers:{...headers,"content-type":"application/json"}});
@@ -74,7 +74,7 @@ export function createPublisherEdgeHandler(config:Config,transport:typeof fetch=
    finally{void reader.cancel().catch(()=>{});reader.releaseLock();}
    const input=new Uint8Array(size);let offset=0;for(const c of chunks){input.set(c,offset);offset+=c.length;}
    const body=new TextDecoder("utf-8",{fatal:true}).decode(input);
-   if(!await verifyPublisherRelay(config.relaySecret,body,token,request.headers.get("x-sharkania-relay-signature")??""))return rejected("SIGNATURE");
+   if(!await verifyPublisherRelay(config.relaySecret,body,token,request.headers.get("x-sharkania-relay-signature")??"",report))return deny();
    const command:unknown=JSON.parse(body);if(!publisherCommand(command)||!config.enabled())return rejected("COMMAND");
    const result=await resolve(command,token,signal,command.contextual===true&&command.action==="page"&&command.path==="/"?report:()=>{});
    return !config.enabled()||command.contextual===true&&config.contextualEnabled?.()!==true||signal.aborted?rejected("EXPIRED"):result;

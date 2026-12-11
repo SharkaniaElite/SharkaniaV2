@@ -156,9 +156,9 @@ test("B06 Edge diagnosis emits only bounded fixed codes and preserves private de
  const secret="a".repeat(64),anonKey="fixture.only.token",serviceKey="fixture.service.token";
  const config={url:PUBLISHER_ORIGIN,anonKey,serviceKey,relaySecret:secret,enabled:()=>true,contextualEnabled:()=>true};
  const command=()=>({issued:Date.now(),country:"CL",path:"/",device:"desktop",declaredAge:18,networkRisk:"unknown",measurementAllowed:false,contextual:true,action:"page",creative:null});
- const request=async({signatureInvalid=false,bodyInvalid=false,token=anonKey}={})=>{
+ const request=async({signatureInvalid=false,signatureOverride,bodyInvalid=false,token=anonKey}={})=>{
   const body=JSON.stringify(bodyInvalid?{...command(),extra:true}:command());
-  const signature=signatureInvalid?"0".repeat(64):await signPublisherRelay(secret,body,token);
+  const signature=signatureOverride??(signatureInvalid?"0".repeat(64):await signPublisherRelay(secret,body,token));
   return new Request(PUBLISHER_ORIGIN+PUBLISHER_EDGE_PATH,{method:"POST",headers:{"content-type":"application/json","authorization":"Bearer "+token,"x-sharkania-relay-signature":signature},body});
  };
  assert.equal(edgeDiagnosticActive(Date.parse("2026-12-11T23:59:59Z")),true);
@@ -168,7 +168,7 @@ test("B06 Edge diagnosis emits only bounded fixed codes and preserves private de
  const rejectTransport=async()=>{upstream++;return new Response('{"error":"fixture"}',{status:401,headers:{"content-type":"application/json"}});};
  try{
   console.warn=(...args)=>messages.push(args);
-  for(const [patch,options,code] of [[{enabled:()=>false},{},"ENV_DISABLED"],[{url:"https://wrong.example"},{},"ENV_URL"],[{serviceKey:""},{},"ENV_KEYS"],[{relaySecret:"invalid"},{},"ENV_RELAY_FORMAT"],[{}, {signatureInvalid:true},"SIGNATURE"],[{}, {bodyInvalid:true},"COMMAND"],[{contextualEnabled:()=>false},{},"CONTEXTUAL_DISABLED"],[{anonKey:"other.fixture.token"},{},"ANON_MISMATCH"],[{},{},"SNAPSHOT_HTTP"]]){
+  for(const [patch,options,code] of [[{enabled:()=>false},{},"ENV_DISABLED"],[{url:"https://wrong.example"},{},"ENV_URL"],[{serviceKey:""},{},"ENV_KEYS"],[{relaySecret:"invalid"},{},"ENV_RELAY_FORMAT"],[{}, {signatureInvalid:true},"SIGNATURE"],[{}, {signatureOverride:""},"SIGNATURE_MISSING"],[{}, {signatureOverride:"not-hex"},"SIGNATURE_FORMAT"],[{}, {bodyInvalid:true},"COMMAND"],[{contextualEnabled:()=>false},{},"CONTEXTUAL_DISABLED"],[{anonKey:"other.fixture.token"},{},"ANON_MISMATCH"],[{},{},"SNAPSHOT_HTTP"]]){
    const handler=createPublisherEdgeHandler({...config,...patch},rejectTransport);
    const before=messages.length;
    for(let i=0;i<2;i++){
@@ -180,4 +180,30 @@ test("B06 Edge diagnosis emits only bounded fixed codes and preserves private de
   }
   assert.ok(upstream>0);
  }finally{console.warn=original;}
+});
+
+test("B06 relay accepts a Deno server window alias but never a DOM realm; signature failures stay private",async()=>{
+ const {signPublisherRelay,verifyPublisherRelay}=await import(await load(root+"publisher-relay-protocol.ts"));
+ const secret="a".repeat(64),body='{"fixture":true}',jwt="fixture.only.token";
+ const signature=await signPublisherRelay(secret,body,jwt);
+ const globals=["window","document","Deno"];
+ const original=Object.fromEntries(globals.map(k=>[k,Object.getOwnPropertyDescriptor(globalThis,k)]));
+ const set=(k,v)=>Object.defineProperty(globalThis,k,{value:v,configurable:true,writable:true});
+ const failures=[];
+ try{
+  set("window",globalThis);set("Deno",{serve(){}});
+  assert.equal(await signPublisherRelay(secret,body,jwt),signature);
+  assert.equal(await verifyPublisherRelay(secret,body,jwt,signature),true);
+  set("document",{});
+  await assert.rejects(signPublisherRelay(secret,body,jwt));
+  assert.equal(await verifyPublisherRelay(secret,body,jwt,signature,c=>failures.push(c)),false);
+  assert.deepEqual(failures,["SIGNATURE_CRYPTO"]);
+  delete globalThis.document;delete globalThis.Deno;
+  await assert.rejects(signPublisherRelay(secret,body,jwt));
+  assert.equal(await verifyPublisherRelay(secret,body,jwt,signature),false);
+ }finally{
+  for(const k of globals){if(original[k])Object.defineProperty(globalThis,k,original[k]);else delete globalThis[k];}
+ }
+ assert.equal(await verifyPublisherRelay(secret,body,jwt,signature),true);
+ assert.equal(await verifyPublisherRelay(secret,body,jwt,"0".repeat(64),()=>{throw Error("fixture");}),false);
 });
