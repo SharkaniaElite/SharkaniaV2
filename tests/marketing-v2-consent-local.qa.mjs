@@ -682,8 +682,8 @@ try{
     const c=result.campaigns.find(x=>x.id===cid),k=result.creatives.find(x=>x.id===piece);
     const meta={campaignId:cid,creativeId:piece,campaignRevision:c.revision,creativeRevision:k.revision,partner:"wptglobal",placement:place,family,device:"desktop",destinationUrl:dest,sourceUrl:"https://source.example/terms",affiliateHost:"affiliate.example",termsHost:"source.example"};
     const context="marketing_v2_private.guest_measurement_context('XY',"+q(path)+","+q(JSON.stringify(meta))+"::jsonb)";
-    assert.equal(owner("begin; update marketing_v2_private.measurement_storage_control set enabled=true where singleton; update marketing_v2_private.guest_measurement_policy set enabled=true where singleton; select ("+context+" is not null)::text; rollback"),"true");
-    assert.equal(owner("begin; update marketing_v2_private.measurement_storage_control set enabled=true where singleton; update marketing_v2_private.guest_measurement_policy set enabled=true where singleton; select (marketing_v2_private.guest_measurement_context('XY','/admin',"+q(JSON.stringify(meta))+"::jsonb) is null)::text; rollback"),"true");
+    assert.equal(owner("begin; update marketing_v2_private.measurement_storage_control set enabled=true,retain_seconds=600 where singleton; update marketing_v2_private.guest_measurement_policy set enabled=true where singleton; select ("+context+" is not null)::text; rollback"),"true");
+    assert.equal(owner("begin; update marketing_v2_private.measurement_storage_control set enabled=true,retain_seconds=600 where singleton; update marketing_v2_private.guest_measurement_policy set enabled=true where singleton; select (marketing_v2_private.guest_measurement_context('XY','/admin',"+q(JSON.stringify(meta))+"::jsonb) is null)::text; rollback"),"true");
    }
    console.log("PASS: exact new list placements, real private asset proof, wrong device/country denial and guest measurement context with rollback");
    assert.ok((await invoke(admin.client,{p_action:"pause",p_expected_revision:1})).error);
