@@ -255,7 +255,7 @@ GRANT EXECUTE ON FUNCTION public.marketing_read_surface_review(text) TO authenti
 CREATE FUNCTION marketing_v2_private.save_surface_review(p_path text,p_expected_revision integer,p_family text,p_partner_slug text,p_editorial_relevant boolean,p_evidence_url text,p_review_due_at timestamptz,p_enabled boolean,p_reason text,p_confirmed boolean)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
 DECLARE old_row marketing_v2_private.surface_context_reviews%ROWTYPE; r marketing_v2_private.surface_context_reviews%ROWTYPE;
- prev jsonb; next jsonb; resolved jsonb; v_partner uuid; is_new boolean;
+ prev jsonb; v_after jsonb; resolved jsonb; v_partner uuid; is_new boolean;
  ts timestamptz:=statement_timestamp();
 BEGIN
  PERFORM marketing_v2_private.check_creative_admin();
@@ -304,11 +304,11 @@ BEGIN
    enabled=excluded.enabled,evidence_url=excluded.evidence_url,reviewed_at=excluded.reviewed_at,review_due_at=excluded.review_due_at,revision=excluded.revision
   RETURNING * INTO r;
  END IF;
- next:=marketing_v2_private.surface_review_admin_dto(r);
+ v_after:=marketing_v2_private.surface_review_admin_dto(r);
  INSERT INTO public.marketing_change_log(actor_id,entity,entity_id,action,previous_revision,next_revision,reason)
  VALUES(auth.uid(),'surface_context_review',r.id::text,CASE WHEN p_enabled THEN 'context_reviewed' ELSE 'context_revoked' END,
- nullif(p_expected_revision,0),r.revision,jsonb_build_object('reason',btrim(p_reason),'before',prev,'after',next)::text);
- RETURN next;
+ nullif(p_expected_revision,0),r.revision,jsonb_build_object('reason',btrim(p_reason),'before',prev,'after',v_after)::text);
+ RETURN v_after;
 END $$;
 REVOKE ALL ON FUNCTION marketing_v2_private.save_surface_review(text,integer,text,text,boolean,text,timestamptz,boolean,text,boolean) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION marketing_v2_private.save_surface_review(text,integer,text,text,boolean,text,timestamptz,boolean,text,boolean) TO authenticated;

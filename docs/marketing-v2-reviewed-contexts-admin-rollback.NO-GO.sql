@@ -144,7 +144,7 @@ END $expected_new$ AND prosecdef=true AND provolatile='v' AND prorettype='jsonb'
 $expected_new$ AND prosecdef=false AND provolatile='v' AND prorettype='jsonb'::regtype) THEN RAISE EXCEPTION 'Unexpected current function: public.marketing_read_surface_review'; END IF;
  IF NOT EXISTS(SELECT 1 FROM pg_catalog.pg_proc WHERE oid=to_regprocedure('marketing_v2_private.save_surface_review(text,integer,text,text,boolean,text,timestamptz,boolean,text,boolean)') AND prosrc=$expected_new$
 DECLARE old_row marketing_v2_private.surface_context_reviews%ROWTYPE; r marketing_v2_private.surface_context_reviews%ROWTYPE;
- prev jsonb; next jsonb; resolved jsonb; v_partner uuid; is_new boolean;
+ prev jsonb; v_after jsonb; resolved jsonb; v_partner uuid; is_new boolean;
  ts timestamptz:=statement_timestamp();
 BEGIN
  PERFORM marketing_v2_private.check_creative_admin();
@@ -193,11 +193,11 @@ BEGIN
    enabled=excluded.enabled,evidence_url=excluded.evidence_url,reviewed_at=excluded.reviewed_at,review_due_at=excluded.review_due_at,revision=excluded.revision
   RETURNING * INTO r;
  END IF;
- next:=marketing_v2_private.surface_review_admin_dto(r);
+ v_after:=marketing_v2_private.surface_review_admin_dto(r);
  INSERT INTO public.marketing_change_log(actor_id,entity,entity_id,action,previous_revision,next_revision,reason)
  VALUES(auth.uid(),'surface_context_review',r.id::text,CASE WHEN p_enabled THEN 'context_reviewed' ELSE 'context_revoked' END,
- nullif(p_expected_revision,0),r.revision,jsonb_build_object('reason',btrim(p_reason),'before',prev,'after',next)::text);
- RETURN next;
+ nullif(p_expected_revision,0),r.revision,jsonb_build_object('reason',btrim(p_reason),'before',prev,'after',v_after)::text);
+ RETURN v_after;
 END $expected_new$ AND prosecdef=true AND provolatile='v' AND prorettype='jsonb'::regtype) THEN RAISE EXCEPTION 'Unexpected current function: marketing_v2_private.save_surface_review'; END IF;
  IF NOT EXISTS(SELECT 1 FROM pg_catalog.pg_proc WHERE oid=to_regprocedure('public.marketing_save_surface_review(text,integer,text,text,boolean,text,timestamptz,boolean,text,boolean)') AND prosrc=$expected_new$
  SELECT marketing_v2_private.save_surface_review(p_path,p_expected_revision,p_family,p_partner_slug,p_editorial_relevant,p_evidence_url,p_review_due_at,p_enabled,p_reason,p_confirmed)
