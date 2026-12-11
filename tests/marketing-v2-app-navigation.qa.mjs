@@ -5,6 +5,7 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "vite";
+import { deflateSync } from "node:zlib";
 
 // Actual application, router, pages, CSS, hooks and gates. All HTTP fixtures
 // are synthetic. Browser-level interception forbids real external requests.
@@ -12,6 +13,32 @@ const root=mkdtempSync(join(process.env.RUNNER_TEMP || tmpdir(),"marketing-v2-ap
 const screenshots=process.env.QA_MARKETING_SCREENSHOTS??join(root,"screens");
 mkdirSync(screenshots,{recursive:true});
 const origin="http://127.0.0.1:5174";
+// This virtual origin is fulfilled by CDP, never contacted over the network.
+const virtualOrigin="https://sharkania.com";
+let publisher=false;
+const publisherRequests=[];
+const cache="private, no-store, max-age=0";
+const publisherHeaders=[{name:"Cache-Control",value:cache},{name:"Cross-Origin-Resource-Policy",value:"same-origin"}];
+const uuid=n=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
+const publisherSlots={"/ranking":"ranking_info","/calendar":"calendar_info","/noticias":"news_directory","/noticias/qa-ordinary":"article_sidebar"};
+const publisherPiece=(path,device)=>{
+ const placement=publisherSlots[path];
+ if(!placement||placement==="article_sidebar"&&device!=="desktop")return null;
+ const id=uuid(10+Object.keys(publisherSlots).indexOf(path)*2+(device==="mobile"?1:0));
+ const [width,height]=placement==="article_sidebar"?[300,250]:placement==="news_directory"?[720,405]:device==="mobile"?[320,100]:[728,90];
+ return {placement,campaignId:uuid(1),partnerId:uuid(2),creativeId:id,title:"QA publisher "+placement,disclosure:"Synthetic full affiliate disclosure",image:{src:"/api/marketing-v2/asset/"+id+"?"+new URLSearchParams({path,device}),width,height,alt:"QA "+placement+" "+device},commercial:{destinationUrl:"https://fixture.invalid/affiliate",sourceUrl:"https://fixture.invalid/terms",description:"Synthetic publisher only",customText:"",customCode:""}};
+};
+function png(width,height){
+ const chunk=(type,data)=>{
+  const body=Buffer.concat([Buffer.from(type),data]);let crc=0xffffffff;
+  for(const byte of body){crc^=byte;for(let bit=0;bit<8;bit++)crc=(crc>>>1)^((crc&1)?0xedb88320:0);}
+  const head=Buffer.alloc(4),tail=Buffer.alloc(4);head.writeUInt32BE(data.length);tail.writeUInt32BE((crc^0xffffffff)>>>0);
+  return Buffer.concat([head,body,tail]);
+ };
+ const header=Buffer.alloc(13);header.writeUInt32BE(width,0);header.writeUInt32BE(height,4);header[8]=8;header[9]=2;
+ const row=Buffer.alloc(1+width*3,110);row[0]=0;
+ return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk("IHDR",header),chunk("IDAT",deflateSync(Buffer.concat(Array.from({length:height},()=>row)))),chunk("IEND",Buffer.alloc(0))]);
+}
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function eventually(fn,label,ms=45000){
  const end=Date.now()+ms;
@@ -63,10 +90,21 @@ async function fulfill(id,data,headers=jsonHeaders,code=200){
 async function intercept(event){
  const id=event.requestId,url=new URL(event.request.url);
  const path=url.pathname;
+ if(publisher&&url.origin===virtualOrigin&&path.startsWith("/api/marketing-v2/")){
+  const headers=Object.fromEntries(Object.entries(event.request.headers).map(([k,v])=>[k.toLowerCase(),v]));
+  const scope=url.searchParams.get("path"),device=url.searchParams.get("device");
+  publisherRequests.push({route:path,scope,device,method:event.request.method});
+  if(event.request.method!=="GET"||headers["x-sharkania-contextual"]!=="1"||headers["x-sharkania-age-declaration"]!=="18"||headers.authorization||!["desktop","mobile"].includes(device))
+   return fulfill(id,"{}",[...publisherHeaders,{name:"Content-Type",value:"application/json"}],404);
+  const piece=publisherPiece(scope,device);
+  if(path==="/api/marketing-v2/page")return fulfill(id,JSON.stringify({pieces:piece?[piece]:[],validUntil:piece?new Date(Date.now()+12000).toISOString():null,cacheControl:cache,legacyFallback:false}),[...publisherHeaders,{name:"Content-Type",value:"application/json"}]);
+  if(piece&&path==="/api/marketing-v2/asset/"+piece.creativeId)return fulfill(id,png(piece.image.width,piece.image.height),[...publisherHeaders,{name:"Content-Type",value:"image/png"}]);
+  return fulfill(id,"{}",[...publisherHeaders,{name:"Content-Type",value:"application/json"}],404);
+ }
  if(url.origin===origin&&path.startsWith("/api/marketing-v2")){intercepted.push("V2");return fulfill(id,"{}",jsonHeaders,404);}
  if(path.startsWith("/qa-assets/")&&(url.origin===origin||url.hostname==="assets.invalid"))
   return fulfill(id,svg,[{name:"Content-Type",value:"image/svg+xml"},{name:"Cache-Control",value:"no-store"}]);
- if(url.origin===origin&&path.startsWith("/rest/v1/")){
+ if((url.origin===origin||publisher&&url.origin===virtualOrigin)&&path.startsWith("/rest/v1/")){
   const table=path.slice("/rest/v1/".length);
   const params=url.searchParams;
   const single=Object.entries(event.request.headers).some(([k,v])=>k.toLowerCase()==="accept"&&String(v).includes("vnd.pgrst.object"));
@@ -81,8 +119,15 @@ async function intercept(event){
   if(table.startsWith("rpc/"))result=null;
   return fulfill(id,JSON.stringify(single&&Array.isArray(result)?result[0]??null:result));
  }
- if(url.origin===origin&&path.startsWith("/auth/v1/"))return fulfill(id,JSON.stringify({error:"synthetic anonymous session"}),jsonHeaders,401);
+ if((url.origin===origin||publisher&&url.origin===virtualOrigin)&&path.startsWith("/auth/v1/"))return fulfill(id,JSON.stringify({error:"synthetic anonymous session"}),jsonHeaders,401);
  if(url.hostname==="get.geojs.io")return fulfill(id,JSON.stringify({country:"ZZ"}));
+ if(publisher&&url.origin===virtualOrigin){
+  // Serve only the loopback Vite application. Never follow redirects.
+  if(event.request.method!=="GET")return cdp("Fetch.failRequest",{requestId:id,errorReason:"BlockedByClient"});
+  const local=new URL(origin);local.pathname=path;local.search=url.search;
+  const response=await fetch(local,{redirect:"error",signal:AbortSignal.timeout(20000)});
+  return fulfill(id,Buffer.from(await response.arrayBuffer()),[{name:"Content-Type",value:response.headers.get("content-type")??"application/octet-stream"},{name:"Cache-Control",value:"no-store"}],response.status);
+ }
  if(url.origin===origin)return cdp("Fetch.continueRequest",{requestId:id});
  // Never reach external providers, assets, affiliate destinations or analytics.
  intercepted.push("blocked:"+url.hostname);
@@ -131,7 +176,7 @@ try{
  await cdp("Page.enable");await cdp("Runtime.enable");await cdp("Network.enable");
  await cdp("Network.setCacheDisabled",{cacheDisabled:true});
  await cdp("Fetch.enable",{patterns:[{urlPattern:"*",requestStage:"Request"}]});
- await cdp("Page.addScriptToEvaluateOnNewDocument",{source:"if(location.origin==="+JSON.stringify(origin)+"){localStorage.setItem('sharkania_age_verified','true');}"});
+ await cdp("Page.addScriptToEvaluateOnNewDocument",{source:"if(["+JSON.stringify(origin)+","+JSON.stringify(virtualOrigin)+"].includes(location.origin)){localStorage.setItem('sharkania_age_verified','true');}"});
  for(const mode of ["legacy","off","v2"]){
   stage="start Vite "+mode;console.log("QA App: "+stage);
   const legacy=mode==="legacy";
@@ -188,6 +233,53 @@ try{
   await vite.close();vite=null;
  }
  assert.equal(intercepted.filter(x=>x==="V2").length,0,"V2 request must not run before transport");
+ // Independent active-transport App run. Real origin guard, App, BrowserRouter and
+ // browser fetch are exercised; only HTTP responses are synthetic. No event writes.
+ publisher=true;stage="publisher start";
+ vite=await createServer({mode:"development",define:{
+  "import.meta.env.VITE_MARKETING_V2_SURFACE_MODE":JSON.stringify("v2"),
+  "import.meta.env.VITE_MARKETING_V2_PUBLIC_TRANSPORT":JSON.stringify("true"),
+  "import.meta.env.VITE_MARKETING_V2_CONTEXTUAL":JSON.stringify("true"),
+  "import.meta.env.VITE_MARKETING_V2_GUEST_MEASUREMENT":JSON.stringify("false"),
+  "import.meta.env.VITE_SUPABASE_URL":JSON.stringify(virtualOrigin),
+  "import.meta.env.VITE_SUPABASE_ANON_KEY":JSON.stringify("synthetic-not-a-real-key")
+ },server:{host:"127.0.0.1",port:5174,strictPort:true,hmr:false}});
+ await vite.listen();
+ await eventually(async()=>{const r=await fetch(origin+"/",{signal:AbortSignal.timeout(2000)});return r.ok;},"publisher Vite");
+ const ad="[data-marketing-v2-slot]";
+ const loaded=async(path,device)=>{
+  const piece=publisherPiece(path,device),sel=ad+"["+ "data-marketing-v2-slot="+JSON.stringify(piece.placement)+"]";
+  await eventually(()=>evaluate("(()=>{const f=document.querySelector("+JSON.stringify(sel)+"),i=f?.querySelector('img');return !!i&&i.complete&&i.naturalWidth==="+piece.image.width+"&&i.naturalHeight==="+piece.image.height+"&&i.getBoundingClientRect().width>0&&f.querySelector('a[data-marketing-v2-banner-link]')?.href==='https://fixture.invalid/affiliate'&&f.textContent.includes('Synthetic full affiliate disclosure');})()"),"real App publisher "+path+" "+device);
+  assert.equal(await count(ad),1);assert.equal(await count(anyAd),0);
+  assert.ok(publisherRequests.some(r=>r.scope===path&&r.device===device&&r.route==="/api/marketing-v2/asset/"+piece.creativeId));
+ };
+ for(const device of ["desktop","mobile"]){
+  stage="publisher "+device;
+  await cdp("Emulation.setDeviceMetricsOverride",{width:device==="desktop"?1440:390,height:device==="desktop"?1000:844,deviceScaleFactor:1,mobile:device==="mobile"});
+  await cdp("Page.navigate",{url:virtualOrigin+"/ranking"});
+  await eventually(()=>evaluate("location.origin==="+JSON.stringify(virtualOrigin)),"virtual origin");
+  await loaded("/ranking",device);await shot("app-publisher-ranking-"+device);
+  for(const path of ["/calendar","/noticias"]){
+   await evaluate("history.pushState({},'',"+JSON.stringify(path)+"); dispatchEvent(new PopStateEvent('popstate')); true");
+   await loaded(path,device);await shot("app-publisher-"+publisherSlots[path]+"-"+device);
+  }
+  await route("/noticias/qa-ordinary","QA ARTICULO ORDINARIO");
+  if(device==="desktop"){
+   await loaded("/noticias/qa-ordinary",device);
+   assert.ok(await evaluate("(()=>{const grid=document.querySelector('.blog-grid'),side=document.querySelector('.shark-article-ad-sidebar'),main=grid?.firstElementChild;return !!main&&!!side&&getComputedStyle(grid).display==='grid'&&getComputedStyle(side).display!=='none'&&side.getBoundingClientRect().left>=main.getBoundingClientRect().right&&side.getBoundingClientRect().width>=300;})()"));
+  }else{
+   await eventually(()=>publisherRequests.some(r=>r.scope==="/noticias/qa-ordinary"&&r.device==="mobile"&&r.route==="/api/marketing-v2/page"),"mobile article requested");
+   assert.equal(await count(ad),0);assert.ok(await evaluate("getComputedStyle(document.querySelector('.shark-article-ad-sidebar')).display==='none'&&getComputedStyle(document.querySelector('.blog-grid')).display!=='grid'"));
+  }
+  await shot("app-publisher-sidebar-"+device);
+  await route("/noticias/"+exclusive.slug,"QA ARTICULO EXCLUSIVO");
+  assert.equal(await count(ad),0);
+  assert.ok(await evaluate("getComputedStyle(document.querySelector('.shark-article-ad-sidebar')).display==='none'&&getComputedStyle(document.querySelector('.blog-grid')).display!=='grid'"));
+ }
+ assert.ok(publisherRequests.every(r=>r.method==="GET"),"no event writes in actual App fixture");
+ assert.ok(!publisherRequests.some(r=>r.scope==="/noticias/qa-ordinary"&&r.device==="mobile"&&r.route.startsWith("/api/marketing-v2/asset/")),"no mobile sidebar asset");
+ await cdp("Page.navigate",{url:"about:blank"});await vite.close();vite=null;
+ console.log("PASS: actual App transport-active publisher guest, real origin guard, three lists PC/mobile, article sidebar layout PC-only, no legacy/fallback or event writes (synthetic HTTP)");
  assert.deepEqual(errors,[]);
  console.log("PASS: all actual App navigation assertions before teardown");
  }finally{
