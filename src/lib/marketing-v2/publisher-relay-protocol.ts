@@ -30,7 +30,9 @@ async function signedBytes(body:string,token:string){
  return new TextEncoder().encode("sharkania-marketing-public-v1\n"+digest+"\n"+body);
 }
 async function key(secret:string){
- if(typeof window!=="undefined"||!/^[a-f0-9]{64}$/.test(secret))throw Error("relay unavailable");
+ // Deno 1 may expose window as a server global alias. Never allow a DOM realm.
+ const denoServer=typeof (globalThis as {Deno?:{serve?:unknown}}).Deno?.serve==="function";
+ if(typeof document!=="undefined"||typeof window!=="undefined"&&!denoServer||!/^[a-f0-9]{64}$/.test(secret))throw Error("relay unavailable");
  const raw=Uint8Array.from(secret.match(/../g)!,x=>parseInt(x,16));
  return crypto.subtle.importKey("raw",raw,{name:"HMAC",hash:"SHA-256"},false,["sign","verify"]);
 }
@@ -38,9 +40,12 @@ export async function signPublisherRelay(secret:string,body:string,token:string)
  if(!publisherToken(token)||body.length>1024)throw Error("relay unavailable");
  return hex(new Uint8Array(await crypto.subtle.sign("HMAC",await key(secret),await signedBytes(body,token))));
 }
-export async function verifyPublisherRelay(secret:string,body:string,token:string,signature:string){
+export type PublisherSignatureFailure="SIGNATURE_MISSING"|"SIGNATURE_FORMAT"|"SIGNATURE_CRYPTO"|"SIGNATURE";
+export async function verifyPublisherRelay(secret:string,body:string,token:string,signature:string,onFailure?:(code:PublisherSignatureFailure)=>void){
+ const fail=(code:PublisherSignatureFailure)=>{try{onFailure?.(code);}catch{/* diagnostic only */}return false;};
  try{
-  if(!publisherToken(token)||body.length>1024||!/^[a-f0-9]{64}$/.test(signature))return false;
-  return await crypto.subtle.verify("HMAC",await key(secret),Uint8Array.from(signature.match(/../g)!,x=>parseInt(x,16)),await signedBytes(body,token));
- }catch{return false;}
+  if(!signature)return fail("SIGNATURE_MISSING");
+  if(!publisherToken(token)||body.length>1024||!/^[a-f0-9]{64}$/.test(signature))return fail("SIGNATURE_FORMAT");
+  return await crypto.subtle.verify("HMAC",await key(secret),Uint8Array.from(signature.match(/../g)!,x=>parseInt(x,16)),await signedBytes(body,token))||fail("SIGNATURE");
+ }catch{return fail("SIGNATURE_CRYPTO");}
 }
