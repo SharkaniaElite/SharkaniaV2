@@ -159,60 +159,16 @@ export async function handleProtectedPublicRequest<H>(request: Request, runtime?
   finally { if (onAbort) signal.removeEventListener("abort",onAbort); clearTimeout(timer);controller.abort(); }
 }
 
-// Temporary B06 server-only diagnostic. Fixed codes, no request/credential values.
-// Never changes the public denial response or the relay's authorization.
-type PublisherDiagnosticCode = "PUBLIC_DISABLED" | "CONTEXTUAL_DISABLED" | "ANON_KEY_FORMAT" | "PROJECT_URL" | "RELAY_KEY_FORMAT" | "COUNTRY_UNAVAILABLE" | "AGE_HEADER" | "RELAY_INIT" | "REQUEST_REJECTED" | "EDGE_HTTP_4XX" | "EDGE_HTTP_5XX" | "EDGE_RESPONSE_REJECTED" | "EDGE_TRANSPORT_ERROR" | "EDGE_PAGE_REJECTED" | "HANDLER_EXCEPTION";
-export function publisherPageDiagnosticGate(request: Request & {cf?:{country?:unknown}}, env: Env): PublisherDiagnosticCode {
-  if (env.MARKETING_V2_PUBLIC_ENABLED !== "true") return "PUBLIC_DISABLED";
-  if (env.MARKETING_V2_CONTEXTUAL_ENABLED !== "true") return "CONTEXTUAL_DISABLED";
-  const key=env.SUPABASE_ANON_KEY ?? "";
-  if (key.length > 8185 || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(key)) return "ANON_KEY_FORMAT";
-  if (env.SUPABASE_URL?.replace(/\/$/,"") !== BASE) return "PROJECT_URL";
-  if (!/^[a-f0-9]{64}$/.test(env.MARKETING_V2_PUBLIC_RELAY_SECRET_HEX ?? "")) return "RELAY_KEY_FORMAT";
-  const country=request.cf?.country;
-  if (typeof country !== "string" || !/^[A-Z]{2}$/.test(country) || country === "XX" || country === "ZZ") return "COUNTRY_UNAVAILABLE";
-  if (request.headers.get("x-sharkania-age-declaration") !== "18") return "AGE_HEADER";
-  return "RELAY_INIT";
-}
-const publisherDiagnosticUntil=Date.parse("2026-12-12T00:00:00Z");
-let lastPublisherDiagnostic=0;
-function publisherDiagnosticEligible(request:Request,url:URL,now=Date.now()){
-  return now<publisherDiagnosticUntil&&url.origin===ORIGIN&&url.pathname===PUBLIC_PAGE&&request.method==="GET"&&
-    request.headers.get("x-sharkania-contextual")==="1"&&!request.headers.has("authorization")&&
-    request.headers.get("x-sharkania-age-declaration")==="18"&&!request.headers.has("x-sharkania-renewal")&&
-    url.searchParams.get("path")==="/"&&["desktop","mobile"].includes(url.searchParams.get("device")??"");
-}
-function logPublisherDiagnostic(code:PublisherDiagnosticCode){
-  const now=Date.now();
-  if(now>=publisherDiagnosticUntil||now-lastPublisherDiagnostic<30000)return;
-  lastPublisherDiagnostic=now;
-  try{console.warn("SHARKANIA_B06_DIAG "+code);}catch{/* Diagnostic must never change the response. */}
-}
-
 export async function handleMarketingV2Request<H = never>({request, env}: Context, transport: typeof fetch = fetch, isolatedPublicRuntime?: PublicRuntime<H>): Promise<Response> {
   const url = new URL(request.url);
   if (publicPath(url.pathname)) {
     if(isolatedPublicRuntime)return handleProtectedPublicRequest(request,isolatedPublicRuntime);
-    const diagnostic=publisherDiagnosticEligible(request,url);
-    const report=(code:PublisherDiagnosticCode)=>{if(diagnostic)logPublisherDiagnostic(code);};
-    if(env.MARKETING_V2_PUBLIC_ENABLED!=="true"){report("PUBLIC_DISABLED");return publicDenied();}
+    if(env.MARKETING_V2_PUBLIC_ENABLED!=="true")return publicDenied();
     try{
       const {createPublisherRelay}=await import("./publisher-relay");
-      let reason:PublisherDiagnosticCode="REQUEST_REJECTED";
-      const observedTransport:typeof fetch=async(input,init)=>{
-        try{
-          const res=await transport(input,init);
-          reason=res.status>=500?"EDGE_HTTP_5XX":res.status>=400?"EDGE_HTTP_4XX":
-            !res.ok||res.redirected||res.headers.get("cache-control")!=="private, no-store, max-age=0"?
-            "EDGE_RESPONSE_REJECTED":"EDGE_PAGE_REJECTED";
-          return res;
-        }catch(error){reason="EDGE_TRANSPORT_ERROR";throw error;}
-      };
-      const runtime=createPublisherRelay(request,env,diagnostic?observedTransport:transport);
-      const response=await handleProtectedPublicRequest(request,runtime);
-      if(diagnostic&&response.status===404)report(runtime?reason:publisherPageDiagnosticGate(request,env));
-      return response;
-    }catch{report("HANDLER_EXCEPTION");return publicDenied();}
+      const runtime=createPublisherRelay(request,env,transport);
+      return await handleProtectedPublicRequest(request,runtime);
+    }catch{return publicDenied();}
   }
   // Never activate on previews, aliases, unknown routes or methods, even with a flag.
   if (url.origin !== ORIGIN || url.pathname !== ADMIN || url.search ||
