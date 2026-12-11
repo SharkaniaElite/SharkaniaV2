@@ -147,3 +147,37 @@ test("B06 Pages 2024-01-01 relay uses private signed POST without unsupported fe
  status=200;privacy="public, max-age=60";assert.equal((await read()).transportProof,undefined);
  privacy="private, no-store, max-age=0";redirected=true;assert.equal((await read()).transportProof,undefined);
 });
+
+test("B06 Edge diagnosis emits only bounded fixed codes and preserves private denials",async()=>{
+ const {build}=await import("esbuild"),{fileURLToPath}=await import("node:url");
+ const bundled=await build({entryPoints:[fileURLToPath(new URL("../scripts/marketing-v2-public-edge/runtime.ts",import.meta.url))],bundle:true,platform:"browser",format:"esm",target:"es2022",write:false,logLevel:"silent"});
+ const {createPublisherEdgeHandler,edgeDiagnosticActive}=await import("data:text/javascript;base64,"+Buffer.from(bundled.outputFiles[0].text).toString("base64"));
+ const {signPublisherRelay,PUBLISHER_ORIGIN,PUBLISHER_EDGE_PATH}=await import(await load(root+"publisher-relay-protocol.ts"));
+ const secret="a".repeat(64),anonKey="fixture.only.token",serviceKey="fixture.service.token";
+ const config={url:PUBLISHER_ORIGIN,anonKey,serviceKey,relaySecret:secret,enabled:()=>true,contextualEnabled:()=>true};
+ const command=()=>({issued:Date.now(),country:"CL",path:"/",device:"desktop",declaredAge:18,networkRisk:"unknown",measurementAllowed:false,contextual:true,action:"page",creative:null});
+ const request=async({signatureInvalid=false,bodyInvalid=false,token=anonKey}={})=>{
+  const body=JSON.stringify(bodyInvalid?{...command(),extra:true}:command());
+  const signature=signatureInvalid?"0".repeat(64):await signPublisherRelay(secret,body,token);
+  return new Request(PUBLISHER_ORIGIN+PUBLISHER_EDGE_PATH,{method:"POST",headers:{"content-type":"application/json","authorization":"Bearer "+token,"x-sharkania-relay-signature":signature},body});
+ };
+ assert.equal(edgeDiagnosticActive(Date.parse("2026-12-11T23:59:59Z")),true);
+ assert.equal(edgeDiagnosticActive(Date.parse("2026-12-12T00:00:00Z")),false);
+ const original=console.warn,messages=[];
+ let upstream=0;
+ const rejectTransport=async()=>{upstream++;return new Response('{"error":"fixture"}',{status:401,headers:{"content-type":"application/json"}});};
+ try{
+  console.warn=(...args)=>messages.push(args);
+  for(const [patch,options,code] of [[{enabled:()=>false},{},"ENV_DISABLED"],[{url:"https://wrong.example"},{},"ENV_URL"],[{serviceKey:""},{},"ENV_KEYS"],[{relaySecret:"invalid"},{},"ENV_RELAY_FORMAT"],[{}, {signatureInvalid:true},"SIGNATURE"],[{}, {bodyInvalid:true},"COMMAND"],[{contextualEnabled:()=>false},{},"CONTEXTUAL_DISABLED"],[{anonKey:"other.fixture.token"},{},"ANON_MISMATCH"],[{},{},"SNAPSHOT_HTTP"]]){
+   const handler=createPublisherEdgeHandler({...config,...patch},rejectTransport);
+   const before=messages.length;
+   for(let i=0;i<2;i++){
+    const response=await handler(await request(options));assert.equal(response.status,404);
+    assert.equal(await response.text(),'{"error":"not_available"}');
+    assert.equal(response.headers.get("cache-control"),"private, no-store, max-age=0");
+   }
+   assert.deepEqual(messages.slice(before),edgeDiagnosticActive(Date.now())?[["SHARKANIA_B06_EDGE_DIAG "+code]]:[]);
+  }
+  assert.ok(upstream>0);
+ }finally{console.warn=original;}
+});
