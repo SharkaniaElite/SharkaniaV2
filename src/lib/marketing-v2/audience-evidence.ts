@@ -36,7 +36,7 @@ function consent(b:EvidenceBundle["display"]|EvidenceBundle["measurement"],purpo
 }
 export function createAudienceEvidenceReader<H>(source:EvidenceSource<H>,policy:EvidencePolicy,timeoutMs=MAX_MS){
  async function evaluate(handle:H,measure:boolean,parent?:AbortSignal):Promise<{audience:AudienceEvidence;measurement:MeasurementEvidence|null}|null>{
-  if(typeof window!=="undefined"||!Number.isInteger(timeoutMs)||timeoutMs<=0||timeoutMs>MAX_MS)return null;
+  if((typeof document!=="undefined"||(typeof window!=="undefined"&&!(window===globalThis&&typeof (globalThis as {Deno?:{serve?:unknown}}).Deno?.serve==="function")))||!Number.isInteger(timeoutMs)||timeoutMs<=0||timeoutMs>MAX_MS)return null;
   const controller=new AbortController();let timer:ReturnType<typeof setTimeout>|undefined;let onAbort:(()=>void)|undefined;
   const signal=parent?AbortSignal.any([parent,controller.signal]):controller.signal;
   try{
