@@ -5,12 +5,12 @@ import {MARKETING_V2_DIRECTORY_CARD_LIMIT} from "../../lib/marketing-v2/core";
 import type {EventName} from "../../lib/marketing-v2/analytics";
 import {observePromotionVisibility} from "../../lib/marketing-v2/analytics-visibility";
 import type {Device,PlacementKey} from "../../lib/marketing-v2/core";
-import type {PreviewProjection,PreviewPiece} from "../../lib/marketing-v2/protected-preview-client";
+import type {PreviewProjection,PreviewPiece,GuestPermission} from "../../lib/marketing-v2/protected-preview-client";
 import {isolatedSurfacePolicy} from "../../lib/marketing-v2/surface-policy";
 import type {PublicationMode} from "../../lib/marketing-v2/surface-policy";
 type RenderPiece={piece:PreviewPiece;url:string;blob:Blob;emit?:(event:EventName)=>void};
 type View={key:string;deadline:number;pieces:RenderPiece[]};
-type GuestAPI={grantGuest:(path:string,device:Device,id:string,scope:string,version:string,digest:string,signal:AbortSignal)=>Promise<{capability:string;expiresAt:string}|null>;recordGuest:(path:string,device:Device,id:string,capability:string,event:EventName,signal:AbortSignal)=>Promise<boolean>;withdrawGuest:(path:string,device:Device,id:string,capability:string,signal:AbortSignal)=>Promise<boolean>};
+type GuestAPI={grantGuest:(path:string,device:Device,id:string,scope:string,version:string,digest:string,signal:AbortSignal)=>Promise<GuestPermission|null>;recordGuest:(path:string,device:Device,id:string,capability:string,event:EventName,signal:AbortSignal)=>Promise<boolean>;withdrawGuest:(path:string,device:Device,id:string,capability:string,signal:AbortSignal)=>Promise<boolean>};
 type GuestScope={api:GuestAPI;path:string;device:Device};
 type Props={guestMeasurement?:GuestAPI;path:string;device:Device;mode:PublicationMode;scopeKey?:string;loadPage:(path:string,device:Device,signal:AbortSignal)=>Promise<PreviewProjection>;renewPage?:(path:string,device:Device,signal:AbortSignal)=>Promise<PreviewProjection>;loadAsset:(path:string,device:Device,id:string,signal:AbortSignal,prior?:Blob)=>Promise<Blob|null>;recordEvent?:(path:string,device:Device,id:string,capability:string,event:EventName,signal:AbortSignal)=>Promise<boolean>;children:ReactNode};
 const Slots=createContext<(placement:PlacementKey)=>ReactNode>(()=>null);
@@ -102,14 +102,14 @@ function renderPreviewSlot(pieces:readonly RenderPiece[],placement:PlacementKey,
 function PreviewFigure({selected,guest}:{selected:RenderPiece;guest?:GuestScope}){
  const {piece,url,emit:authEmit}=selected,placement=piece.placement;
  const image=useRef<HTMLImageElement>(null);
- const [permission,setPermission]=useState<{capability:string;expiresAt:string}|null>(null);
+ const [permission,setPermission]=useState<GuestPermission|null>(null);
  const [status,setStatus]=useState<"idle"|"pending"|"active"|"finished"|"unavailable">("idle");
- const active=useRef<{capability:string;expiresAt:string}|null>(null),scope=useRef<string|null>(null),seen=useRef(new Set<EventName>()),lifetime=useRef<AbortController|null>(null);
+ const active=useRef<GuestPermission|null>(null),scope=useRef<string|null>(null),seen=useRef(new Set<EventName>()),lifetime=useRef<AbortController|null>(null);
  const api=guest?.api,guestPath=guest?.path,guestDevice=guest?.device,creativeId=piece.creativeId;
  useEffect(()=>{const ctl=new AbortController();lifetime.current=ctl;return()=>{ctl.abort();lifetime.current=null;active.current=null;};},[api,guestPath,guestDevice,creativeId]);
  useEffect(()=>{
   if(!permission)return;
-  const timer=setTimeout(()=>{active.current=null;setPermission(null);setStatus("finished");},Math.max(0,Date.parse(permission.expiresAt)-Date.now()));
+  const timer=setTimeout(()=>{active.current=null;setPermission(null);setStatus("finished");},Math.max(0,permission.deadline-performance.now()));
   return()=>clearTimeout(timer);
  },[permission]);
  const grant=async(e:MouseEvent<HTMLButtonElement>)=>{
@@ -117,7 +117,7 @@ function PreviewFigure({selected,guest}:{selected:RenderPiece;guest?:GuestScope}
   const ctl=lifetime.current;scope.current??=crypto.randomUUID();setStatus("pending");
   const p=await api.grantGuest(guestPath,guestDevice,creativeId,scope.current,GUEST_MEASUREMENT_NOTICE.version,GUEST_MEASUREMENT_NOTICE.sha256,ctl.signal).catch(()=>null);
   if(ctl.signal.aborted)return;
-  if(!p){setStatus("unavailable");return;}
+  if(!p||!Number.isFinite(p.deadline)||p.deadline<=performance.now()){setStatus("unavailable");return;}
   active.current=p;setPermission(p);setStatus("active");
  };
  const withdraw=async(e:MouseEvent<HTMLButtonElement>)=>{
@@ -128,7 +128,7 @@ function PreviewFigure({selected,guest}:{selected:RenderPiece;guest?:GuestScope}
  };
  const guestEmit=useCallback((event:EventName)=>{
   const p=active.current,ctl=lifetime.current;
-  if(!p||!ctl||ctl.signal.aborted||!api||!guestPath||!guestDevice||Date.now()>=Date.parse(p.expiresAt)||seen.current.has(event)||document.visibilityState!=="visible"||navigator.webdriver||/bot|crawl|spider|headless|phantomjs/i.test(navigator.userAgent))return;
+  if(!p||!ctl||ctl.signal.aborted||!api||!guestPath||!guestDevice||!Number.isFinite(performance.now())||performance.now()>=p.deadline||seen.current.has(event)||document.visibilityState!=="visible"||navigator.webdriver||/bot|crawl|spider|headless|phantomjs/i.test(navigator.userAgent))return;
   seen.current.add(event);void api.recordGuest(guestPath,guestDevice,creativeId,p.capability,event,ctl.signal).catch(()=>false);
  },[api,guestPath,guestDevice,creativeId]);
  const emit=authEmit??(permission&&guest?guestEmit:undefined);
