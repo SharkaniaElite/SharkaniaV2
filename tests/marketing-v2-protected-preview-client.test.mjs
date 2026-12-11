@@ -308,7 +308,8 @@ test("B06 signed hosted projection and private asset survive a Deno server alias
   badProof=true;assert.equal((await handler(signedAsset.clone())).status,404);badProof=false;
   set("document",{});calls.length=0;assert.equal((await handler(signedPage.clone())).status,404);assert.equal(calls.length,0);delete globalThis.document;
   set("window",{});calls.length=0;assert.equal((await handler(signedPage.clone())).status,404);assert.equal(calls.length,0);
-  set("window",globalThis);delete globalThis.Deno;calls.length=0;assert.equal((await handler(signedPage.clone())).status,404);assert.equal(calls.length,0);
+  // Retain the entrypoint env provider while removing its Deno server marker.
+  set("window",globalThis);set("Deno",{env:{get:k=>env[k]}});calls.length=0;assert.equal((await handler(signedPage.clone())).status,404);assert.equal(calls.length,0);
   set("Deno",{env:{get:k=>env[k]},serve:h=>{handler=h;}});env.MARKETING_V2_PUBLIC_ENABLED="false";calls.length=0;assert.equal((await handler(signedPage.clone())).status,404);assert.equal(calls.length,0);
  }finally{console.warn=warn;for(const k of globals){if(original[k])Object.defineProperty(globalThis,k,original[k]);else delete globalThis[k];}}
 });
