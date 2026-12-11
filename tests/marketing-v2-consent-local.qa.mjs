@@ -638,6 +638,7 @@ try{
   const wpt=JSON.parse(owner("select to_jsonb(p) from public.marketing_partners p where slug='wptglobal'"));
   const slots=JSON.parse(owner("select jsonb_agg(to_jsonb(p) order by key) from public.marketing_placements p where key in ('home_featured','ranking_info','calendar_info','news_directory','article_sidebar')"));
   const editor=owner("select enabled::text from marketing_v2_private.editor_control where singleton");
+  const uploadGate=owner("select enabled::text from marketing_v2_private.upload_control where singleton");
   const publication=JSON.parse(owner("select to_jsonb(p) from marketing_v2_private.publication_control p where singleton"));
   const q=x=>"'"+String(x).replaceAll("'","''")+"'";
   const restoreBool=x=>x?"true":"false";
@@ -672,15 +673,23 @@ try{
    owner("insert into marketing_v2_private.article_editorial_rules(article_id,partner_id,revision) values("+q(sidebarOther)+","+q(wpt.id)+",1)");
    owner("insert into public.marketing_assignments(campaign_id,placement_key,explicit_device_selection,desktop_creative_id) values("+q(cid)+",'article_sidebar',true,"+q(sidebarId)+")");
    const proposal={p_campaign:cid,p_expected_revision:1,p_article:sidebarArticle,p_placement:"article_sidebar",p_priority:50,p_desktop:sidebarId,p_mobile:null,p_remove:false};
+   // Exercise the actual disabled gate first, then isolate each authorization/validation check.
+   owner("update marketing_v2_private.upload_control set enabled=false where singleton");
+   const blocked=await admin.client.rpc("marketing_save_article_proposal",proposal);
+   assert.equal(blocked.error?.code,"42501");assert.equal(blocked.error?.message,"Marketing upload disabled");
+   owner("update marketing_v2_private.upload_control set enabled=true where singleton");
    for(const client of [anon,svc,player.client])assert.ok((await client.rpc("marketing_save_article_proposal",proposal)).error);
-   assert.ok((await admin.client.rpc("marketing_save_article_proposal",{...proposal,p_mobile:mobileCardId})).error,"sidebar rejects mobile");
-   assert.ok((await admin.client.rpc("marketing_save_article_proposal",{...proposal,p_desktop:kid})).error,"sidebar rejects wrong format");
-   assert.ok((await admin.client.rpc("marketing_save_article_proposal",{...proposal,p_article:sidebarOther})).error,"exclusive partner mismatch");
+   for(const [patch,message] of [[{p_mobile:mobileCardId},"Invalid article proposal"],[{p_desktop:kid},"Incompatible private creative"],[{p_article:sidebarOther},"Exclusive article partner mismatch"]]){
+    const denied=await admin.client.rpc("marketing_save_article_proposal",{...proposal,...patch});
+    assert.equal(denied.error?.code,"22023");assert.equal(denied.error?.message,message);
+   }
+   assert.equal(owner("select revision from public.marketing_campaigns where id="+q(cid)),"1");
    const saved=ok(await admin.client.rpc("marketing_save_article_proposal",proposal));assert.equal(saved.revision,2);assert.ok(saved.assignmentId);
    const preview=ok(await admin.client.rpc("marketing_read_article_editorial_preview",{p_article:sidebarArticle,p_placement:"article_sidebar"}));
    assert.ok(preview.proposals.some(a=>a.id===saved.assignmentId&&a.desktop===sidebarId&&a.mobile===null));
    assert.ok(preview.pieces.some(k=>k.id===sidebarId&&k.width===300&&k.height===250&&!Object.hasOwn(k.editorial,"destinationUrl")));
-   console.log("PASS: isolated sidebar editorial administrator, exact PC rectangle, no mobile, no competitor, redacted preview");
+   owner("update marketing_v2_private.upload_control set enabled="+uploadGate+" where singleton");
+   console.log("PASS: isolated sidebar editorial administrator, upload OFF denial, exact PC rectangle, no mobile, no competitor, redacted preview");
    const input={p_id:cid,p_expected_revision:2,p_action:"approve",p_countries:["XY","XZ"],p_evidence:"https://source.example/approval",p_hosts:["affiliate.example"],p_disclosure:"Synthetic affiliate disclosure",p_reason:"Synthetic isolated approval",p_confirmed:true};
    const invoke=(client=admin.client,patch={})=>client.rpc("marketing_admin_publication",{...input,...patch});
    for(const client of [anon,svc,player.client])assert.ok((await invoke(client)).error);
@@ -739,7 +748,7 @@ try{
    console.log("PASS: B06 admin publication lifecycle, exact approval, market withdrawal, OFF, selection, pause/archive, revision and live role/session guards");
   }finally{
    // Restore the pre-test shared controls/catalog, then remove only the synthetic object and rows.
-   owner("begin; delete from public.marketing_change_log where entity_id="+q(cid)+"; delete from public.marketing_assignments where campaign_id="+q(cid)+"; delete from marketing_v2_private.article_editorial_rules where article_id="+q(sidebarOther)+"; delete from public.blog_posts where id in ("+[sidebarArticle,sidebarShort,sidebarOther].map(q).join(",")+"); delete from public.marketing_market_permissions where campaign_id="+q(cid)+"; delete from public.marketing_creatives where campaign_id="+q(cid)+"; delete from public.marketing_campaigns where id="+q(cid)+"; delete from public.marketing_partners where id="+q(testPartner)+"; update public.marketing_partners set slug='wptglobal' where id="+q(wpt.id)+"; "+slots.map(slot=>"update public.marketing_placements set enabled="+restoreBool(slot.enabled)+",revision="+slot.revision+" where key="+q(slot.key)+";").join("")+" update marketing_v2_private.editor_control set enabled="+editor+"; update marketing_v2_private.publication_control set enabled="+restoreBool(publication.enabled)+",emergency_off="+restoreBool(publication.emergency_off)+"; commit");
+   owner("begin; delete from public.marketing_change_log where entity_id="+q(cid)+"; delete from public.marketing_assignments where campaign_id="+q(cid)+"; delete from marketing_v2_private.article_editorial_rules where article_id="+q(sidebarOther)+"; delete from public.blog_posts where id in ("+[sidebarArticle,sidebarShort,sidebarOther].map(q).join(",")+"); delete from public.marketing_market_permissions where campaign_id="+q(cid)+"; delete from public.marketing_creatives where campaign_id="+q(cid)+"; delete from public.marketing_campaigns where id="+q(cid)+"; delete from public.marketing_partners where id="+q(testPartner)+"; update public.marketing_partners set slug='wptglobal' where id="+q(wpt.id)+"; "+slots.map(slot=>"update public.marketing_placements set enabled="+restoreBool(slot.enabled)+",revision="+slot.revision+" where key="+q(slot.key)+";").join("")+" update marketing_v2_private.upload_control set enabled="+uploadGate+" where singleton; update marketing_v2_private.editor_control set enabled="+editor+"; update marketing_v2_private.publication_control set enabled="+restoreBool(publication.enabled)+",emergency_off="+restoreBool(publication.emergency_off)+"; commit");
    if(uploaded)ok(await svc.storage.from("marketing-v2-drafts").remove([key]));if(cardUploaded)ok(await svc.storage.from("marketing-v2-drafts").remove([cardKey]));if(mobileKeys.length)ok(await svc.storage.from("marketing-v2-drafts").remove(mobileKeys));await svc.auth.admin.deleteUser(admin.userId);
   }
  }
