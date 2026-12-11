@@ -9,6 +9,7 @@ import {build} from "esbuild";
 import {fileURLToPath} from "node:url";
 import {boundedRead} from "../scripts/marketing-v2-local/bounded-read.mjs";
 import {runProjectionBrowserQA} from "./marketing-v2-page-browser.qa.mjs";
+import {runListSurfacePublisherQA} from "./marketing-v2-list-surfaces.qa.mjs";
 assert.equal(process.env.GITHUB_ACTIONS,"true");
 assert.equal(process.env.QA_SUPABASE_URL,"http://127.0.0.1:54321");
 assert.equal(process.env.PGHOST,"127.0.0.1");assert.equal(process.env.PGPORT,"55432");assert.equal(process.env.PGDATABASE,"postgres");
@@ -640,7 +641,7 @@ try{
   const publication=JSON.parse(owner("select to_jsonb(p) from marketing_v2_private.publication_control p where singleton"));
   const q=x=>"'"+String(x).replaceAll("'","''")+"'";
   const restoreBool=x=>x?"true":"false";
-  let uploaded=false,cardUploaded=false;
+  let uploaded=false,cardUploaded=false;const mobileKeys=[],mobileCompactId=randomUUID(),mobileCardId=randomUUID();
   try{
    ok(await svc.from("profiles").insert({id:admin.userId,role:"super_admin"}));
    owner("update marketing_v2_private.editor_control set enabled=true; update marketing_v2_private.publication_control set enabled=false,emergency_off=true");
@@ -655,7 +656,13 @@ try{
    assert.equal(cardPng.status,0);const cardHash=createHash("sha256").update(cardPng.stdout).digest("hex");
    ok(await svc.storage.from("marketing-v2-drafts").upload(cardKey,cardPng.stdout,{contentType:"image/png",upsert:false}));cardUploaded=true;
    owner("insert into public.marketing_creatives(id,campaign_id,device,format,storage_path,width,height,alt,checksum,verified_mime,verified_bytes,verified_at,verified_by,registration_expected_revision,editorial_title,editorial_source_url,editorial_destination_url,editorial_verified_on,editorial_review_by) values("+[q(cardId),q(cid),"'desktop'","'card'",q(cardKey),720,405,"'Synthetic card'",q(cardHash),"'image/png'",cardPng.stdout.length,"now()",q(admin.userId),2,"'Synthetic card editorial'","'https://source.example/terms'","'https://affiliate.example/card'","(now() at time zone 'UTC')::date","(now() at time zone 'UTC')::date+4"].join(",")+")");
-   for(const [place,piece] of [["ranking_info",kid],["calendar_info",kid],["news_directory",cardId]])owner("insert into public.marketing_assignments(campaign_id,placement_key,explicit_device_selection,desktop_creative_id) values("+q(cid)+","+q(place)+",true,"+q(piece)+")");
+   for(const [piece,format,width,height,dest] of [[mobileCompactId,"compact",320,100,"piece"],[mobileCardId,"card",720,405,"card"]]){
+    const key=cid+"/"+piece+".png",png=spawnSync(process.env.QA_MARKETING_PYTHON,["-c","from PIL import Image;import sys;Image.new('RGB',("+width+","+height+"),(90,60,120)).save(sys.stdout.buffer,format='PNG')"],{maxBuffer:2097152});
+    assert.equal(png.status,0);const digest=createHash("sha256").update(png.stdout).digest("hex");
+    ok(await svc.storage.from("marketing-v2-drafts").upload(key,png.stdout,{contentType:"image/png",upsert:false}));mobileKeys.push(key);
+    owner("insert into public.marketing_creatives(id,campaign_id,device,format,storage_path,width,height,alt,checksum,verified_mime,verified_bytes,verified_at,verified_by,registration_expected_revision,editorial_title,editorial_source_url,editorial_destination_url,editorial_verified_on,editorial_review_by) values("+[q(piece),q(cid),"'mobile'",q(format),q(key),width,height,"'Synthetic mobile'",q(digest),"'image/png'",png.stdout.length,"now()",q(admin.userId),3,"'Synthetic mobile editorial'","'https://source.example/terms'",q("https://affiliate.example/"+dest+"-mobile"),"(now() at time zone 'UTC')::date","(now() at time zone 'UTC')::date+4"].join(",")+")");
+   }
+   for(const [place,piece,mobile] of [["ranking_info",kid,mobileCompactId],["calendar_info",kid,mobileCompactId],["news_directory",cardId,mobileCardId]])owner("insert into public.marketing_assignments(campaign_id,placement_key,explicit_device_selection,desktop_creative_id,mobile_creative_id) values("+q(cid)+","+q(place)+",true,"+q(piece)+","+q(mobile)+")");
    const input={p_id:cid,p_expected_revision:1,p_action:"approve",p_countries:["XY","XZ"],p_evidence:"https://source.example/approval",p_hosts:["affiliate.example"],p_disclosure:"Synthetic affiliate disclosure",p_reason:"Synthetic isolated approval",p_confirmed:true};
    const invoke=(client=admin.client,patch={})=>client.rpc("marketing_admin_publication",{...input,...patch});
    for(const client of [anon,svc,player.client])assert.ok((await invoke(client)).error);
@@ -677,7 +684,8 @@ try{
     const proofArgs={...a,p_network_risk:"unknown",p_location_only:true,p_creative:piece};
     assert.ok(ok(await svc.rpc("marketing_read_declared_asset_proof",proofArgs)));
     const wrongDevice=ok(await svc.rpc("marketing_read_publisher_snapshot",{...a,p_device:"mobile"}));
-    assert.ok(!wrongDevice?.assignments.some(x=>x.campaignId===cid));
+    assert.ok(!wrongDevice?.assignments.some(x=>x.campaignId===cid&&x.creativeId===piece));
+    assert.ok(wrongDevice?.assignments.some(x=>x.campaignId===cid&&x.creativeId===(place==="news_directory"?mobileCardId:mobileCompactId)));
     const deniedCountry=ok(await svc.rpc("marketing_read_publisher_snapshot",{...a,p_country:"ZZ"}));assert.ok(!deniedCountry?.assignments?.some(x=>x.campaignId===cid));
     const c=result.campaigns.find(x=>x.id===cid),k=result.creatives.find(x=>x.id===piece);
     const meta={campaignId:cid,creativeId:piece,campaignRevision:c.revision,creativeRevision:k.revision,partner:"wptglobal",placement:place,family,device:"desktop",destinationUrl:dest,sourceUrl:"https://source.example/terms",affiliateHost:"affiliate.example",termsHost:"source.example"};
@@ -685,7 +693,12 @@ try{
     assert.equal(owner("begin; update marketing_v2_private.measurement_storage_control set enabled=true,retain_seconds=600 where singleton; update marketing_v2_private.guest_measurement_policy set enabled=true where singleton; select ("+context+" is not null)::text; rollback"),"true");
     assert.equal(owner("begin; update marketing_v2_private.measurement_storage_control set enabled=true,retain_seconds=600 where singleton; update marketing_v2_private.guest_measurement_policy set enabled=true where singleton; select (marketing_v2_private.guest_measurement_context('XY','/admin',"+q(JSON.stringify(meta))+"::jsonb) is null)::text; rollback"),"true");
    }
-   console.log("PASS: exact new list placements, real private asset proof, wrong device/country denial and guest measurement context with rollback");
+   console.log("PASS: exact new list placements, real private asset proof, exact independent device selection, country denial and guest measurement context with rollback");
+   const listCases=[["ranking_info","ranking","/ranking"],["calendar_info","calendar","/calendar"],["news_directory","news_index","/noticias"]].flatMap(([placement,family,path])=>["desktop","mobile"].map(device=>{
+    const card=placement==="news_directory",mobile=device==="mobile";
+    return {placement,family,path,device,id:card?(mobile?mobileCardId:cardId):(mobile?mobileCompactId:kid),width:card?720:mobile?320:728,height:card?405:mobile?100:90,destination:"https://affiliate.example/"+(card?"card":"piece")+(mobile?"-mobile":"")};
+   }));
+   await runListSurfacePublisherQA({owner,svc,identity,anonKey,serviceKey,campaignId:cid,cases:listCases});
    assert.ok((await invoke(admin.client,{p_action:"pause",p_expected_revision:1})).error);
    assert.deepEqual(ok(await invoke(admin.client,{p_action:"pause",p_expected_revision:2})),{id:cid,revision:3,status:"paused"});
    assert.equal(owner("select bool_or(enabled)::text from public.marketing_assignments where campaign_id="+q(cid)),"false");
@@ -701,7 +714,7 @@ try{
   }finally{
    // Restore the pre-test shared controls/catalog, then remove only the synthetic object and rows.
    owner("begin; delete from public.marketing_change_log where entity_id="+q(cid)+"; delete from public.marketing_assignments where campaign_id="+q(cid)+"; delete from public.marketing_market_permissions where campaign_id="+q(cid)+"; delete from public.marketing_creatives where campaign_id="+q(cid)+"; delete from public.marketing_campaigns where id="+q(cid)+"; delete from public.marketing_partners where id="+q(testPartner)+"; update public.marketing_partners set slug='wptglobal' where id="+q(wpt.id)+"; "+slots.map(slot=>"update public.marketing_placements set enabled="+restoreBool(slot.enabled)+",revision="+slot.revision+" where key="+q(slot.key)+";").join("")+" update marketing_v2_private.editor_control set enabled="+editor+"; update marketing_v2_private.publication_control set enabled="+restoreBool(publication.enabled)+",emergency_off="+restoreBool(publication.emergency_off)+"; commit");
-   if(uploaded)ok(await svc.storage.from("marketing-v2-drafts").remove([key]));if(cardUploaded)ok(await svc.storage.from("marketing-v2-drafts").remove([cardKey]));await svc.auth.admin.deleteUser(admin.userId);
+   if(uploaded)ok(await svc.storage.from("marketing-v2-drafts").remove([key]));if(cardUploaded)ok(await svc.storage.from("marketing-v2-drafts").remove([cardKey]));if(mobileKeys.length)ok(await svc.storage.from("marketing-v2-drafts").remove(mobileKeys));await svc.auth.admin.deleteUser(admin.userId);
   }
  }
  console.log("PASS: persistent per-purpose consent, live Auth session, single-use nonce, epoch/replay, withdrawal, generation rechecks on page/private PNG, expiry/retention and non-destructive OFF");

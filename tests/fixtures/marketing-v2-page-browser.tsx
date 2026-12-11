@@ -30,14 +30,16 @@ async function loadAsset(path:string,device:Device,id:string,signal:AbortSignal)
  return blob;
 }
 function Harness(){
- const [path,setPath]=useState(publisherMode?"/promociones":"/noticias/qa"),[device,setDevice]=useState<Device>("desktop"),[mode,setMode]=useState<PublicationMode>("v2");
+ const query=new URLSearchParams(location.search),listPath=query.get("listPath");
+ const list=publisherMode&&listPath!==null&&["/ranking","/calendar","/noticias"].includes(listPath);
+ const [path,setPath]=useState(list?listPath!:publisherMode?"/promociones":"/noticias/qa"),[device,setDevice]=useState<Device>(list&&query.get("listDevice")==="mobile"?"mobile":"desktop"),[mode,setMode]=useState<PublicationMode>("v2");
  const policy=isolatedSurfacePolicy(mode);
  return <main className="mx-auto max-w-[1180px] p-3 sm:p-8">
   <header className="space-y-3"><h1 className="text-2xl font-bold text-sk-text-1">Página de prueba aislada</h1><p className="text-sm text-sk-text-2">{path} · {device} · {mode}</p>
   <div className="flex flex-wrap gap-2">{[["Escritorio",()=>setDevice("desktop")],["Móvil",()=>setDevice("mobile")],["Página larga",()=>setPath("/noticias/qa")],["Directorio",()=>setPath("/promociones")],["Ruta excluida",()=>setPath("/admin")],["OFF",()=>setMode("off")],["V2",()=>setMode("v2")]].map(([label,fn])=><button className="rounded-lg border border-sk-border-2 p-2 text-sk-accent" key={label as string} onClick={fn as ()=>void}>{label as string}</button>)}</div></header>
   {LEGACY_SURFACES.filter(s=>policy.legacy[s]).map(s=><p key={s} data-legacy-surface={s}>Legacy {s}</p>)}
   <MarketingV2PagePreview path={path} device={device} mode={mode} loadPage={protectedMode?protectedClient.loadPage:loadPage} renewPage={contextualMode||authRenewMode?protectedClient.renewPage:undefined} loadAsset={protectedMode?protectedClient.loadAsset:loadAsset} recordEvent={publisherMode?protectedClient.recordEvent:undefined} guestMeasurement={guestMeasurementMode?protectedClient:undefined}>
-   <article className="my-5 space-y-3 rounded-xl border border-sk-border-2 bg-sk-bg-1 p-4 sm:p-6"><h2 className="text-xl font-bold text-sk-text-1">Contenido editorial sintético</h2><p>Primer bloque de contenido de prueba. No corresponde a una campaña real.</p><MarketingV2PreviewSlot placement="article_mid"/><p>Segundo bloque completo. No se interrumpe un párrafo.</p><MarketingV2PreviewSlot placement="article_end"/><MarketingV2PreviewSlot placement="article_sidebar"/><MarketingV2PreviewSlot placement="promotion_directory"/></article>
+   <article className="my-5 space-y-3 rounded-xl border border-sk-border-2 bg-sk-bg-1 p-4 sm:p-6"><h2 className="text-xl font-bold text-sk-text-1">Contenido editorial sintético</h2><p>Primer bloque de contenido de prueba. No corresponde a una campaña real.</p><MarketingV2PreviewSlot placement="article_mid"/><p>Segundo bloque completo. No se interrumpe un párrafo.</p><MarketingV2PreviewSlot placement="article_end"/><MarketingV2PreviewSlot placement="article_sidebar"/><MarketingV2PreviewSlot placement="promotion_directory"/><MarketingV2PreviewSlot placement="ranking_info"/><MarketingV2PreviewSlot placement="calendar_info"/><MarketingV2PreviewSlot placement="news_directory"/></article>
   </MarketingV2PagePreview>
  </main>;
 }
