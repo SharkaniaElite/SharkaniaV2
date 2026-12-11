@@ -13,7 +13,7 @@ const field="w-full min-w-0 rounded-lg border border-sk-border-2 bg-sk-bg-1 p-2"
 const button="rounded-lg border border-sk-border-2 px-3 py-2 text-sk-accent disabled:opacity-40";
 const labels={draft:"Borrador",paused:"Pausada",approved:"Aprobada"};
 // Mirrors the current hosted admin_publication pilot; informational only, never grants permission.
-const currentPublisherSlots=new Set<PlacementKey>(["home_featured","home_directory","promotion_directory","article_mid","article_end"]);
+const currentPublisherSlots=new Set<PlacementKey>(["home_featured","home_directory","promotion_directory","article_mid","article_end","ranking_info","calendar_info","news_directory"]);
 function checked<T>(r:{data:T;error:{message?:string;code?:string}|null}):NonNullable<T>{
  if(r.error||r.data==null)throw new EditorError(r.error?.code==="40001"?"Conflicto de revisión. Recarga la campaña.":r.error?.message??"Operación no disponible.",r.error?.code==="40001");
  return r.data as NonNullable<T>;

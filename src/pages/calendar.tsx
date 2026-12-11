@@ -1,6 +1,7 @@
 // src/pages/calendar.tsx
 import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
+import { MarketingV2PreviewSlot } from "../components/marketing/marketing-v2-page-preview";
 import { PageShell } from "../components/layout/page-shell";
 import { TournamentCard } from "../components/calendar/tournament-card";
 import { ArenaPageHero } from "../components/arena/arena-page-hero";
@@ -173,6 +174,7 @@ export function CalendarPage() {
             </Link>
           </div>
 
+          <MarketingV2PreviewSlot placement="calendar_info" />
           {/* Tabs */}
           <div className="flex flex-col gap-4 mb-6">
             <div className="flex items-center justify-between gap-4 flex-wrap">

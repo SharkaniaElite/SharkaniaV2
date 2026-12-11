@@ -162,7 +162,7 @@ export function createPublisherEdgeHandler(config:Config,transport:typeof fetch=
   const projectionEnd=Date.parse(result.validUntil);
   const meta=(p:PublicPiece)=>{
    if(!p.telemetry||!p.editorial)return null;
-   const family=c.path==="/"?"home":c.path==="/promociones"?"promotion_directory":"article";
+   const family=c.path==="/"?"home":c.path==="/promociones"?"promotion_directory":c.path==="/ranking"?"ranking":c.path==="/calendar"?"calendar":c.path==="/noticias"?"news_index":"article";
    return {campaignId:p.campaignId,creativeId:p.creativeId,campaignRevision:p.telemetry.campaignRevision,creativeRevision:p.telemetry.creativeRevision,
     partner:p.telemetry.partner,placement:p.placement,family,device:c.device,destinationUrl:p.destinationUrl,sourceUrl:p.sourceUrl,affiliateHost:new URL(p.destinationUrl).hostname,termsHost:new URL(p.sourceUrl).hostname};
   };
