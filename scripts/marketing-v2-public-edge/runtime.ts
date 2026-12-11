@@ -20,7 +20,7 @@ export function edgeDiagnosticActive(now:number){return now<edgeDiagnosticUntil;
 const deny=()=>new Response('{"error":"not_available"}',{status:404,headers:{...headers,"content-type":"application/json"}});
 const record=(v:unknown):v is Record<string,unknown>=>typeof v==="object"&&v!==null&&!Array.isArray(v);
 const now=()=>new Date().toISOString();
-type Config={url:string;anonKey:string;serviceKey:string;relaySecret:string;enabled:()=>boolean;contextualEnabled?:()=>boolean;guestMeasurementEnabled?:()=>boolean};
+type Config={url:string;anonKey:string;contextualAnonSha256?:string;serviceKey:string;relaySecret:string;enabled:()=>boolean;contextualEnabled?:()=>boolean;guestMeasurementEnabled?:()=>boolean};
 const RPC=new Set(["marketing_read_consent","marketing_read_publisher_content","marketing_read_publisher_snapshot","marketing_read_declared_asset_proof","marketing_issue_publisher_measurement","marketing_record_publisher_measurement","marketing_issue_guest_measurement","marketing_record_guest_measurement","marketing_withdraw_guest_measurement"]);
 async function bounded(res:Response,limit:number,signal:AbortSignal):Promise<Uint8Array|null>{
  if(!res.ok||res.redirected||signal.aborted||!res.body)return null;
@@ -86,14 +86,23 @@ export function createPublisherEdgeHandler(config:Config,transport:typeof fetch=
   const contextual=c.contextual===true;
   const guestWrite=contextual&&(c.action==="event"||c.action==="grant"||c.action==="withdraw");
   if(contextual&&config.contextualEnabled?.()!==true){report("CONTEXTUAL_DISABLED");return deny();}
-  if(contextual&&token!==config.anonKey){report("ANON_MISMATCH");return deny();}
+  if(contextual){
+   // Hosted Edge may inject a modern publishable key. Pin the exact legacy relay JWT
+   // independently, without logging or storing the raw public credential in source.
+   const pin=config.contextualAnonSha256;
+   const matches=pin===undefined?token===config.anonKey:
+    /^[a-f0-9]{64}$/.test(pin)&&Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(token))),b=>b.toString(16).padStart(2,"0")).join("")===pin;
+   if(!matches){report("ANON_MISMATCH");return deny();}
+  }
   if(guestWrite&&config.guestMeasurementEnabled?.()!==true){report("GUEST_WRITE_DISABLED");return deny();}
   const identity=contextual?null:claims(token);if(!contextual&&!identity)return deny();
   const issued=Date.now(),end=Math.min(issued+14000,identity?.expiresAt??Infinity,c.issued+15000);
   const current=()=>config.enabled()&&(!contextual||config.contextualEnabled?.()===true)&&(!guestWrite||config.guestMeasurementEnabled?.()===true)&&!signal.aborted&&Date.now()>=issued&&Date.now()<end;
   const api=(path:string,key:string,bearer:string,init:RequestInit={},parent?:AbortSignal)=>{
    if(!current())throw Error("closed");
-   return transport(config.url+path,{...init,headers:{apikey:key,authorization:"Bearer "+bearer,...init.headers},
+   // Modern server API keys are not JWTs; use apikey only for service calls.
+   const serviceHeader=key===bearer&&key.startsWith("sb_secret_")?{}:{authorization:"Bearer "+bearer};
+   return transport(config.url+path,{...init,headers:{apikey:key,...serviceHeader,...init.headers},
     signal:parent?AbortSignal.any([signal,parent,AbortSignal.timeout(3000)]):AbortSignal.any([signal,AbortSignal.timeout(3000)]),redirect:"error",cache:"no-store"});
   };
   const rpc=async(name:string,args:Record<string,unknown>,parent?:AbortSignal)=>{
