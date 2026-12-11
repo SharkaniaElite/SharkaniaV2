@@ -43,7 +43,9 @@ const VERIFIED_CUTOVER_SOURCE_BLOBS={
   "src/pages/blog-post.tsx": [
     "83c0c82986b5b0b0076dbaa3da36304c354645cd",
     "29fa446cb29b390fec908d1927e9ffa3ba422c0a",
-    "e8de9209abbcd5579f77ad6badfab0a88032205f"
+    "e8de9209abbcd5579f77ad6badfab0a88032205f",
+    // Exact verified sidebar-only CSS/mount delta; removing those restores the preceding blob.
+    "79d210441076d99343978995088bea95523d30ea"
   ],
   "src/pages/promotions.tsx": [
     "40fa13c58ff7cc0214a5b80989ecbe306b25d3ea",
