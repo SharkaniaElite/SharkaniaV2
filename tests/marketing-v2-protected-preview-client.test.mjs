@@ -207,3 +207,67 @@ test("B06 relay accepts a Deno server window alias but never a DOM realm; signat
  assert.equal(await verifyPublisherRelay(secret,body,jwt,signature),true);
  assert.equal(await verifyPublisherRelay(secret,body,jwt,"0".repeat(64),()=>{throw Error("fixture");}),false);
 });
+
+
+test("B06 hosted modern API keys preserve exact legacy contextual JWT pin and service header isolation",async()=>{
+ const {build}=await import("esbuild"),{fileURLToPath}=await import("node:url"),{createHash}=await import("node:crypto");
+ const bundle=async(file)=>(await build({entryPoints:[fileURLToPath(new URL("../scripts/marketing-v2-public-edge/"+file,import.meta.url))],bundle:true,platform:"browser",format:"esm",target:"es2022",write:false,logLevel:"silent"})).outputFiles[0].text;
+ const {createPublisherEdgeHandler}=await import("data:text/javascript;base64,"+Buffer.from(await bundle("runtime.ts")).toString("base64"));
+ const {signPublisherRelay,PUBLISHER_ORIGIN,PUBLISHER_EDGE_PATH}=await import(await load(root+"publisher-relay-protocol.ts"));
+ const relaySecret="a".repeat(64),legacy="fixture.only.token",modern="sb_publishable_fixture",service="sb_secret_fixture";
+ const pin=createHash("sha256").update(legacy).digest("hex");
+ const base={url:PUBLISHER_ORIGIN,anonKey:modern,serviceKey:service,relaySecret,enabled:()=>true,contextualEnabled:()=>true};
+ const request=async(token=legacy,tampered=false)=>{
+  const body=JSON.stringify({issued:Date.now(),country:"CL",path:"/",device:"desktop",declaredAge:18,networkRisk:"unknown",measurementAllowed:false,contextual:true,action:"page",creative:null});
+  return new Request(PUBLISHER_ORIGIN+PUBLISHER_EDGE_PATH,{method:"POST",headers:{"content-type":"application/json","authorization":"Bearer "+token,"x-sharkania-relay-signature":tampered?"0".repeat(64):await signPublisherRelay(relaySecret,body,token)},body});
+ };
+ const calls=[];
+ const transport=async(url,init)=>{
+  const headers=new Headers(init.headers);
+  calls.push({url,apikey:headers.get("apikey"),authorization:headers.get("authorization")});
+  return new Response('{"error":"fixture"}',{status:401,headers:{"content-type":"application/json"}});
+ };
+ const originalWarn=console.warn;
+ try{
+  console.warn=()=>{};
+  for(const [patch,token,tampered,expected] of [
+   [{},legacy,false,false],
+   [{contextualAnonSha256:""},legacy,false,false],
+   [{contextualAnonSha256:"x".repeat(64)},legacy,false,false],
+   [{contextualAnonSha256:"0".repeat(64)},legacy,false,false],
+   [{contextualAnonSha256:pin},"other.fixture.token",false,false],
+   [{contextualAnonSha256:pin},legacy,true,false],
+   [{contextualAnonSha256:pin,contextualEnabled:()=>false},legacy,false,false],
+   [{contextualAnonSha256:pin},legacy,false,true],
+   [{anonKey:legacy,serviceKey:"fixture.service.token"},legacy,false,true],
+   [{anonKey:legacy,contextualAnonSha256:""},legacy,false,false],
+  ]){
+   calls.length=0;
+   const response=await createPublisherEdgeHandler({...base,...patch},transport)(await request(token,tampered));
+   assert.equal(response.status,404);
+   assert.equal(await response.text(),'{"error":"not_available"}');
+   assert.equal(calls.length>0,expected);
+   for(const call of calls){
+    assert.equal(call.url,PUBLISHER_ORIGIN+"/rest/v1/rpc/marketing_read_publisher_snapshot");
+    assert.equal(call.apikey,patch.serviceKey??service);
+    assert.equal(call.authorization,patch.serviceKey?"Bearer "+patch.serviceKey:null);
+   }
+  }
+  // Execute the actual bundled entrypoint with the hosted-style env, not merely a hand-built config.
+  const env={SUPABASE_URL:PUBLISHER_ORIGIN,SUPABASE_ANON_KEY:modern,SUPABASE_SERVICE_ROLE_KEY:service,MARKETING_V2_CONTEXTUAL_ANON_SHA256:pin,MARKETING_V2_PUBLIC_RELAY_SECRET_HEX:relaySecret,MARKETING_V2_PUBLIC_ENABLED:"true",MARKETING_V2_CONTEXTUAL_ENABLED:"true"};
+  const oldDeno=Object.getOwnPropertyDescriptor(globalThis,"Deno"),oldFetch=globalThis.fetch;
+  let handler;
+  try{
+   Object.defineProperty(globalThis,"Deno",{configurable:true,writable:true,value:{env:{get:k=>env[k]},serve:h=>{handler=h;}}});
+   globalThis.fetch=transport;
+   await import("data:text/javascript;base64,"+Buffer.from(await bundle("index.ts")).toString("base64"));
+   assert.equal(typeof handler,"function");calls.length=0;
+   assert.equal((await handler(await request())).status,404);
+   assert.ok(calls.length>0);
+   assert.ok(calls.every(c=>c.apikey===service&&c.authorization===null));
+  }finally{
+   globalThis.fetch=oldFetch;
+   if(oldDeno)Object.defineProperty(globalThis,"Deno",oldDeno);else delete globalThis.Deno;
+  }
+ }finally{console.warn=originalWarn;}
+});
