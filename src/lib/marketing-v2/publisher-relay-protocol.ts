@@ -40,12 +40,9 @@ export async function signPublisherRelay(secret:string,body:string,token:string)
  if(!publisherToken(token)||body.length>1024)throw Error("relay unavailable");
  return hex(new Uint8Array(await crypto.subtle.sign("HMAC",await key(secret),await signedBytes(body,token))));
 }
-export type PublisherSignatureFailure="SIGNATURE_MISSING"|"SIGNATURE_FORMAT"|"SIGNATURE_CRYPTO"|"SIGNATURE";
-export async function verifyPublisherRelay(secret:string,body:string,token:string,signature:string,onFailure?:(code:PublisherSignatureFailure)=>void){
- const fail=(code:PublisherSignatureFailure)=>{try{onFailure?.(code);}catch{/* diagnostic only */}return false;};
+export async function verifyPublisherRelay(secret:string,body:string,token:string,signature:string){
  try{
-  if(!signature)return fail("SIGNATURE_MISSING");
-  if(!publisherToken(token)||body.length>1024||!/^[a-f0-9]{64}$/.test(signature))return fail("SIGNATURE_FORMAT");
-  return await crypto.subtle.verify("HMAC",await key(secret),Uint8Array.from(signature.match(/../g)!,x=>parseInt(x,16)),await signedBytes(body,token))||fail("SIGNATURE");
- }catch{return fail("SIGNATURE_CRYPTO");}
+  if(!signature||!publisherToken(token)||body.length>1024||!/^[a-f0-9]{64}$/.test(signature))return false;
+  return await crypto.subtle.verify("HMAC",await key(secret),Uint8Array.from(signature.match(/../g)!,x=>parseInt(x,16)),await signedBytes(body,token));
+ }catch{return false;}
 }
