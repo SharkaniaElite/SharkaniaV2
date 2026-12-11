@@ -297,7 +297,8 @@ test("B06 signed hosted projection and private asset survive a Deno server alias
  try{
   console.warn=()=>{};set("Deno",{env:{get:k=>env[k]},serve:h=>{handler=h;}});set("fetch",transport);
   delete globalThis.window;delete globalThis.document;
-  await import("data:text/javascript;base64,"+Buffer.from(code).toString("base64"));
+  // The preceding test imports the same bundle. A distinct module URL forces entrypoint evaluation with this fixture.
+  await import("data:text/javascript;base64,"+Buffer.from(code).toString("base64")+"#b06-server-realm");
   assert.equal(typeof handler,"function");
   const signedPage=await request(),signedAsset=await request("asset");
   set("window",globalThis);
