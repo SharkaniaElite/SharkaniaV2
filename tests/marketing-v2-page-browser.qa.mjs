@@ -85,8 +85,11 @@ export async function runProjectionBrowserQA({resolve,gate,owner,protectedTransp
    await cdp("Page.navigate",{url});await imageWidth(720);
    await evaluate('document.getElementById("qa-publisher-hidden").remove();document.querySelector("[data-marketing-v2-slot] details").open=true');
    await click("Acepto esta medición");await wait(250);assert.deepEqual(await names(),[],"scripted grant denied");
+   // Reproduce the browser/DB skew in isolation; never change the host clock.
+   await evaluate('window.__qaRealNow=Date.now;Date.now=()=>window.__qaRealNow()-2000;true');
    await trustedClick("Acepto esta medición");
    await eventually(()=>evaluate('[...document.querySelectorAll("button")].some(b=>b.textContent==="Retirar autorización")'),"guest grant accepted");
+   await evaluate('Date.now=window.__qaRealNow;delete window.__qaRealNow;true');
    await evaluate('document.querySelector("[data-marketing-v2-slot] img").scrollIntoView({block:"center"})');
    await eventually(async()=>(await names()).includes("partner_promotion_impression"),"guest stored impression",6000);
    await wait(16000);

@@ -104,8 +104,11 @@ export async function handleProtectedPublicRequest<H>(request: Request, runtime?
         if(!value||typeof value!=="object"||Array.isArray(value))return publicDenied();
         if(contextual&&runtime.guestMeasurement===true&&value.action==="grant"&&Object.keys(value).sort().join(",")==="action,noticeSha256,scope,version"&&typeof value.scope==="string"&&idPattern.test(value.scope)&&typeof value.version==="string"&&/^[a-z0-9-]{1,80}$/.test(value.version)&&typeof value.noticeSha256==="string"&&/^[a-f0-9]{64}$/.test(value.noticeSha256)&&runtime.grantGuest){
           const grant=await runtime.grantGuest(path,device,handle,id,value.scope,value.version,value.noticeSha256,signal) as {capability?:unknown;expiresAt?:unknown}|null;
-          if(!current()||!grant||typeof grant.capability!=="string"||!idPattern.test(grant.capability)||typeof grant.expiresAt!=="string"||!Number.isFinite(Date.parse(grant.expiresAt))||Date.parse(grant.expiresAt)<=Date.now()||Date.parse(grant.expiresAt)>Date.now()+300000)return publicDenied();
-          return new Response(JSON.stringify({capability:grant.capability,expiresAt:grant.expiresAt}),{headers:publicHeaders});
+          if(!current()||!grant||typeof grant.capability!=="string"||!idPattern.test(grant.capability)||typeof grant.expiresAt!=="string")return publicDenied();
+          // Bind the response clock to the same strict five-minute validation.
+          const serverNow=Date.now(),expires=Date.parse(grant.expiresAt);
+          if(!Number.isFinite(expires)||expires<=serverNow||expires>serverNow+300000)return publicDenied();
+          return new Response(JSON.stringify({capability:grant.capability,expiresAt:grant.expiresAt}),{headers:{...publicHeaders,"x-sharkania-grant-time":String(serverNow)}});
         }
         if(contextual&&runtime.guestMeasurement===true&&value.action==="withdraw"&&Object.keys(value).sort().join(",")==="action,capability"&&typeof value.capability==="string"&&idPattern.test(value.capability)&&runtime.withdrawGuest){
           return await runtime.withdrawGuest(path,device,handle,id,value.capability,signal)&&current()?new Response('{"accepted":true}',{headers:publicHeaders}):publicDenied();

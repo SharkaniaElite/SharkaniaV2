@@ -313,3 +313,39 @@ test("B06 signed hosted projection and private asset survive a Deno server alias
   set("Deno",{env:{get:k=>env[k]},serve:h=>{handler=h;}});env.MARKETING_V2_PUBLIC_ENABLED="false";calls.length=0;assert.equal((await handler(signedPage.clone())).status,404);assert.equal(calls.length,0);
  }finally{console.warn=warn;for(const k of globals){if(original[k])Object.defineProperty(globalThis,k,original[k]);else delete globalThis[k];}}
 });
+
+test("B06 guest grant uses strict server clock and charges full monotonic round trip, not browser wall clock",async()=>{
+ const f=fixture();f.runtime.mode="publisher";f.runtime.contextual=true;f.runtime.guestMeasurement=true;f.runtime.resolveSession=async t=>t===""?{}:null;
+ const original=f.runtime.page;
+ f.runtime.page=async()=>{const dto=await original();dto.pieces=dto.pieces.map(p=>({...p,commercial:{destinationUrl:"https://partner.example/approved",sourceUrl:"https://source.example/terms",description:"",customText:"",customCode:""}}));return dto;};
+ let change=()=>{},delay=0,abort=null,lastServer=0,lastExpiry=0;
+ const transport=async req=>{
+  if(req.method!=="POST")return f.transport(req);
+  const body=await req.json();assert.equal(body.action,"grant");assert.equal(req.headers.get("authorization"),null);
+  lastServer=1797004635727;lastExpiry=lastServer+300000;
+  const headers=new Headers({"content-type":"application/json","cache-control":"private, no-store, max-age=0","cross-origin-resource-policy":"same-origin","x-sharkania-grant-time":String(lastServer)});
+  const dto={capability:ids[1],expiresAt:new Date(lastExpiry).toISOString()};
+  change(headers,dto);if(delay)await new Promise(resolve=>setTimeout(resolve,delay));abort?.abort();
+  return new Response(JSON.stringify(dto),{headers});
+ };
+ const client=createIsolatedProtectedPreviewClient(transport,()=>null,()=>true,true,true,true);
+ assert.equal((await client.loadPage("/","desktop",signal())).pieces.length,1);
+ const grant=(s=signal())=>client.grantGuest("/","desktop",ids[2],ids[0],"v1","a".repeat(64),s);
+ const realNow=Date.now;
+ try{
+  for(const skew of [-125,-60000,60000]){
+   Date.now=()=>lastServer+skew;
+   const started=performance.now();const p=await grant();assert.ok(p);assert.equal(p.expiresAt,new Date(lastExpiry).toISOString());
+   assert.ok(p.deadline>=started&&p.deadline<=performance.now()+300000);
+  }
+ }finally{Date.now=realNow;}
+ for(const mutate of [
+  h=>h.delete("x-sharkania-grant-time"),h=>h.set("x-sharkania-grant-time","invalid"),
+  (_h,d)=>d.expiresAt=new Date(lastServer+300001).toISOString(),
+  (_h,d)=>d.expiresAt=new Date(lastServer).toISOString(),
+  (_h,d)=>d.expiresAt="invalid",(_h,d)=>d.extra=true,
+  h=>h.set("cache-control","public"),h=>h.set("cross-origin-resource-policy","cross-origin")
+ ]){change=mutate;assert.equal(await grant(),null);}
+ change=(_h,d)=>d.expiresAt=new Date(lastServer+1).toISOString();delay=20;assert.equal(await grant(),null);
+ change=()=>{};delay=0;abort=new AbortController();assert.equal(await grant(abort.signal),null);
+});
