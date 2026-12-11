@@ -39,3 +39,20 @@ test("B06 actual App mounts five existing slots and retains OFF default and publ
  assert.match(preview,/observePromotionVisibility\(img,img/);assert.match(preview,/v\.ratio<0\.5/);assert.match(preview,/now-since>=1000/);assert.match(preview,/e\.nativeEvent\.isTrusted/);assert.match(preview,/recordEvent\(path,device,piece\.creativeId,m\.capability,event,abort\.signal\)/);
  assert.match(read("functions/api/marketing-v2/[[path]].ts"),/export const onRequest = \(context: Context\) => handleMarketingV2Request\(context\);/);
 });
+
+test("publisher compact banner preserves full visible disclosure, inert simulation and explicit optional measurement",()=>{
+ const preview=read("src/components/marketing/marketing-v2-page-preview.tsx");
+ assert.match(preview,/piece\.commercial\?<a data-marketing-v2-banner-link href=\{piece\.commercial\.destinationUrl\} target="_blank" rel="sponsored noopener noreferrer"/);
+ assert.match(preview,/\{bannerImage\}<\/a>:bannerImage\}/);
+ assert.match(preview,/<p data-marketing-v2-disclosure[^>]*>\{piece\.disclosure\}<\/p>/);
+ assert.match(preview,/<details data-marketing-v2-commercial-details className="[^"]+">/);
+ assert.match(preview,/<details data-marketing-v2-measurement className="[^"]+">/);
+ assert.match(preview,/\{GUEST_MEASUREMENT_NOTICE\.text\}/);
+ assert.match(preview,/\{status==="idle"&&[\s\S]*?Acepto esta medición[\s\S]*?No autorizo/);
+ assert.match(preview,/Retirar autorización/);
+ assert.match(preview,/if\(!img\|\|!img\.complete\|\|img\.naturalWidth<1\|\|!commercialElementVisible\(img\)\)return;/);
+ assert.match(preview,/if\(!emit\|\|!e\.nativeEvent\.isTrusted\|\|document\.visibilityState!=="visible"\|\|!commercialElementVisible\(e\.currentTarget\)\)return;/);
+ assert.match(preview,/commercialClick\(e,"partner_promotion_terms_click",emit\)/);
+ assert.match(preview,/performance\.now\(\)>=p\.deadline/);
+ assert.match(preview,/seen\.current\.has\(event\)/);
+});
