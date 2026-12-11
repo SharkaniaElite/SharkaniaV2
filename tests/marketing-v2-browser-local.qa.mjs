@@ -139,6 +139,23 @@ try{
    await click("Guardar metadatos de pieza");await has("Metadatos de pieza guardados");
    const details=ok(await admin.c.from("marketing_creatives").select("id,editorial_title,editorial_custom_code,editorial_destination_url,approved").eq("campaign_id",campaign.id));
    assert.equal(details.find(p=>p.id===pc).editorial_custom_code,"PC-QA");assert.equal(details.find(p=>p.id===mb).editorial_custom_code,null);assert.ok(details.every(p=>!p.approved));assert.equal(details.find(p=>p.id===pc).editorial_destination_url,"https://example.test/pc");assert.equal(details.find(p=>p.id===mb).editorial_destination_url,"https://example.test/mobile");
+   // Copy reviewed common data only into empty fields, retaining both independent destinations.
+   await click("Completar metadatos comunes de imágenes (2 pendientes)");
+   await has("Completar campos vacíos con datos de campaña");
+   await click("Seleccionar todas las incompletas");
+   await set("Verificación real de las piezas",new Date().toISOString().slice(0,10));
+   assert.equal(await evaluate("Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Guardar metadatos de 2 piezas').disabled"),true);
+   assert.equal(await evaluate("(()=>{const l=[...document.querySelectorAll('label')].find(x=>x.textContent.includes('Confirmo que he revisado las piezas seleccionadas'));const c=l?.querySelector('input[type=checkbox]');if(!c||c.disabled)return false;c.click();return c.checked})()"),true);
+   const beforeBulk=ok(await admin.c.from("marketing_campaigns").select("revision,status").eq("id",campaign.id).single());
+   await click("Guardar metadatos de 2 piezas");await has("Metadatos comunes guardados en 2 piezas");
+   const afterBulk=ok(await admin.c.from("marketing_campaigns").select("revision,status").eq("id",campaign.id).single());
+   assert.equal(afterBulk.revision,beforeBulk.revision+2);assert.equal(afterBulk.status,"draft");
+   const filled=ok(await admin.c.from("marketing_creatives").select("id,editorial_title,editorial_source_url,editorial_destination_url,editorial_verified_on,editorial_review_by,editorial_custom_code,approved").eq("campaign_id",campaign.id));
+   assert.equal(filled.length,2);assert.ok(filled.every(p=>p.editorial_source_url==="https://example.test/source"&&p.editorial_verified_on&&p.editorial_review_by&&!p.approved));
+   assert.equal(filled.find(p=>p.id===pc).editorial_destination_url,"https://example.test/pc");assert.equal(filled.find(p=>p.id===pc).editorial_custom_code,"PC-QA");
+   assert.equal(filled.find(p=>p.id===mb).editorial_destination_url,"https://example.test/mobile");assert.equal(filled.find(p=>p.id===mb).editorial_custom_code,null);
+   assert.deepEqual(await selection(),expected);
+   console.log("PASS: private bulk metadata, explicit review, per-piece overrides and unchanged disabled assignments");
    await set("Buscar artículo por título o ID","Synthetic promotion");await click("Buscar artículos");await has("Catálogo de artículos consultado");
    await set("Artículo específico",article.id);await set("Ubicación específica","article_end");await set("Prioridad específica","7");
     await eventually(async()=>await evaluate("Array.from(document.querySelectorAll(\"label\")).find(x=>x.textContent.startsWith(\"Ubicación específica\")).querySelector(\"select\").disabled"),"dirty scope lock");

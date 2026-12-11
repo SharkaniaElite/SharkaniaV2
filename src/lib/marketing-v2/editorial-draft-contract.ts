@@ -32,6 +32,18 @@ export function parsePieceEditorial(value:unknown):PieceEditorial {
  // Empty values remain empty; never synthesize review dates or inherit a code.
  return {...p};
 }
+/** Explicit private copy of common metadata into EMPTY fields only; never a runtime fallback.
+ * Dates require actual operator review; no code or custom text is silently inherited. */
+export function fillMissingPieceEditorial(current:PieceEditorial,common:Pick<PieceEditorial,"title"|"sourceUrl"|"destinationUrl"|"verifiedOn"|"reviewBy">,today:string):PieceEditorial {
+ const original=parsePieceEditorial(current);
+ if(!day(today)||!day(common.verifiedOn)||!day(common.reviewBy)||common.verifiedOn>today||common.reviewBy<=today)throw new Error("Confirma fechas de revisión vigentes.");
+ const next=parsePieceEditorial({...original,title:original.title.trim()?original.title:common.title.trim(),sourceUrl:original.sourceUrl||common.sourceUrl,destinationUrl:original.destinationUrl||common.destinationUrl,verifiedOn:original.verifiedOn||common.verifiedOn,reviewBy:original.reviewBy||common.reviewBy});
+ if(!next.title.trim()||!next.sourceUrl||!next.destinationUrl||!next.verifiedOn||!next.reviewBy||next.verifiedOn>today||next.reviewBy<=today)throw new Error("Metadatos incompletos o vencidos; revisa la pieza individualmente.");
+ return next;
+}
+export function pieceEditorialMissing(p:PieceEditorial):boolean {
+ return !p.title.trim()||!p.sourceUrl||!p.destinationUrl||!p.verifiedOn||!p.reviewBy;
+}
 // The raw multi-campaign snapshot must never carry a commercial destination.
 // Empty is an internal preview sentinel only, not an effective destination.
 export function parseRedactedPieceEditorial(value:unknown):PieceEditorial {
