@@ -67,23 +67,34 @@ export async function runProjectionBrowserQA({resolve,gate,owner,protectedTransp
   await cdp("Page.enable");await cdp("Runtime.enable");
   await cdp("Page.addScriptToEvaluateOnNewDocument",{source:`window.__QA_PAGE_TOKEN=${JSON.stringify(token)};`});
   await cdp("Emulation.setDeviceMetricsOverride",{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
+  const assertCompact=async guest=>{
+   const check=()=>evaluate('(()=>{const f=document.querySelector("[data-marketing-v2-slot]"),a=f?.querySelector("[data-marketing-v2-banner-link]"),img=a?.querySelector("img"),d=f?.querySelector("[data-marketing-v2-disclosure]"),info=f?.querySelector("[data-marketing-v2-commercial-details]"),m=f?.querySelector("[data-marketing-v2-measurement]"),terms=[...f?.querySelectorAll("a")||[]].find(e=>e.textContent==="Consultar condiciones");const fits=e=>{const r=e.getBoundingClientRect();return r.width>0&&r.left>=-1&&r.right<=innerWidth+1;};return !!(a&&img&&d&&info&&terms&&a.getAttribute("aria-label")?.startsWith("Ver promoción: ")&&a.getAttribute("href")==="https://partner.example/piece-only"&&a.target==="_blank"&&a.rel==="sponsored noopener noreferrer"&&f.querySelectorAll("a").length===2&&d.textContent.trim()&&!d.closest("details")&&d.checkVisibility()&&d.scrollHeight<=d.clientHeight+1&&!info.open&&info.querySelector("summary").checkVisibility()&&terms.checkVisibility()&&fits(a)&&fits(img)&&fits(d)&&(!m||(!m.open&&m.querySelector("summary").checkVisibility()))&&document.documentElement.scrollWidth<=innerWidth+1);})()');
+   assert.equal(await check(),true,"compact desktop image, full disclosure, direct terms and collapsed controls");
+   assert.equal(await evaluate('!!document.querySelector("[data-marketing-v2-measurement]")'),guest);
+   await cdp("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true});await wait(200);
+   assert.equal(await check(),true,"compact narrow viewport without horizontal overflow");
+   await cdp("Emulation.setDeviceMetricsOverride",{width:1440,height:1000,deviceScaleFactor:1,mobile:false});await wait(200);
+   assert.equal(await evaluate('(()=>{const d=document.querySelector("[data-marketing-v2-commercial-details]");d.open=true;const title=d.querySelector("strong");const ok=!!title?.textContent.trim()&&title.checkVisibility();d.open=false;return ok;})()'),true,"secondary editorial information remains reachable");
+  };
   if(publisher?.guestMeasurement===true){
    const url="http://127.0.0.1:5173/tests/fixtures/marketing-v2-page-browser.html?contextual=1&guestMeasurement=1";
    const names=()=>publisher.events();
    const trustedClick=async label=>{
-    const xy=await evaluate('(()=>{const a=[...document.querySelectorAll("[data-marketing-v2-slot] a,[data-marketing-v2-slot] button")].find(e=>e.textContent==='+JSON.stringify(label)+');if(!a)return null;a.scrollIntoView({block:"center"});const r=a.getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+r.height/2}})()');
+    const xy=await evaluate('(()=>{const a=[...document.querySelectorAll("[data-marketing-v2-slot] a,[data-marketing-v2-slot] button")].find(e=>(e.textContent==='+JSON.stringify(label)+'||('+JSON.stringify(label)+'==="Ver promoción"&&e.hasAttribute("data-marketing-v2-banner-link"))));if(!a)return null;a.scrollIntoView({block:"center"});const r=a.getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+r.height/2}})()');
     assert.ok(xy);await cdp("Input.dispatchMouseEvent",{type:"mousePressed",...xy,button:"left",clickCount:1});await cdp("Input.dispatchMouseEvent",{type:"mouseReleased",...xy,button:"left",clickCount:1});
    };
    await cdp("Network.enable");await cdp("Network.setUserAgentOverride",{userAgent:"Mozilla/5.0 QA Guest Chromium"});
    await cdp("Page.addScriptToEvaluateOnNewDocument",{source:"Object.defineProperty(navigator,'webdriver',{get:()=>false});"});
    await cdp("Page.navigate",{url});await imageWidth(720);
-   await evaluate('document.getElementById("qa-publisher-hidden").remove();document.querySelector("[data-marketing-v2-slot] details").open=true');
+   await evaluate('document.getElementById("qa-publisher-hidden").remove()');
+   await assertCompact(true);
+   await evaluate('document.querySelector("[data-marketing-v2-slot] [data-marketing-v2-measurement]").open=true');
    await wait(1300);assert.deepEqual(await names(),[],"no consent, no measurement");
    await trustedClick("No autorizo");await trustedClick("Ver promoción");await wait(300);
    assert.deepEqual(await names(),[],"explicit rejection produces no events");
    assert.equal(await evaluate('document.querySelector("[data-marketing-v2-slot] a")?.getAttribute("href")'),"https://partner.example/piece-only");
    await cdp("Page.navigate",{url});await imageWidth(720);
-   await evaluate('document.getElementById("qa-publisher-hidden").remove();document.querySelector("[data-marketing-v2-slot] details").open=true');
+   await evaluate('document.getElementById("qa-publisher-hidden").remove();document.querySelector("[data-marketing-v2-slot] [data-marketing-v2-measurement]").open=true');
    await click("Acepto esta medición");await wait(250);assert.deepEqual(await names(),[],"scripted grant denied");
    // Reproduce the browser/DB skew in isolation; never change the host clock.
    await evaluate('window.__qaRealNow=Date.now;Date.now=()=>window.__qaRealNow()-2000;true');
@@ -95,12 +106,13 @@ export async function runProjectionBrowserQA({resolve,gate,owner,protectedTransp
    await wait(16000);
    await trustedClick("Ver promoción");
    await eventually(async()=>(await names()).includes("partner_promotion_click"),"guest late click",4000);
-   await evaluate('document.querySelector("[data-marketing-v2-slot] details").open=true');
+   await evaluate('document.querySelector("[data-marketing-v2-slot] [data-marketing-v2-measurement]").open=true');
    await trustedClick("Retirar autorización");
    await trustedClick("Consultar condiciones");await wait(300);
    assert.deepEqual(await names(),["partner_promotion_impression","partner_promotion_click"]);
    assert.equal(await evaluate('document.querySelector("[data-marketing-v2-slot] a")?.getAttribute("href")'),"https://partner.example/piece-only");
    console.log("PASS: B06 real Chromium guest opt-in, renewal, late click, withdrawal and usable link");
+   console.log("PASS: compact publisher banner desktop/narrow viewport, full disclosure, direct terms, folded editorial/consent and image-only affiliate link");
    return;
   }
   if(publisher?.contextual===true){
@@ -126,7 +138,7 @@ export async function runProjectionBrowserQA({resolve,gate,owner,protectedTransp
    const url="http://127.0.0.1:5173/tests/fixtures/marketing-v2-page-browser.html?publisher=1&authRenew=1";
    const names=()=>publisher.events();
    const clickLink=async label=>{
-    const xy=await evaluate('(()=>{const a=[...document.querySelectorAll("[data-marketing-v2-slot] a")].find(e=>e.textContent==='+JSON.stringify(label)+');if(!a)return null;a.scrollIntoView({block:"center"});const r=a.getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+r.height/2}})()');
+    const xy=await evaluate('(()=>{const a=[...document.querySelectorAll("[data-marketing-v2-slot] a")].find(e=>(e.textContent==='+JSON.stringify(label)+'||('+JSON.stringify(label)+'==="Ver promoción"&&e.hasAttribute("data-marketing-v2-banner-link"))));if(!a)return null;a.scrollIntoView({block:"center"});const r=a.getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+r.height/2}})()');
     assert.ok(xy);await cdp("Input.dispatchMouseEvent",{type:"mousePressed",...xy,button:"left",clickCount:1});await cdp("Input.dispatchMouseEvent",{type:"mouseReleased",...xy,button:"left",clickCount:1});
    };
    await cdp("Page.navigate",{url});await imageWidth(720);
@@ -137,6 +149,7 @@ export async function runProjectionBrowserQA({resolve,gate,owner,protectedTransp
    assert.equal(await evaluate('document.querySelector("[data-marketing-v2-slot] a")?.getAttribute("href")'),"https://partner.example/piece-only");
    assert.equal(await evaluate('document.querySelector("[data-marketing-v2-slot] a")?.rel'),"sponsored noopener noreferrer");
    await wait(1250);assert.deepEqual(await names(),[],"opacity zero must not count");
+   await assertCompact(false);
    await evaluate('document.getElementById("qa-publisher-hidden").remove();document.querySelector("[data-marketing-v2-slot] img").scrollIntoView({block:"center"})');
    await eventually(async()=>(await names()).includes("partner_promotion_impression"),"real stored impression",6000);
    await evaluate('document.querySelector("[data-marketing-v2-slot] a").click()');await wait(200);
