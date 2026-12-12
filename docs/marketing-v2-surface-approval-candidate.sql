@@ -162,7 +162,7 @@ BEGIN
  SELECT x.* INTO r FROM marketing_v2_private.surface_context_reviews x JOIN marketing_v2_private.surface_assignment_reviews b ON b.context_id=x.id WHERE b.assignment_id=a.id;
  IF NOT FOUND OR r.enabled IS NOT TRUE OR bound_revision IS DISTINCT FROM r.revision OR coalesce(r.entity_id,r.id)::text IS DISTINCT FROM a.content_id
  OR (r.partner_id IS NOT NULL AND r.partner_id IS DISTINCT FROM p_partner)
- OR a.placement_key IS DISTINCT FROM CASE r.family WHEN 'tournament' THEN 'tournament_info' WHEN 'club' THEN 'club_info' WHEN 'league' THEN 'league_info' WHEN 'education' THEN 'education_end' WHEN 'promotion_detail' THEN 'promotion_detail' END
+ OR a.placement_key IS DISTINCT FROM (CASE r.family WHEN 'tournament' THEN 'tournament_info' WHEN 'club' THEN 'club_info' WHEN 'league' THEN 'league_info' WHEN 'education' THEN 'education_end' WHEN 'promotion_detail' THEN 'promotion_detail' END)
  OR NOT EXISTS(SELECT 1 FROM public.marketing_partners WHERE id=p_partner AND slug='wptglobal')
  OR NOT EXISTS(SELECT 1 FROM public.marketing_placements WHERE key=a.placement_key AND family=r.family AND format='compact' AND NOT desktop_only)
  THEN RETURN false; END IF;
