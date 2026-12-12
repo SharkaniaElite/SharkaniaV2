@@ -147,6 +147,16 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-admin-publication-candidate.sql
           psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-guest-measurement-candidate.sql
           psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-auth-late-measurement-candidate.sql
+          # Verify the exact final cumulative SQL and preactivation-only rollback
+          # on the same disposable baseline; no hosted connection is permitted.
+          release="$RUNNER_TEMP/marketing-v2-pr141-sql"
+          node scripts/marketing-v2-public-edge/assemble-pr141-release.mjs "$release"
+          node scripts/marketing-v2-public-edge/assemble-pr141-release.mjs "$release-repro"
+          diff -r "$release" "$release-repro"
+          (cd "$release"; sha256sum -c SHA256SUMS)
+          psql -X -v ON_ERROR_STOP=1 -f "$release/SHARKANIA_PR141_APPLY.NO-GO.sql"
+          psql -X -v ON_ERROR_STOP=1 -f "$release/SHARKANIA_PR141_ROLLBACK.NO-GO.sql"
+          echo "PASS: atomic PR141 cumulative SQL and preactivation rollback on disposable exact baseline"
           psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-simple-surfaces-candidate.sql
           psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-reviewed-contexts-candidate.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/marketing-v2-reviewed-contexts-smoke.sql
@@ -349,6 +359,13 @@ jobs:
           git rev-parse HEAD > "$out/git-commit.txt"
           (cd "$out"; sha256sum index.ts deno.json config.toml marketing-v2-public.eszip runtime-image-id.txt git-commit.txt > SHA256SUMS; sha256sum -c SHA256SUMS)
           echo "PASS: B06 reproducible self-contained publisher source and actual offline Edge Runtime bundle, JWT config candidate and checksums; no deploy"
+      - name: Retain validated PR141 cumulative SQL pair
+        uses: actions/upload-artifact@v4
+        with:
+          name: marketing-v2-pr141-sql-package-NO-GO
+          path: ${{ runner.temp }}/marketing-v2-pr141-sql
+          if-no-files-found: error
+          retention-days: 7
       - name: Retain publisher Edge packaging proof
         uses: actions/upload-artifact@v4
         with:

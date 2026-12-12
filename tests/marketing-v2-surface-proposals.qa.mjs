@@ -88,6 +88,43 @@ export async function runSurfaceProposalQA({owner,svc,anon,admin,player,campaign
    assertSql("(select status='paused' and revision=7 from public.marketing_campaigns where id="+q(campaign)+")","stale paused reapproval denied")+"ROLLBACK;");
   for(const c of [anon,svc,player])await reject(c.rpc("marketing_read_surface_publication_contexts",{p_campaign:campaign,p_expected_revision:5}));
   console.log("PASS: authenticated reviewed approval, generic/unbound/stale denial, exact binding, OFF preservation, pause and stale reapproval denial");
+
+  // Real Chromium for the new admin workflow, using only this already synthetic
+  // draft and its registered PNGs. Preserve the independent lifecycle below.
+  const savedCampaign=JSON.parse(owner("select to_jsonb(c) from public.marketing_campaigns c where id="+q(campaign)));
+  const savedPartner=JSON.parse(owner("select to_jsonb(p) from public.marketing_partners p where id="+q(partner)));
+  const savedPieces=JSON.parse(owner("select jsonb_agg(to_jsonb(k) order by id) from public.marketing_creatives k where campaign_id="+q(campaign)));
+  const savedAssignments=JSON.parse(owner("select jsonb_agg(to_jsonb(a) order by id) from public.marketing_assignments a where campaign_id="+q(campaign)));
+  const savedPlacements=JSON.parse(owner("select jsonb_agg(to_jsonb(p) order by key) from public.marketing_placements p"));
+  const savedEditor=owner("select enabled::text from marketing_v2_private.editor_control where singleton");
+  const savedUpload=owner("select enabled::text from marketing_v2_private.upload_control where singleton");
+  const uiPath="/sistema-elo";
+  assert.equal(savedCampaign.status,"draft");
+  assert.equal(owner("select count(*) from marketing_v2_private.surface_context_reviews where path="+q(uiPath)),"0");
+  assert.equal(owner("select count(*) from public.marketing_market_permissions where campaign_id="+q(campaign)),"0");
+  const textSql=x=>x===null?"null":q(x);
+  try{
+   const browser=spawnSync(process.execPath,["tests/marketing-v2-browser-local.qa.mjs"],{env:{...process.env,QA_MARKETING_FINAL_BROWSER:"true",QA_MARKETING_EDITORIAL_BROWSER:"true",QA_MARKETING_REVIEWED_BROWSER:JSON.stringify({campaign,desktop,mobile,path:uiPath})},encoding:"utf8",timeout:240000,maxBuffer:4*1024*1024});
+   // Forward only this explicit non-sensitive success marker.
+   const marker=browser.stdout?.split("\n").find(x=>x.startsWith("PASS: real Chromium reviewed admin"));
+   assert.equal(browser.status,0,(browser.stderr??"").slice(-1800)||browser.error?.message);
+   assert.ok(marker);console.log(marker);
+   assert.equal(owner("select status from public.marketing_campaigns where id="+q(campaign)),"paused");
+   assert.equal(owner("select (not enabled and emergency_off)::text from marketing_v2_private.publication_control where singleton"),"true");
+   assert.equal(owner("select count(*) from public.marketing_change_log where entity_id="+q(campaign)+" and action in ('publication_approved','publication_paused')"),"2");
+  }finally{
+   // Scope cleanup to this disposable synthetic campaign, its static review,
+   // and the exact fields altered by the two real admin state transitions.
+   owner("BEGIN; delete from public.marketing_assignments where campaign_id="+q(campaign)+" and content_id in (select id::text from marketing_v2_private.surface_context_reviews where path="+q(uiPath)+"); delete from public.marketing_change_log where entity='surface_context_review' and entity_id in (select id::text from marketing_v2_private.surface_context_reviews where path="+q(uiPath)+"); delete from marketing_v2_private.surface_context_reviews where path="+q(uiPath)+"; delete from public.marketing_market_permissions where campaign_id="+q(campaign)+"; delete from public.marketing_change_log where entity_id="+q(campaign)+" and action in ('publication_approved','publication_paused');"+
+   savedAssignments.map(x=>"update public.marketing_assignments set enabled="+x.enabled+",revision="+x.revision+" where id="+q(x.id)+";").join("")+
+   savedPieces.map(x=>"update public.marketing_creatives set approved="+x.approved+",revision="+x.revision+" where id="+q(x.id)+";").join("")+
+   savedPlacements.map(x=>"update public.marketing_placements set enabled="+x.enabled+",revision="+x.revision+" where key="+q(x.key)+";").join("")+
+   "update public.marketing_partners set active="+savedPartner.active+",revision="+savedPartner.revision+",updated_at="+q(savedPartner.updated_at)+",approved_destination_hosts=ARRAY["+savedPartner.approved_destination_hosts.map(q).join(",")+"]::text[] where id="+q(partner)+";"+
+   "update public.marketing_campaigns set status="+q(savedCampaign.status)+",revision="+savedCampaign.revision+",verified_at="+textSql(savedCampaign.verified_at)+",disclosure="+textSql(savedCampaign.disclosure)+",updated_at="+q(savedCampaign.updated_at)+" where id="+q(campaign)+";"+
+   "update marketing_v2_private.editor_control set enabled="+savedEditor+" where singleton;update marketing_v2_private.upload_control set enabled="+savedUpload+" where singleton;COMMIT;");
+  }
+  assert.equal(stat(),before,"reviewed UI cleanup preserves independent lifecycle");
+
  }finally{
   // Restore ONLY synthetic fixture rows before the independent original lifecycle test.
   if(made)owner("begin;delete from public.marketing_assignments where campaign_id="+q(campaign)+" and content_id="+q(staticId)+";delete from marketing_v2_private.surface_context_reviews where id in ("+[staticId,clubReview].map(q).join(",")+");delete from public.marketing_partners where id="+q(other)+";drop table public.academy_lessons,public.academy_modules,public.glossary_terms,public.tournaments,public.leagues,public.clubs;delete from public.marketing_change_log where entity_id="+q(campaign)+" and action in ('draft_context_saved','draft_context_removed','draft_updated');update public.marketing_campaigns set revision="+original.revision+",updated_at="+q(original.updated_at)+" where id="+q(campaign)+";commit");
