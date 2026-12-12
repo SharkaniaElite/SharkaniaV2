@@ -10,7 +10,8 @@ export async function runSurfaceProposalQA({owner,svc,anon,admin,player,campaign
  assert.equal(original.status,"draft");assert.equal(original.revision,1);
  const gate=owner("select enabled::text from marketing_v2_private.upload_control where singleton");
  const priorActive=owner("select active::text from public.marketing_partners where id="+q(partner));
- const stat=()=>owner("select jsonb_build_array((select count(*) from public.marketing_assignments where campaign_id="+q(campaign)+" and content_id is null),(select count(*) from public.marketing_assignments where enabled),(select count(*) from public.marketing_placements where enabled),(select count(*) from public.marketing_market_permissions),(select count(*) from marketing_v2_private.measurement_events))");
+ const statSql="jsonb_build_array((select count(*) from public.marketing_assignments where campaign_id="+q(campaign)+" and content_id is null),(select count(*) from public.marketing_assignments where enabled),(select count(*) from public.marketing_placements where enabled),(select count(*) from public.marketing_market_permissions),(select count(*) from marketing_v2_private.measurement_events))";
+ const stat=()=>owner("select "+statSql);
  const before=stat();
  const generic=JSON.parse(owner("select jsonb_agg(placement_key order by placement_key) from public.marketing_assignments where campaign_id="+q(campaign)+" and content_id is null"));
  const staticId=randomUUID(),club=randomUUID(),clubReview=randomUUID(),other=randomUUID(),slug="qa-proposal-"+randomUUID();
@@ -44,7 +45,7 @@ export async function runSurfaceProposalQA({owner,svc,anon,admin,player,campaign
   assert.equal(owner("select context_id::text||':'||context_revision from marketing_v2_private.surface_assignment_reviews where assignment_id="+q(first.assignmentId)),staticId+":1");
   // Real authenticated POST (not owner SQL) must permit the gate row lock.
   const preview=(revision)=>admin.rpc("marketing_read_surface_publication_contexts",{p_campaign:campaign,p_expected_revision:revision});
-  const previewState=()=>owner("select jsonb_build_array((select to_jsonb(c) from public.marketing_campaigns c where id="+q(campaign)+"),(select to_jsonb(a) from public.marketing_assignments a where id="+q(first.assignmentId)+"),(select count(*) from public.marketing_change_log),"+stat()+")");
+  const previewState=()=>owner("select jsonb_build_array((select to_jsonb(c) from public.marketing_campaigns c where id="+q(campaign)+"),(select to_jsonb(a) from public.marketing_assignments a where id="+q(first.assignmentId)+"),(select count(*) from public.marketing_change_log),"+statSql+")");
   const beforePreview=previewState();
   assert.deepEqual(ok(await preview(2)),[{assignmentId:first.assignmentId,path,contextRevision:1,boundRevision:1,eligible:true}]);
   await reject(preview(1),"40001");
