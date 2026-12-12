@@ -61,6 +61,33 @@ export async function runSurfaceProposalQA({owner,svc,anon,admin,player,campaign
   assert.equal(owner("select count(*) from public.marketing_change_log where entity_id="+q(campaign)+" and action in ('draft_context_saved','draft_context_removed')"),"3");
   const blocked=spawnSync("psql",["-X","-v","ON_ERROR_STOP=1","-f","docs/marketing-v2-surface-proposals-rollback.NO-GO.sql"],{encoding:"utf8"});assert.notEqual(blocked.status,0);assert.match(blocked.stderr,/Context proposal history exists/);
   console.log("PASS: real private reviewed proposal, exact compact PC/mobile, role and OFF, CAS campaign/context, metadata preservation, revocation/removal, audit and rollback history guard");
+  // The actual admin JWT claims correspond to a live disposable GoTrue session. Use
+  // authenticated role for public RPCs inside one owner-controlled rollback transaction.
+  const session=ok(await admin.auth.getSession()).session;assert.ok(session?.access_token);
+  const claims=Buffer.from(session.access_token.split(".")[1],"base64url").toString("utf8");
+  const args=[q(campaign),5,"'approve'","array['XY']","'https://source.example/approval'","array['affiliate.example']","'Synthetic disclosure'","'Synthetic reviewed authorization'","true"].join(",");
+  const call="public.marketing_admin_publication("+args+")";
+  const fail="DO $test$ BEGIN BEGIN PERFORM "+call+"; RAISE EXCEPTION 'Expected context denial'; EXCEPTION WHEN SQLSTATE '22023' THEN NULL; END; END $test$;";
+  const asAdmin=s=>"SET LOCAL ROLE authenticated;"+s+"RESET ROLE;";
+  const assertSql=(expr,msg)=>"DO $test$ BEGIN IF ("+expr+") IS NOT TRUE THEN RAISE EXCEPTION "+q(msg)+"; END IF; END $test$;";
+  const aid=randomUUID();
+  owner("BEGIN;select set_config('request.jwt.claims',"+q(claims)+",true);"+
+   "update marketing_v2_private.surface_context_reviews set enabled=true,revision=4 where id="+q(staticId)+";"+
+   "insert into public.marketing_assignments(id,campaign_id,placement_key,content_id,enabled,priority,explicit_device_selection,desktop_creative_id,mobile_creative_id) values("+[q(aid),q(campaign),"'education_end'","null","false",30,"true",q(desktop),q(mobile)].join(",")+");"+
+   asAdmin(fail+assertSql("public.marketing_read_surface_publication_contexts("+q(campaign)+",5)->0->>'eligible'='false'","generic not eligible"))+
+   "update public.marketing_assignments set content_id="+q(staticId)+" where id="+q(aid)+";"+asAdmin(fail)+
+   "insert into marketing_v2_private.surface_assignment_reviews values("+q(aid)+","+q(staticId)+",3);"+asAdmin(fail)+
+   "update marketing_v2_private.surface_assignment_reviews set context_revision=4 where assignment_id="+q(aid)+";"+
+   asAdmin(assertSql("public.marketing_read_surface_publication_contexts("+q(campaign)+",5)->0->>'path'='/glosario' AND public.marketing_read_surface_publication_contexts("+q(campaign)+",5)->0->>'eligible'='true'","exact bound approval preview")+
+   assertSql(call+"->>'status'='approved'","exact bound approval succeeds"))+
+   assertSql("(select enabled from public.marketing_assignments where id="+q(aid)+")","exact assignment enabled")+
+   assertSql("(select not enabled and emergency_off from marketing_v2_private.publication_control where singleton)","publication gate remains OFF")+
+   asAdmin(assertSql("public.marketing_admin_publication("+args.replace(",5,'approve'",",6,'pause'")+")->>'status'='paused'","pause succeeds"))+
+   "update marketing_v2_private.surface_context_reviews set revision=5 where id="+q(staticId)+";"+
+   asAdmin(fail.replace(call,"public.marketing_admin_publication("+args.replace(",5,'approve'",",7,'approve'")+")"))+
+   assertSql("(select status='paused' and revision=7 from public.marketing_campaigns where id="+q(campaign)+")","stale paused reapproval denied")+"ROLLBACK;");
+  for(const c of [anon,svc,player])await reject(c.rpc("marketing_read_surface_publication_contexts",{p_campaign:campaign,p_expected_revision:5}));
+  console.log("PASS: authenticated reviewed approval, generic/unbound/stale denial, exact binding, OFF preservation, pause and stale reapproval denial");
  }finally{
   // Restore ONLY synthetic fixture rows before the independent original lifecycle test.
   if(made)owner("begin;delete from public.marketing_assignments where campaign_id="+q(campaign)+" and content_id="+q(staticId)+";delete from marketing_v2_private.surface_context_reviews where id in ("+[staticId,clubReview].map(q).join(",")+");delete from public.marketing_partners where id="+q(other)+";drop table public.academy_lessons,public.academy_modules,public.glossary_terms,public.tournaments,public.leagues,public.clubs;delete from public.marketing_change_log where entity_id="+q(campaign)+" and action in ('draft_context_saved','draft_context_removed','draft_updated');update public.marketing_campaigns set revision="+original.revision+",updated_at="+q(original.updated_at)+" where id="+q(campaign)+";commit");

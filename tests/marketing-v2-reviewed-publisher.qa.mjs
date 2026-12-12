@@ -39,6 +39,9 @@ export async function runReviewedPublisherQA({owner,svc,anon,player,campaign,par
  statements.push(insertAssignment("education_end",null));
  check(snap("/glosario","education_end")+" IS NULL","generic-only forbidden");flush();
  for(const [,p,slot,id] of cases)statements.push(insertAssignment(slot,id));
+ for(const [,p,slot,id] of cases)check(snap(p,slot)+" IS NULL AND "+proof(p,slot,"desktop",desktop)+" IS NULL","unbound exact intent denies");flush();
+ for(const [,p,slot,id] of cases)statements.push("insert into marketing_v2_private.surface_assignment_reviews(assignment_id,context_id,context_revision) select a.id,r.id,r.revision from public.marketing_assignments a cross join marketing_v2_private.surface_context_reviews r where a.campaign_id="+q(campaign)+" and a.placement_key="+q(slot)+" and a.content_id="+q(id)+" and r.path="+q(p)+";");
+ for(const [,p,slot,id] of cases)check("exists(select 1 from public.marketing_assignments a where a.campaign_id="+q(campaign)+" and a.placement_key="+q(slot)+" and a.content_id="+q(id)+" and marketing_v2_private.valid_surface_assignment_review(a,"+q(partner)+"))","approval context exact "+p);flush();
  for(const [,p,slot,id] of cases){
   for(const [dev,piece] of [["desktop",desktop],["mobile",mobile]]){
    const s=snap(p,slot,dev),pr=proof(p,slot,dev,piece);
@@ -55,6 +58,19 @@ export async function runReviewedPublisherQA({owner,svc,anon,player,campaign,par
  }
  check(content("/tournament/missing")+" IS NULL AND "+content("/promociones/freeroll-diario")+" IS NULL AND "+content("/ignition")+" IS NULL","unknown and reserved routes");
  flush();
+ // Same entity UUID in a different educational table must not reuse an assignment.
+ const aliasId=randomUUID();
+ statements.push("insert into public.academy_modules values("+q(term)+",'fundamentos',0,true);insert into marketing_v2_private.surface_context_reviews(id,path,family,entity_id,editorial_relevant,enabled,evidence_url,reviewed_at,review_due_at) values("+q(aliasId)+",'/academia/fundamentos','education',"+q(term)+",true,true,'https://source.example/review',now()-interval '1 minute',now()+interval '1 day');");
+ check(content("/academia/fundamentos")+"->>'contentId'="+q(term),"same UUID on other canonical path");
+ check(snap("/academia/fundamentos","education_end")+" IS NULL","binding cannot cross educational route");flush();
+ statements.push("update marketing_v2_private.surface_context_reviews set revision=2 where path='/glosario';");
+ check(snap("/glosario","education_end","desktop",1)+" IS NULL AND "+snap("/glosario","education_end","desktop",2)+" IS NULL AND "+proof("/glosario","education_end","desktop",desktop,2)+" IS NULL","new review does not silently renew assignment");flush();
+ statements.push("update marketing_v2_private.surface_context_reviews set revision=1 where path='/glosario';");
+ const higher=randomUUID();
+ statements.push("update public.marketing_assignments set priority=50 where campaign_id="+q(campaign)+" and placement_key='education_end' and content_id="+q(staticId)+";insert into public.marketing_campaigns(id,partner_id,slug,title) values("+[q(higher),q(partner),q("qa-"+higher),"'Synthetic higher intent'"].join(",")+");insert into public.marketing_assignments(campaign_id,placement_key,content_id,enabled,priority,explicit_device_selection) values("+q(higher)+",'education_end',"+q(staticId)+",true,100,true);");
+ check(snap("/glosario","education_end")+" IS NULL","unbound highest intent blocks eligible lower");flush();
+ statements.push("delete from public.marketing_assignments where campaign_id="+q(higher)+";delete from public.marketing_campaigns where id="+q(higher)+";");
+ check(snap("/glosario","education_end")+" IS NOT NULL","lower restored after higher intent removal");flush();
  statements.push("update public.marketing_assignments set desktop_creative_id=null where campaign_id="+q(campaign)+" and placement_key='education_end' and content_id="+q(staticId)+";");
  check(snap("/glosario","education_end")+" IS NULL","explicit empty denies generic fallback");
  check(snap("/glosario","education_end","mobile")+" IS NOT NULL","mobile independent of empty desktop");
@@ -82,4 +98,5 @@ export async function runReviewedPublisherQA({owner,svc,anon,player,campaign,par
   for(const c of [anon,player])assert.ok((await c.rpc(name,body)).error);
  }
  console.log("PASS: five reviewed families and static education, exact PC/mobile assignment and private proof, no generic fallback, context revision, exclusive parent, OFF and service-only REST");
+ console.log("PASS: persistent exact reviewed assignment binding, unbound/stale highest intent denied, education UUID alias denied");
 }
