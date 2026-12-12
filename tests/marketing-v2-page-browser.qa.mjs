@@ -76,6 +76,53 @@ export async function runProjectionBrowserQA({resolve,gate,owner,protectedTransp
    await cdp("Emulation.setDeviceMetricsOverride",{width:1440,height:1000,deviceScaleFactor:1,mobile:false});await wait(200);
    assert.equal(await evaluate('(()=>{const d=document.querySelector("[data-marketing-v2-commercial-details]");d.open=true;const title=d.querySelector("strong");const ok=!!title?.textContent.trim()&&title.checkVisibility();d.open=false;return ok;})()'),true,"secondary editorial information remains reachable");
   };
+  // List surface delta: actual component, protected client, loopback HTTP and
+  // signed Pages/Edge/SQL; each mode and device uses an independently selected piece.
+  if(publisher?.listCases){
+   await cdp("Network.enable");await cdp("Network.setUserAgentOverride",{userAgent:"Mozilla/5.0 QA List Chromium"});
+   await cdp("Page.addScriptToEvaluateOnNewDocument",{source:"Object.defineProperty(navigator,'webdriver',{get:()=>false});"});
+   const trusted=async label=>{
+    const xy=await evaluate('(()=>{const a=[...document.querySelectorAll("[data-marketing-v2-slot] a,[data-marketing-v2-slot] button")].find(e=>e.textContent==='+JSON.stringify(label)+'||('+JSON.stringify(label)+'==="Ver promoción"&&e.hasAttribute("data-marketing-v2-banner-link")));if(!a)return null;a.scrollIntoView({block:"center"});const r=a.getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+r.height/2}})()');
+    assert.ok(xy,label);await cdp("Input.dispatchMouseEvent",{type:"mousePressed",...xy,button:"left",clickCount:1});await cdp("Input.dispatchMouseEvent",{type:"mouseReleased",...xy,button:"left",clickCount:1});
+   };
+   for(const c of publisher.listCases){
+    const mobile=c.device==="mobile",guest=publisher.contextual===true;
+    await cdp("Emulation.setDeviceMetricsOverride",{width:mobile?390:1440,height:mobile?844:1000,deviceScaleFactor:1,mobile});
+    const url="http://127.0.0.1:5173/tests/fixtures/marketing-v2-page-browser.html?"+new URLSearchParams({...(guest?{contextual:"1",guestMeasurement:"1"}:{publisher:"1",authRenew:"1"}),listPath:c.path,listDevice:c.device});
+    await cdp("Page.navigate",{url});
+    await eventually(()=>evaluate(`(()=>{const f=document.querySelector("[data-marketing-v2-slot]"),i=f?.querySelector("img");return document.querySelector("header p")?.textContent===${JSON.stringify(c.path+" · "+c.device+" · v2")}&&document.querySelectorAll("[data-marketing-v2-slot]").length===1&&f?.dataset.marketingV2Slot===${JSON.stringify(c.placement)}&&i?.naturalWidth===${c.width}&&i?.naturalHeight===${c.height};})()`),"list image "+c.path+" "+c.device);
+    assert.equal(await evaluate('document.querySelector("[data-marketing-v2-banner-link]")?.getAttribute("href")'),c.destination);
+    assert.equal(await evaluate('document.querySelector("[data-marketing-v2-banner-link]")?.rel'),"sponsored noopener noreferrer");
+    assert.equal(await evaluate('!!document.querySelector("[data-marketing-v2-disclosure]")?.checkVisibility()&&document.documentElement.scrollWidth<=innerWidth+1'),true);
+    await wait(1200);assert.deepEqual(await publisher.events(c),[],"hidden creative cannot measure");
+    await evaluate('document.getElementById("qa-publisher-hidden").remove();document.querySelector("[data-marketing-v2-slot] img").scrollIntoView({block:"center"})');
+    if(guest){
+     await wait(1200);assert.deepEqual(await publisher.events(c),[],"guest has not authorized measurement");
+     await evaluate('document.querySelector("[data-marketing-v2-measurement]").open=true');
+     await trusted("Acepto esta medición");
+     await eventually(()=>evaluate('[...document.querySelectorAll("button")].some(b=>b.textContent==="Retirar autorización")'),"list guest grant "+c.path);
+     await evaluate('document.querySelector("[data-marketing-v2-slot] img").scrollIntoView({block:"center"})');
+    }
+    await eventually(async()=>(await publisher.events(c)).includes("partner_promotion_impression"),"list stored impression "+c.path+" "+c.device,10000);
+    await trusted("Ver promoción");
+    await eventually(async()=>(await publisher.events(c)).includes("partner_promotion_click"),"list stored click "+c.path+" "+c.device,10000);
+    await trusted("Ver promoción");await wait(250);
+    assert.deepEqual(await publisher.events(c),["partner_promotion_impression","partner_promotion_click"]);
+    if(guest){
+     await evaluate('document.querySelector("[data-marketing-v2-measurement]").open=true');
+     await trusted("Retirar autorización");
+     await eventually(()=>evaluate('document.querySelector("[data-marketing-v2-measurement]")?.textContent.includes("Medición detenida")'),"list guest withdrawal");
+     await trusted("Consultar condiciones");await wait(300);
+     assert.deepEqual(await publisher.events(c),["partner_promotion_impression","partner_promotion_click"]);
+    }
+    const shot=await cdp("Page.captureScreenshot",{format:"png"});writeFileSync(join(artifacts,"list-"+c.placement+"-"+c.device+"-"+(guest?"guest":"auth")+".png"),Buffer.from(shot.data,"base64"));
+    console.log("PASS: isolated list Chromium "+c.path+" "+c.device+" "+(guest?"guest":"auth")+" exact image, disclosure and authorized measurement");
+   }
+   if(!publisher.contextual)await publisher.withdraw();
+   await click("Ruta excluida");await noImage();
+   assert.equal(await evaluate('document.querySelector("article")?.textContent.includes("Contenido editorial sintético")'),true);
+   return;
+  }
   if(publisher?.guestMeasurement===true){
    const url="http://127.0.0.1:5173/tests/fixtures/marketing-v2-page-browser.html?contextual=1&guestMeasurement=1";
    const names=()=>publisher.events();

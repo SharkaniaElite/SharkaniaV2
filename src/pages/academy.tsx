@@ -1,3 +1,4 @@
+import { MarketingV2ReviewedSlot } from "../components/marketing/marketing-v2-reviewed-slot";
 // src/pages/academy.tsx
 import { Link } from "react-router-dom";
 import { PageShell } from "../components/layout/page-shell";
@@ -146,6 +147,7 @@ export function AcademyPage() {
               </div>
             </div>
           </div>
+          <MarketingV2ReviewedSlot placement="education_end" canonicalPath={"/academia"} ready={!isLoading&&Array.isArray(modules)} />
         </div>
       </div>
     </PageShell>

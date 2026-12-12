@@ -1,3 +1,4 @@
+import { MarketingV2ReviewedSlot } from "../components/marketing/marketing-v2-reviewed-slot";
 import { MarketingV2PreviewSlot } from "../components/marketing/marketing-v2-page-preview";
 import { LegacySurfaceGate } from "../components/marketing/marketing-v2-release-boundary";
 // src/pages/blog-post.tsx
@@ -231,6 +232,7 @@ export default function BlogPostPage() {
   const navigate    = useNavigate();
   const [post, setPost]       = useState<BlogPost | null>(null);
   const [loading, setLoading] = useState(true);
+  const [resolvedSlug,setResolvedSlug]=useState<string|null>(null);
   const [error, setError]     = useState(false);
   const h2Count               = useRef(0);
   const { data: glossaryTerms } = useGlossaryTerms();
@@ -266,13 +268,17 @@ export default function BlogPostPage() {
 
   // 2. Hook de carga de datos
   useEffect(() => {
+    setResolvedSlug(null);
     if (!slug) return;
+    let active=true;
     window.scrollTo(0, 0);
     getBlogPost(slug)
       .then((data) => {
+        if(!active)return;
         if (!data) { navigate("/blog", { replace: true }); }
         else { 
-          setPost(data); 
+          setPost(data);
+          setResolvedSlug(slug); 
           setOGMeta(data); 
           h2Count.current = 0;
           alreadyLinked.current = new Set(); 
@@ -282,9 +288,9 @@ export default function BlogPostPage() {
           setTimeLeft(timeInSeconds);
         }
       })
-      .catch(() => setError(true))
-      .finally(() => setLoading(false));
-    return () => resetOGMeta();
+      .catch(() => {if(active)setError(true);})
+      .finally(() => {if(active)setLoading(false);});
+    return () => {active=false;resetOGMeta();};
   }, [slug, navigate]);
 
   // 3. Hook de temporizador
@@ -462,7 +468,14 @@ export default function BlogPostPage() {
             </div>
           )}
 
-          <style>{`.blog-grid { max-width: 800px; margin: 0 auto; padding: 0 1.5rem; }`}</style>
+          <style>{`.blog-grid { max-width: 800px; margin: 0 auto; padding: 0 1.5rem; }
+          .shark-article-ad-sidebar { display: none; min-width: 0; }
+          @media (min-width: 768px) {
+            .blog-grid:has(> .shark-article-ad-sidebar [data-marketing-v2-slot="article_sidebar"]) {
+              max-width: 1120px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(200px, min(30vw, 300px)); gap: 24px; align-items: start;
+            }
+            .shark-article-ad-sidebar:has([data-marketing-v2-slot="article_sidebar"]) { display: block; padding-top: 3rem; }
+          }`}</style>
 
           <div className="blog-grid shark-article-page">
             <div style={{ minWidth: 0 }}>
@@ -550,6 +563,7 @@ export default function BlogPostPage() {
                 </div>
 
                 <MarketingV2PreviewSlot placement="article_end" />
+                 <MarketingV2ReviewedSlot placement="promotion_detail" canonicalPath={getEditorialPath(post.category,post.slug)} ready={resolvedSlug===slug&&post.slug===slug&&post.category==="Promociones"&&post.published===true&&typeof post.published_at==="string"&&Number.isFinite(Date.parse(post.published_at))&&Date.parse(post.published_at)<=Date.now()&&Array.isArray(post.body)} />
                 <LegacySurfaceGate surface="article_end">
                 {isIgnitionBasesArticle(post) ? <LegacySurfaceGate surface="ignition_exclusive"><IgnitionBasesBanner slot="final" /></LegacySurfaceGate>
                  : isIgnitionLeagueArticle(post) ? <LegacySurfaceGate surface="ignition_exclusive"><IgnitionArticleBanner slot="final" /></LegacySurfaceGate>
@@ -641,6 +655,7 @@ export default function BlogPostPage() {
                 </div>
               </div>
             </div>
+            <aside className="shark-article-ad-sidebar" aria-label="Publicidad lateral del artículo"><MarketingV2PreviewSlot placement="article_sidebar" /></aside>
           </div>
         </>
       )}

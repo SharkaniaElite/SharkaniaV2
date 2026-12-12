@@ -36,3 +36,11 @@ export function classifyMarketingPath(path:unknown):RoutePlan{
  if(match(path,"glosario")||match(path,"academia")||new RegExp("^/academia/"+slug+"/"+slug+"$").test(path))return plan("education",["education_end"],true);
  return none;
 }
+
+/** Exact contextual public route; commercial eligibility is still server-only. */
+export function reviewedPublisherPlacement(path:unknown):PlacementKey|null{
+ const route=classifyMarketingPath(path);
+ if(!route.contentRequired||route.placements.length!==1||!["tournament","club","league","education","promotion_detail"].includes(route.family))return null;
+ if(typeof path!=="string"||["/ignition","/como-jugar-en-clubgg","/tutorial-ignition","/tutorial-coinpoker","/promociones/ignition-bonus","/promociones/coinpoker","/promociones/freeroll-diario"].includes(path))return null;
+ return route.placements[0]??null;
+}

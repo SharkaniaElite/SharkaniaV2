@@ -1,3 +1,4 @@
+import { MarketingV2ReviewedSlot } from "../components/marketing/marketing-v2-reviewed-slot";
 // src/pages/glossary.tsx
 import { useState, useMemo } from "react";
 import { Link } from "react-router-dom";
@@ -188,6 +189,7 @@ export function GlossaryPage() {
               </div>
             </Link>
           </div>
+          <MarketingV2ReviewedSlot placement="education_end" canonicalPath={"/glosario"} ready={!isLoading&&Array.isArray(terms)} />
         </div>
       </div>
     </PageShell>

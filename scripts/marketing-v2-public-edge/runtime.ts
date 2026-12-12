@@ -6,6 +6,8 @@ import {createPersistedConsentReader} from "../../src/lib/marketing-v2/persisted
 import {createIsolatedSnapshotReader} from "../../src/lib/marketing-v2/page-snapshot-reader.ts";
 import {createIsolatedAssetProofReader} from "../../src/lib/marketing-v2/page-asset-gate.ts";
 import {createBoundedEvidenceProjection,createBoundedEvidenceAssetGate} from "../../src/lib/marketing-v2/evidence-bound-io.ts";
+import {decodeReviewedPublisherContent} from "../../src/lib/marketing-v2/page-projection.ts";
+import {classifyMarketingPath} from "../../src/lib/marketing-v2/page-routes.ts";
 import type {ContentContext,PublicPiece} from "../../src/lib/marketing-v2/page-projection.ts";
 import type {AssetProof} from "../../src/lib/marketing-v2/page-asset-gate.ts";
 import {CONSENT_NOTICES} from "../../src/lib/marketing-v2/consent-client.ts";
@@ -16,7 +18,7 @@ const deny=()=>new Response('{"error":"not_available"}',{status:404,headers:{...
 const record=(v:unknown):v is Record<string,unknown>=>typeof v==="object"&&v!==null&&!Array.isArray(v);
 const now=()=>new Date().toISOString();
 type Config={url:string;anonKey:string;contextualAnonSha256?:string;serviceKey:string;relaySecret:string;enabled:()=>boolean;contextualEnabled?:()=>boolean;guestMeasurementEnabled?:()=>boolean};
-const RPC=new Set(["marketing_read_consent","marketing_read_publisher_content","marketing_read_publisher_snapshot","marketing_read_declared_asset_proof","marketing_issue_publisher_measurement","marketing_record_publisher_measurement","marketing_issue_guest_measurement","marketing_record_guest_measurement","marketing_withdraw_guest_measurement"]);
+const RPC=new Set(["marketing_read_consent","marketing_read_publisher_content","marketing_read_publisher_snapshot","marketing_read_declared_asset_proof","marketing_read_reviewed_publisher_snapshot","marketing_read_reviewed_publisher_proof","marketing_issue_publisher_measurement","marketing_record_publisher_measurement","marketing_issue_guest_measurement","marketing_record_guest_measurement","marketing_withdraw_guest_measurement"]);
 async function bounded(res:Response,limit:number,signal:AbortSignal):Promise<Uint8Array|null>{
  if(!res.ok||res.redirected||signal.aborted||!res.body)return null;
  const reader=res.body.getReader(),chunks:Uint8Array[]=[];let n=0;
@@ -131,7 +133,9 @@ export function createPublisherEdgeHandler(config:Config,transport:typeof fetch=
     displayGeneration=a.consentGeneration;return a;
    },readContent:async(path:string,parent?:AbortSignal):Promise<ContentContext|null>=>{
     const {data,error}=await rpc("marketing_read_publisher_content",{p_path:path},parent);
-    if(error||!record(data)||data.path!==path||data.family!=="article"||typeof data.contentId!=="string"||!UUID.test(data.contentId)||!record(data.sponsorship)||!(data.articleLength==="short"||data.articleLength==="long"))return null;
+    if(error||!record(data))return null;
+    if(data.family!=="article")return decodeReviewedPublisherContent(data,path,end,Date.now());
+    if(data.path!==path||data.family!=="article"||typeof data.contentId!=="string"||!UUID.test(data.contentId)||!record(data.sponsorship)||!(data.articleLength==="short"||data.articleLength==="long"))return null;
     const s=data.sponsorship;
     const sponsorship=s.kind==="none"?{kind:"none" as const}:s.kind==="exclusive"&&typeof s.partnerId==="string"&&UUID.test(s.partnerId)&&typeof s.partnerSlug==="string"&&/^[a-z0-9-]{1,80}$/.test(s.partnerSlug)?{kind:"exclusive" as const,partnerId:s.partnerId,partnerSlug:s.partnerSlug}:null;
     return sponsorship?{path,family:"article",contentId:data.contentId,articleLength:data.articleLength,sponsorship,validUntil:new Date(end).toISOString()}:null;
@@ -162,9 +166,12 @@ export function createPublisherEdgeHandler(config:Config,transport:typeof fetch=
   const projectionEnd=Date.parse(result.validUntil);
   const meta=(p:PublicPiece)=>{
    if(!p.telemetry||!p.editorial)return null;
-   const family=c.path==="/"?"home":c.path==="/promociones"?"promotion_directory":"article";
+   const route=classifyMarketingPath(c.path),family=route.family;
+   const reviewed=["tournament","club","league","education","promotion_detail"].includes(family);
+   const revision=p.telemetry.contextRevision;
+   if(!route.placements.includes(p.placement)||(reviewed?(typeof revision!=="number"||!Number.isInteger(revision)||revision<1||revision>2147483647):revision!==undefined))return null;
    return {campaignId:p.campaignId,creativeId:p.creativeId,campaignRevision:p.telemetry.campaignRevision,creativeRevision:p.telemetry.creativeRevision,
-    partner:p.telemetry.partner,placement:p.placement,family,device:c.device,destinationUrl:p.destinationUrl,sourceUrl:p.sourceUrl,affiliateHost:new URL(p.destinationUrl).hostname,termsHost:new URL(p.sourceUrl).hostname};
+    partner:p.telemetry.partner,placement:p.placement,family,device:c.device,...(reviewed?{contextRevision:revision}:{}),destinationUrl:p.destinationUrl,sourceUrl:p.sourceUrl,affiliateHost:new URL(p.destinationUrl).hostname,termsHost:new URL(p.sourceUrl).hostname};
   };
   if(guestWrite&&(c.action==="grant"||c.action==="event")){
    const chosen=result.pieces.filter(p=>p.creativeId===c.creative);

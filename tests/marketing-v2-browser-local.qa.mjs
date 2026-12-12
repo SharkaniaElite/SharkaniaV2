@@ -12,6 +12,8 @@ const url=process.env.QA_SUPABASE_URL,anonKey=process.env.QA_SUPABASE_ANON_KEY,s
 assert.equal(url,"http://127.0.0.1:54321");assert.ok(anonKey&&serviceKey&&anonKey!==serviceKey);
 const finalQA=process.env.QA_MARKETING_FINAL_BROWSER==="true";
 const editorialQA=finalQA&&process.env.QA_MARKETING_EDITORIAL_BROWSER==="true";
+const reviewedQA=process.env.QA_MARKETING_REVIEWED_BROWSER?JSON.parse(process.env.QA_MARKETING_REVIEWED_BROWSER):null;
+if(reviewedQA){assert.ok(finalQA&&editorialQA);for(const key of ["campaign","desktop","mobile"])assert.match(reviewedQA[key],/^[a-f0-9-]{36}$/);assert.equal(reviewedQA.path,"/sistema-elo");}
 const gates=enabled=>{assert.ok(finalQA);execFileSync("psql",["-X","-qAt","-h","127.0.0.1","-p","55432","-U","postgres","-d","postgres","-v","ON_ERROR_STOP=1","-c","update marketing_v2_private.editor_control set enabled="+enabled+" where singleton; update marketing_v2_private.upload_control set enabled="+enabled+" where singleton;"],{env:{...process.env,PGPASSWORD:"postgres"}});};
 const python=process.env.QA_MARKETING_PYTHON,opts={auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}};
 const svc=createClient(url,serviceKey,opts);
@@ -34,6 +36,7 @@ process.env.VITE_SUPABASE_URL=url;process.env.VITE_SUPABASE_ANON_KEY=anonKey;
 process.env.VITE_MARKETING_V2_DRAFTS="true";process.env.VITE_MARKETING_V2_ADVANCED="true";
 if(finalQA)process.env.VITE_MARKETING_V2_SELECTION="true";
 if(editorialQA)process.env.VITE_MARKETING_V2_EDITORIAL="true";
+if(reviewedQA)process.env.VITE_MARKETING_V2_PUBLIC_TRANSPORT="true";
 const {createServer}=await import("vite");
 let gateway,vite,chrome,socket;
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
@@ -56,12 +59,68 @@ try{
  const evaluate=async expression=>{const r=await cdp("Runtime.evaluate",{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw new Error("Browser evaluation failed");return r.result?.value;};
  const has=txt=>eventually(()=>evaluate("document.body.innerText.includes("+JSON.stringify(txt)+")"),txt);
  const click=async txt=>{assert.equal(await evaluate("(()=>{const b=[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==="+JSON.stringify(txt)+");if(!b||b.disabled)return false;b.click();return true})()"),true,"Click "+txt);};
- const set=async(label,value)=>{assert.equal(await evaluate("(()=>{const l=[...document.querySelectorAll('label')].find(x=>x.textContent.trim().startsWith("+JSON.stringify(label)+"));const x=l?.querySelector('input,select');if(!x||x.disabled)return false;const p=x.tagName==='SELECT'?HTMLSelectElement.prototype:HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(p,'value').set.call(x,"+JSON.stringify(value)+");x.dispatchEvent(new Event(x.tagName==='SELECT'?'change':'input',{bubbles:true}));return true})()"),true,"Field "+label);};
+ const set=async(label,value)=>{assert.equal(await evaluate("(()=>{const l=[...document.querySelectorAll('label')].find(x=>x.textContent.trim().startsWith("+JSON.stringify(label)+"));const x=l?.querySelector('input,select,textarea');if(!x||x.matches(':disabled'))return false;const p=x.tagName==='SELECT'?HTMLSelectElement.prototype:x.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(p,'value').set.call(x,"+JSON.stringify(value)+");x.dispatchEvent(new Event(x.tagName==='SELECT'?'change':'input',{bubbles:true}));return true})()"),true,"Field "+label);};
  const login=async who=>{await set("QA email",who.email);await set("QA password",who.password);await click("QA login");};
  await cdp("Page.enable");await cdp("Runtime.enable");await cdp("DOM.enable");
  const route="http://127.0.0.1:5173/tests/fixtures/marketing-v2-browser.html";
  await cdp("Emulation.setDeviceMetricsOverride",{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
- if(finalQA){
+ if(reviewedQA){
+  // Uses real admin editor panels and GoTrue/PostgREST, no image upload or
+  // hosted traffic. All rows are the caller's explicitly synthetic lifecycle.
+  const {campaign,desktop,mobile,path}=reviewedQA;
+  const read=async()=>ok(await admin.c.rpc("marketing_read_surface_review",{p_path:path}));
+  const state=async()=>ok(await admin.c.from("marketing_campaigns").select("revision,status").eq("id",campaign).single());
+  const proposal=async()=>ok(await admin.c.rpc("marketing_read_surface_proposal",{p_campaign:campaign,p_expected_revision:(await state()).revision,p_path:path}));
+  const checkbox=async(label,checked)=>assert.equal(await evaluate("(()=>{const l=[...document.querySelectorAll('label')].find(x=>x.textContent.trim().startsWith("+JSON.stringify(label)+"));const c=l?.querySelector('input[type=checkbox]');if(!c||c.matches(':disabled'))return null;if(c.checked!=="+checked+")c.click();return c.checked})()"),checked,label);
+  const disabled=txt=>evaluate("(()=>{const b=[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==="+JSON.stringify(txt)+");return !!b&&b.matches(':disabled')})()");
+  const editor=async()=>{await cdp("Page.navigate",{url:route});await has("Centro de promociones V2 · Editor persistente");await has("Catálogo consultado");await set("Campañas guardadas",campaign);await has("Versión guardada consultada");};
+  const approvalTrace=[];
+  await cdp("Network.enable");
+  socket.addEventListener("message",e=>{const m=JSON.parse(e.data);if(m.method==="Network.responseReceived"){const u=new URL(m.params.response.url);if(u.origin===url&&u.pathname.startsWith("/rest/v1/marketing_"))approvalTrace.push({path:u.pathname,status:m.params.response.status});else if(u.origin===url&&u.pathname.startsWith("/rest/v1/rpc/marketing_"))approvalTrace.push({path:u.pathname,status:m.params.response.status});}});
+  async function approvalDiagnostics(){
+   const current=await state();
+   const results=await Promise.all([
+    admin.c.from("marketing_campaigns").select("id,title,revision,status,source_url,destination_url,starts_at,ends_at,review_due_at,disclosure,marketing_partners(slug)").eq("id",campaign).single(),
+    admin.c.from("marketing_assignments").select("id,placement_key,content_id,desktop_creative_id,mobile_creative_id,explicit_device_selection").eq("campaign_id",campaign).limit(201),
+    admin.c.from("marketing_creatives").select("id,alt,editorial_title,editorial_source_url,editorial_destination_url,editorial_review_by,editorial_verified_on").eq("campaign_id",campaign).limit(101),
+    admin.c.from("marketing_market_permissions").select("country_code,advertising,evidence_url").eq("campaign_id",campaign).limit(101),
+    admin.c.rpc("marketing_read_surface_publication_contexts",{p_campaign:campaign,p_expected_revision:current.revision})
+   ]);
+   return {revision:current.revision,status:current.status,api:results.map((r,i)=>({query:["campaign","assignments","creatives","markets","contexts"][i],error:r.error?{code:r.error.code,message:r.error.message}:null,shape:Array.isArray(r.data)?"array:"+r.data.length:typeof r.data})),contexts:results[4].error?null:results[4].data,dom:await evaluate("(()=>{const d=[...document.querySelectorAll('details')].find(x=>x.querySelector('summary')?.textContent.includes('Publicación V2 · autorización y estado'));const s=d?.querySelector('select');return {open:d?.open,selected:s?.value,fieldset:!!d?.querySelector('fieldset'),status:[...document.querySelectorAll('[aria-live=polite],[role=alert]')].map(x=>x.textContent.trim()).filter(Boolean).slice(-8)}})()"),network:approvalTrace.slice(-20)};
+  }
+  const approval=async()=>{approvalTrace.length=0;await cdp("Page.navigate",{url:route+"?mode=partners"});await has("Centro de promociones V2 · Editor persistente");await has("Catálogo consultado");await evaluate("Array.from(document.querySelectorAll('summary')).find(x=>x.textContent.includes('Publicación V2 · autorización y estado')).click()");await click("Consultar campañas");await eventually(()=>evaluate("(()=>{const s=[...document.querySelectorAll('label')].find(l=>l.textContent.trim().startsWith('Campaña guardada'))?.querySelector('select');return !!s&&!s.matches(':disabled')&&[...s.options].some(o=>o.value==="+JSON.stringify(campaign)+")})()"),"publication catalog");await set("Campaña guardada",campaign);try{await has("Asignaciones y piezas exactas");}catch(error){console.error("Reviewed admin approval diagnostic",JSON.stringify(await approvalDiagnostics()));throw error;}};
+  const fillApproval=async()=>{await set("Países expresamente autorizados","XY");await set("Fuente HTTPS que acredita","https://source.example/approval");await set("Aviso de afiliación","Synthetic disclosure");await set("Motivo y referencia de aprobación","Synthetic reviewed browser approval");await checkbox("Confirmo que he revisado y autorizado expresamente",true);};
+  await cdp("Page.navigate",{url:route});await has("QA login");await login(admin);await has("Catálogo consultado");
+  await set("Campañas guardadas",campaign);await has("Versión guardada consultada");
+  const baseline=await state();assert.equal(baseline.status,"draft");assert.equal(await read(),null);
+  await click("Revisar contextos de otras ubicaciones");await set("Ruta canónica de Sharkania",path);await click("Consultar ruta");await has("Sin revisión previa");
+  await checkbox("Confirmo pertinencia educativa",true);await set("Evidencia editorial HTTPS","https://source.example/review");
+  const due=Object.fromEntries(new Intl.DateTimeFormat("en-GB",{timeZone:"America/Santiago",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(new Date(Date.now()+86400000)).map(({type,value})=>[type,value]));
+  await set("Revisar antes de",due.year+"-"+due.month+"-"+due.day+"T"+due.hour+":"+due.minute);
+  await set("Motivo de revisión","Synthetic browser context");
+  assert.equal(await disabled("Guardar revisión editorial privada"),true);
+  await checkbox("Confirmo que comprobé la ruta",true);await click("Guardar revisión editorial privada");await has("Revisión guardada. No se publicó");
+  assert.equal((await read()).revision,1);assert.deepEqual(await state(),baseline);
+  await click("Cerrar y descartar cambios locales");
+  async function openProposal(){await click("Asignar imágenes a contextos revisados");await set("Ruta exacta",path);await click("Consultar propuesta");await has("Contexto y propuesta consultados");}
+  async function saveProposal(pc,phone){await set("Prioridad","30");await set("PC (728",pc??"");await set("Móvil (320",phone??"");await set("Motivo y evidencia","Synthetic exact assignment");assert.equal(await disabled("Guardar propuesta específica"),true);await checkbox("Confirmo el contenido exacto",true);await click("Guardar propuesta específica");await has("Propuesta contextual guardada");const r=await proposal();assert.equal(r.proposal.desktop,pc);assert.equal(r.proposal.mobile,phone);assert.equal(r.proposal.contextRevision,r.contextRevision);}
+  await openProposal();await saveProposal(desktop,mobile);
+  await saveProposal(null,mobile);await saveProposal(desktop,mobile);await click("Cerrar propuestas");
+  await click("Revisar contextos de otras ubicaciones");await set("Ruta canónica de Sharkania",path);await click("Consultar ruta");await has("Revisión 1 · Registrada");
+  await set("Motivo de revisión","Synthetic explicit revision");await checkbox("Confirmo que comprobé la ruta",true);await click("Guardar revisión editorial privada");await has("Revisión 2 · Registrada");
+  assert.equal((await read()).revision,2);assert.equal((await proposal()).proposal.contextRevision,1);
+  await click("Cerrar y descartar cambios locales");
+  await approval();await has("Sin vínculo vigente");await fillApproval();assert.equal(await disabled("Aprobar para publicación"),true);
+  assert.equal((await state()).status,"draft");
+  await editor();await openProposal();await has("La revisión editorial cambió desde la asignación");await saveProposal(desktop,mobile);await click("Cerrar propuestas");
+  await approval();await has("Contexto revisado v2");await fillApproval();assert.equal(await disabled("Aprobar para publicación"),false);
+  await evaluate("window.confirm=()=>true");await click("Aprobar para publicación");await has("Estado de publicación guardado");
+  assert.equal((await state()).status,"approved");
+  await eventually(()=>evaluate("(()=>{const s=[...document.querySelectorAll('label')].find(l=>l.textContent.trim().startsWith('Campaña guardada'))?.querySelector('select');return !!s&&!s.matches(':disabled')&&[...s.options].some(o=>o.value==="+JSON.stringify(campaign)+")})()"),"publication catalog");await set("Campaña guardada",campaign);await has("Aprobada · revisión");await set("Motivo y referencia de aprobación","Synthetic pause after approved");await checkbox("Confirmo el cambio de estado",true);
+  assert.equal(await evaluate("(()=>{const d=[...document.querySelectorAll('details')].find(x=>x.querySelector('summary')?.textContent.includes('Publicación V2 · autorización y estado'));const b=[...d.querySelectorAll('button')].find(x=>x.textContent.trim()==='Pausar');if(!b||b.matches(':disabled'))return false;b.click();return true})()"),true);
+  await has("Estado de publicación guardado");assert.equal((await state()).status,"paused");
+  console.log("PASS: real Chromium reviewed admin review, PC/mobile exact proposal, explicit empty, stale approval blocked, explicit rebind, actual approval and pause with synthetic data");
+ }else if(finalQA){
   // Isolated real Chromium, real JWT/SQL; Vite proxies only the existing local endpoint to the disposable Edge Runtime.
   const slug="qa-browser-"+randomUUID(),title="QA final "+randomUUID();
   const homeUploadStatuses=[];
@@ -82,7 +141,18 @@ try{
   const chileInput=iso=>{const p=Object.fromEntries(new Intl.DateTimeFormat("en-GB",{timeZone:"America/Santiago",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(new Date(iso)).map(({type,value})=>[type,value]));return p.year+"-"+p.month+"-"+p.day+"T"+p.hour+":"+p.minute;};
   await cdp("Emulation.setTimezoneOverride",{timezoneId:"Asia/Tokyo"});
   await set("Inicio oficial",chileInput(start));await set("Fin oficial",chileInput(end));await set("Próxima revisión",chileInput(end));
-  assert.equal(await evaluate("(()=>{const l=[...document.querySelectorAll('label')].find(x=>x.textContent.trim()==='Artículo · Mitad');const c=l?.querySelector('input[type=checkbox]');if(!c||c.disabled)return false;c.click();return c.checked})()"),true);
+  // Every proposed placement advertises its actual device-specific upload sizes.
+  const expectedSizes=[
+   ["Inicio · Destacado","728 × 90","320 × 100"],["Inicio · Directorio","720 × 405","720 × 405"],
+   ["Ranking · Bloque informativo","728 × 90","320 × 100"],["Calendario · Bloque informativo","728 × 90","320 × 100"],
+   ["Torneo · Bloque informativo","728 × 90","320 × 100"],["Club · Bloque informativo","728 × 90","320 × 100"],
+   ["Liga · Bloque informativo","728 × 90","320 × 100"],["Noticias · Directorio","720 × 405","720 × 405"],
+   ["Artículo · Mitad","970 × 250","640 × 200"],["Artículo · Final","970 × 250","640 × 200"],
+   ["Artículo · Lateral (solo PC)","300 × 250","no disponible"],["Contenido educativo · Final","728 × 90","320 × 100"],
+   ["Promociones · Directorio","720 × 405","720 × 405"],["Promoción · Detalle","728 × 90","320 × 100"]
+  ].map(([label,pc,mobile])=>label+" (PC: "+pc+" · Celular: "+mobile+")");
+  assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('fieldset')).find(f=>f.querySelector('legend')?.textContent==='3. Ubicaciones propuestas · deshabilitadas') ? Array.from(Array.from(document.querySelectorAll('fieldset')).find(f=>f.querySelector('legend')?.textContent==='3. Ubicaciones propuestas · deshabilitadas').querySelectorAll('label')).map(l=>l.textContent.trim()) : []"),expectedSizes);
+  assert.equal(await evaluate("(()=>{const l=[...document.querySelectorAll('label')].find(x=>x.textContent.trim()==='Artículo · Mitad (PC: 970 × 250 · Celular: 640 × 200)');const c=l?.querySelector('input[type=checkbox]');if(!c||c.disabled)return false;c.click();return c.checked})()"),true);
   await click("Guardar borrador");await has("Borrador guardado");await has("Artículo · Mitad · Escritorio");
   const campaign=ok(await admin.c.from("marketing_campaigns").select("id,revision,status,source_url,destination_url,starts_at,ends_at,review_due_at").eq("title",title).single());
   assert.equal(campaign.revision,1);assert.equal(campaign.status,"draft");assert.equal(campaign.destination_url,"https://example.test/destination");assert.equal(campaign.source_url,"https://example.test/source");
@@ -128,6 +198,23 @@ try{
    await click("Guardar metadatos de pieza");await has("Metadatos de pieza guardados");
    const details=ok(await admin.c.from("marketing_creatives").select("id,editorial_title,editorial_custom_code,editorial_destination_url,approved").eq("campaign_id",campaign.id));
    assert.equal(details.find(p=>p.id===pc).editorial_custom_code,"PC-QA");assert.equal(details.find(p=>p.id===mb).editorial_custom_code,null);assert.ok(details.every(p=>!p.approved));assert.equal(details.find(p=>p.id===pc).editorial_destination_url,"https://example.test/pc");assert.equal(details.find(p=>p.id===mb).editorial_destination_url,"https://example.test/mobile");
+   // Copy reviewed common data only into empty fields, retaining both independent destinations.
+   await click("Completar metadatos comunes de imágenes (2 pendientes)");
+   await has("Completar campos vacíos con datos de campaña");
+   await click("Seleccionar todas las incompletas");
+   await set("Verificación real de las piezas",new Date().toISOString().slice(0,10));
+   assert.equal(await evaluate("Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Guardar metadatos de 2 piezas').disabled"),true);
+   assert.equal(await evaluate("(()=>{const l=[...document.querySelectorAll('label')].find(x=>x.textContent.includes('Confirmo que he revisado las piezas seleccionadas'));const c=l?.querySelector('input[type=checkbox]');if(!c||c.disabled)return false;c.click();return c.checked})()"),true);
+   const beforeBulk=ok(await admin.c.from("marketing_campaigns").select("revision,status").eq("id",campaign.id).single());
+   await click("Guardar metadatos de 2 piezas");await has("Metadatos comunes guardados en 2 piezas");
+   const afterBulk=ok(await admin.c.from("marketing_campaigns").select("revision,status").eq("id",campaign.id).single());
+   assert.equal(afterBulk.revision,beforeBulk.revision+2);assert.equal(afterBulk.status,"draft");
+   const filled=ok(await admin.c.from("marketing_creatives").select("id,editorial_title,editorial_source_url,editorial_destination_url,editorial_verified_on,editorial_review_by,editorial_custom_code,approved").eq("campaign_id",campaign.id));
+   assert.equal(filled.length,2);assert.ok(filled.every(p=>p.editorial_source_url==="https://example.test/source"&&p.editorial_verified_on&&p.editorial_review_by&&!p.approved));
+   assert.equal(filled.find(p=>p.id===pc).editorial_destination_url,"https://example.test/pc");assert.equal(filled.find(p=>p.id===pc).editorial_custom_code,"PC-QA");
+   assert.equal(filled.find(p=>p.id===mb).editorial_destination_url,"https://example.test/mobile");assert.equal(filled.find(p=>p.id===mb).editorial_custom_code,null);
+   assert.deepEqual(await selection(),expected);
+   console.log("PASS: private bulk metadata, explicit review, per-piece overrides and unchanged disabled assignments");
    await set("Buscar artículo por título o ID","Synthetic promotion");await click("Buscar artículos");await has("Catálogo de artículos consultado");
    await set("Artículo específico",article.id);await set("Ubicación específica","article_end");await set("Prioridad específica","7");
     await eventually(async()=>await evaluate("Array.from(document.querySelectorAll(\"label\")).find(x=>x.textContent.startsWith(\"Ubicación específica\")).querySelector(\"select\").disabled"),"dirty scope lock");
@@ -140,7 +227,7 @@ try{
    assert.equal(await evaluate("Array.from(document.querySelectorAll('button')).find(x=>x.textContent.trim()==='Previsualizar propuesta Móvil').disabled"),true);
    await set("Imagen específica · Móvil",mb);await click("Guardar propuesta por artículo");await has("Propuesta por artículo guardada");assert.deepEqual(await scoped(),a);
    await cdp("Page.navigate",{url:route});await has("Catálogo consultado");await set("Campañas guardadas",campaign.id);await has("Versión guardada consultada");
-   assert.equal(await evaluate("Array.from(document.querySelectorAll('label')).find(x=>x.textContent.trim()==='Artículo · Final').querySelector('input').checked"),false);
+   assert.equal(await evaluate("Array.from(document.querySelectorAll('label')).find(x=>x.textContent.trim()==='Artículo · Final (PC: 970 × 250 · Celular: 640 × 200)').querySelector('input').checked"),false);
    await click("Consultar detalles editoriales");await has("Datos editoriales privados consultados");
    await set("Propuestas guardadas",a.id);assert.equal(await fieldValue("Imagen específica · PC"),pc);assert.equal(await fieldValue("Imagen específica · Móvil"),mb);
    await set("Pieza editorial",pc);assert.equal(await fieldValue("Código personalizado"),"PC-QA");assert.equal(await fieldValue("Destino privado de pieza HTTPS"),"https://example.test/pc");
@@ -214,7 +301,7 @@ try{
    for(const [path,w,h] of [[cardFile,720,405],[compactPC,728,90],[compactMB,320,100]]){
     assert.equal(spawnSync(python,["-c","from PIL import Image;import sys;Image.new('RGB',(int(sys.argv[2]),int(sys.argv[3])),(25,80,100)).save(sys.argv[1])",path,String(w),String(h)]).status,0);
    }
-   const toggleHome=async(label,checked)=>assert.equal(await evaluate("(()=>{const l=[...document.querySelectorAll('label')].find(x=>x.textContent.trim()==="+JSON.stringify(label)+");const c=l?.querySelector('input[type=checkbox]');if(!c||c.disabled)return null;c.click();return c.checked})()"),checked);
+   const toggleHome=async(label,checked)=>assert.equal(await evaluate("(()=>{const l=[...document.querySelectorAll('label')].find(x=>x.textContent.trim().startsWith("+JSON.stringify(label+" (PC:")+"));const c=l?.querySelector('input[type=checkbox]');if(!c||c.disabled)return null;c.click();return c.checked})()"),checked);
    const openInventory=async()=>{await evaluate("(()=>{const d=document.querySelector('details[aria-label=\\\"Inventario privado de inicio\\\"]');if(d)d.open=true})()");await has("Dos ubicaciones canónicas");};
    const rows=[["left","Inicio · Destacado","card",cardFile,cardFile,720,720],["right","Inicio · Destacado","compact",compactPC,compactMB,728,320],...Array.from({length:4},(_,i)=>["grid"+(i+1),"Inicio · Directorio","card",cardFile,cardFile,720,720])];
    // Respect the real fixed-minute quota, including earlier editorial uploads.

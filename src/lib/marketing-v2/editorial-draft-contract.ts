@@ -3,7 +3,7 @@
  * tracking, database writes, legacy import or public renderer integration.
  * A preview intent is not eligibility or approval.
  */
-export type EditorialPlacement = "article_mid" | "article_end";
+export type EditorialPlacement = "article_mid" | "article_end" | "article_sidebar";
 export type EditorialDevice = "desktop" | "mobile";
 export type PieceEditorial = {
  title: string; description: string; sourceUrl: string; destinationUrl: string;
@@ -32,6 +32,18 @@ export function parsePieceEditorial(value:unknown):PieceEditorial {
  // Empty values remain empty; never synthesize review dates or inherit a code.
  return {...p};
 }
+/** Explicit private copy of common metadata into EMPTY fields only; never a runtime fallback.
+ * Dates require actual operator review; no code or custom text is silently inherited. */
+export function fillMissingPieceEditorial(current:PieceEditorial,common:Pick<PieceEditorial,"title"|"sourceUrl"|"destinationUrl"|"verifiedOn"|"reviewBy">,today:string):PieceEditorial {
+ const original=parsePieceEditorial(current);
+ if(!day(today)||!day(common.verifiedOn)||!day(common.reviewBy)||common.verifiedOn>today||common.reviewBy<=today)throw new Error("Confirma fechas de revisión vigentes.");
+ const next=parsePieceEditorial({...original,title:original.title.trim()?original.title:common.title.trim(),sourceUrl:original.sourceUrl||common.sourceUrl,destinationUrl:original.destinationUrl||common.destinationUrl,verifiedOn:original.verifiedOn||common.verifiedOn,reviewBy:original.reviewBy||common.reviewBy});
+ if(!next.title.trim()||!next.sourceUrl||!next.destinationUrl||!next.verifiedOn||!next.reviewBy||next.verifiedOn>today||next.reviewBy<=today)throw new Error("Metadatos incompletos o vencidos; revisa la pieza individualmente.");
+ return next;
+}
+export function pieceEditorialMissing(p:PieceEditorial):boolean {
+ return !p.title.trim()||!p.sourceUrl||!p.destinationUrl||!p.verifiedOn||!p.reviewBy;
+}
 // The raw multi-campaign snapshot must never carry a commercial destination.
 // Empty is an internal preview sentinel only, not an effective destination.
 export function parseRedactedPieceEditorial(value:unknown):PieceEditorial {
@@ -41,15 +53,16 @@ export function parseRedactedPieceEditorial(value:unknown):PieceEditorial {
 export function parseEditorialProposal(value:unknown):EditorialProposal {
  if(!record(value)||Object.keys(value).length!==9||Object.keys(value).some(k=>!["id","campaignId","partnerId","placement","contentId","priority","desktop","mobile","enabled"].includes(k))||
  !id(value.id)||!id(value.campaignId)||!id(value.partnerId)||!(value.contentId===null||id(value.contentId))||
- !(value.placement==="article_mid"||value.placement==="article_end")||typeof value.priority!=="number"||!Number.isInteger(value.priority)||value.priority<0||value.priority>100||
- !(value.desktop===null||id(value.desktop))||!(value.mobile===null||id(value.mobile))||value.enabled!==false)throw new Error("Propuesta editorial privada inválida");
+ !(value.placement==="article_mid"||value.placement==="article_end"||value.placement==="article_sidebar")||typeof value.priority!=="number"||!Number.isInteger(value.priority)||value.priority<0||value.priority>100||
+ !(value.desktop===null||id(value.desktop))||!(value.mobile===null||id(value.mobile))||(value.placement==="article_sidebar"&&value.mobile!==null)||value.enabled!==false)throw new Error("Propuesta editorial privada inválida");
  return value as EditorialProposal;
 }
 export type PreviewIntent = {kind:"empty"|"blocked";reason:string}|{kind:"proposal";assignmentId:string;pieceId:string;editorial:PieceEditorial};
 export function editorialPreviewIntent(input:{contentId:string;placement:EditorialPlacement;device:EditorialDevice;exclusivePartnerId:string|null;proposals:readonly EditorialProposal[];pieces:readonly EditorialPiece[]}):PreviewIntent {
  const blocked=(reason:string):PreviewIntent=>({kind:"blocked",reason});
  try{
-  if(!id(input.contentId)||!(input.exclusivePartnerId===null||id(input.exclusivePartnerId))||!["article_mid","article_end"].includes(input.placement)||!["desktop","mobile"].includes(input.device))return blocked("contexto no válido");
+  if(!id(input.contentId)||!(input.exclusivePartnerId===null||id(input.exclusivePartnerId))||!["article_mid","article_end","article_sidebar"].includes(input.placement)||!["desktop","mobile"].includes(input.device))return blocked("contexto no válido");
+  if(input.placement==="article_sidebar"&&input.device==="mobile")return {kind:"empty",reason:"ubicación exclusiva de PC"};
   const rows=input.proposals.map(parseEditorialProposal);
   if(new Set(rows.map(r=>r.id)).size!==rows.length)return blocked("asignación duplicada");
   const matching=rows.filter(r=>r.placement===input.placement&&(r.contentId===null||r.contentId===input.contentId));
@@ -67,8 +80,8 @@ export function editorialPreviewIntent(input:{contentId:string;placement:Editori
   const matches=input.pieces.filter(p=>p.id===pieceId);
   const p=matches[0];
   if(matches.length!==1||!p)return blocked("pieza ausente o duplicada");
-  const size=input.device==="desktop"?[970,250]:[640,200];
-  if(p.campaignId!==selected.campaignId||p.device!==input.device||p.format!=="billboard"||p.width!==size[0]||p.height!==size[1]||p.approved!==false)return blocked("pieza incompatible o aprobada");
+  const size=input.placement==="article_sidebar"?[300,250]:input.device==="desktop"?[970,250]:[640,200];
+  if(p.campaignId!==selected.campaignId||p.device!==input.device||p.format!==(input.placement==="article_sidebar"?"rectangle":"billboard")||p.width!==size[0]||p.height!==size[1]||p.approved!==false)return blocked("pieza incompatible o aprobada");
   return {kind:"proposal",assignmentId:selected.id,pieceId,editorial:parsePieceEditorial(p.editorial)};
  }catch{return blocked("datos editoriales inválidos");}
 }
