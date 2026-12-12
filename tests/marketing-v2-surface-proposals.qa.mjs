@@ -1,0 +1,69 @@
+// Actual disposable GoTrue/REST with real private PNGs from the lifecycle fixture.
+import assert from "node:assert/strict";
+import {randomUUID} from "node:crypto";
+import {readFileSync} from "node:fs";
+import {spawnSync} from "node:child_process";
+export async function runSurfaceProposalQA({owner,svc,anon,admin,player,campaign,partner,desktop,mobile,wrongCreative}){
+ assert.equal(process.env.GITHUB_ACTIONS,"true");assert.equal(process.env.QA_SUPABASE_URL,"http://127.0.0.1:54321");assert.equal(process.env.PGHOST,"127.0.0.1");assert.equal(process.env.PGPORT,"55432");
+ const q=x=>"'"+String(x).replaceAll("'","''")+"'";
+ const original=JSON.parse(owner("select to_jsonb(c) from public.marketing_campaigns c where id="+q(campaign)));
+ assert.equal(original.status,"draft");assert.equal(original.revision,1);
+ const gate=owner("select enabled::text from marketing_v2_private.upload_control where singleton");
+ const priorActive=owner("select active::text from public.marketing_partners where id="+q(partner));
+ const stat=()=>owner("select jsonb_build_array((select count(*) from public.marketing_assignments where campaign_id="+q(campaign)+" and content_id is null),(select count(*) from public.marketing_assignments where enabled),(select count(*) from public.marketing_placements where enabled),(select count(*) from public.marketing_market_permissions),(select count(*) from marketing_v2_private.measurement_events))");
+ const before=stat();
+ const generic=JSON.parse(owner("select jsonb_agg(placement_key order by placement_key) from public.marketing_assignments where campaign_id="+q(campaign)+" and content_id is null"));
+ const staticId=randomUUID(),club=randomUUID(),clubReview=randomUUID(),other=randomUUID(),slug="qa-proposal-"+randomUUID();
+ const path="/glosario",clubPath="/clubs/"+slug;
+ const ddl=readFileSync(new URL("./marketing-v2-reviewed-contexts-smoke.sql",import.meta.url),"utf8").split("DO $qa$")[0].replace("BEGIN;","");
+ const ok=r=>{assert.ok(!r.error,r.error?.message);return r.data;};
+ const reject=async(p,code)=>{const r=await p;assert.ok(r.error,"expected rejection");if(code)assert.equal(r.error.code,code,r.error.message);};
+ const read=(client,revision,p=path)=>client.rpc("marketing_read_surface_proposal",{p_campaign:campaign,p_expected_revision:revision,p_path:p});
+ const base={p_campaign:campaign,p_expected_revision:1,p_path:path,p_context_revision:1,p_priority:30,p_desktop:desktop,p_mobile:mobile,p_remove:false,p_reason:"Synthetic explicit assignment",p_confirmed:true};
+ const save=(client,patch={})=>client.rpc("marketing_save_surface_proposal",{...base,...patch});
+ let made=false;
+ try{
+  owner("begin;"+ddl+"insert into public.clubs values("+[q(club),q(slug),"true"].join(",")+");"+
+   "insert into public.marketing_partners(id,slug,name,active) values("+[q(other),q(slug),"'Synthetic other partner'","true"].join(",")+");"+
+   "insert into marketing_v2_private.surface_context_reviews(id,path,family,entity_id,partner_id,editorial_relevant,enabled,evidence_url,reviewed_at,review_due_at) values ("+
+   [q(staticId),q(path),"'education'","null","null","true","true","'https://source.example/review'","now()-interval '1 minute'","now()+interval '1 day'"].join(",")+"),("+
+   [q(clubReview),q(clubPath),"'club'",q(club),q(other),"false","true","'https://source.example/review'","now()-interval '1 minute'","now()+interval '1 day'"].join(",")+");commit");made=true;
+  owner("update marketing_v2_private.upload_control set enabled=false where singleton");
+  await reject(save(admin), "42501");await reject(read(admin,1),"42501");
+  owner("update marketing_v2_private.upload_control set enabled=true where singleton");
+  for(const c of [anon,svc,player]){await reject(save(c));await reject(read(c,1));}
+  assert.equal(ok(await read(admin,1,"/glosario/absent")),null);
+  const empty=ok(await read(admin,1));assert.equal(empty.eligible,true);assert.equal(empty.proposal,null);assert.equal(empty.placement,"education_end");
+  assert.equal(ok(await read(admin,1,clubPath)).eligible,false);
+  for(const patch of [{p_path:clubPath},{p_confirmed:false},{p_reason:" "},{p_priority:101},{p_desktop:mobile},{p_desktop:wrongCreative},{p_path:"/promociones/freeroll-diario"}])await reject(save(admin,patch),"22023");
+  await reject(save(admin,{p_context_revision:2}),"40001");
+  const race=await Promise.all([save(admin),save(admin,{p_reason:"Synthetic concurrent"})]);assert.equal(race.filter(r=>!r.error).length,1);assert.equal(race.find(r=>r.error)?.error.code,"40001");
+  const first=ok(race.find(r=>!r.error));assert.equal(first.revision,2);
+  const got=ok(await read(admin,2));assert.deepEqual(got.proposal,{id:first.assignmentId,priority:30,desktop,mobile,contextRevision:1});
+  assert.equal(owner("select (not enabled and explicit_device_selection and content_id="+q(staticId)+" and category is null)::text from public.marketing_assignments where id="+q(first.assignmentId)),"true");
+  assert.equal(owner("select context_id::text||':'||context_revision from marketing_v2_private.surface_assignment_reviews where assignment_id="+q(first.assignmentId)),staticId+":1");
+  // Saving general metadata must retain the exact proposal rather than dropping or replacing it.
+  const payload={title:original.title,partner:"wptglobal",summary:original.summary??"",sourceUrl:original.source_url??"",destinationUrl:original.destination_url??"",startsAt:new Date(original.starts_at).toISOString(),endsAt:new Date(original.ends_at).toISOString(),reviewDueAt:new Date(original.review_due_at).toISOString(),placements:generic};
+  const meta=ok(await admin.rpc("marketing_save_advanced_draft",{p_id:campaign,p_expected_revision:2,p_payload:payload}));assert.equal(meta.revision,3);
+  assert.deepEqual(ok(await read(admin,3)).proposal,got.proposal);
+  owner("update marketing_v2_private.surface_context_reviews set revision=2 where id="+q(staticId));
+  await reject(save(admin,{p_expected_revision:3}),"40001");
+  const stale=ok(await read(admin,3));assert.equal(stale.contextRevision,2);assert.equal(stale.proposal.contextRevision,1);
+  const revised=ok(await save(admin,{p_expected_revision:3,p_context_revision:2,p_desktop:null}));assert.equal(revised.assignmentId,first.assignmentId);assert.equal(revised.revision,4);
+  assert.equal(ok(await read(admin,4)).proposal.desktop,null);assert.equal(ok(await read(admin,4)).proposal.mobile,mobile);
+  owner("update marketing_v2_private.surface_context_reviews set enabled=false,revision=3 where id="+q(staticId));
+  assert.equal(ok(await read(admin,4)).eligible,false);
+  await reject(save(admin,{p_expected_revision:4,p_context_revision:3}),"22023");
+  const removed=ok(await save(admin,{p_expected_revision:4,p_context_revision:3,p_remove:true,p_desktop:null,p_mobile:null}));assert.equal(removed.revision,5);assert.equal(removed.removed,true);
+  assert.equal(ok(await read(admin,5)).proposal,null);
+  assert.equal(owner("select count(*) from marketing_v2_private.surface_assignment_reviews where context_id="+q(staticId)),"0");
+  assert.equal(stat(),before,"no publication, generic selection, market or event effects");
+  assert.equal(owner("select count(*) from public.marketing_change_log where entity_id="+q(campaign)+" and action in ('draft_context_saved','draft_context_removed')"),"3");
+  const blocked=spawnSync("psql",["-X","-v","ON_ERROR_STOP=1","-f","docs/marketing-v2-surface-proposals-rollback.NO-GO.sql"],{encoding:"utf8"});assert.notEqual(blocked.status,0);assert.match(blocked.stderr,/Context proposal history exists/);
+  console.log("PASS: real private reviewed proposal, exact compact PC/mobile, role and OFF, CAS campaign/context, metadata preservation, revocation/removal, audit and rollback history guard");
+ }finally{
+  // Restore ONLY synthetic fixture rows before the independent original lifecycle test.
+  if(made)owner("begin;delete from public.marketing_assignments where campaign_id="+q(campaign)+" and content_id="+q(staticId)+";delete from marketing_v2_private.surface_context_reviews where id in ("+[staticId,clubReview].map(q).join(",")+");delete from public.marketing_partners where id="+q(other)+";drop table public.academy_lessons,public.academy_modules,public.glossary_terms,public.tournaments,public.leagues,public.clubs;delete from public.marketing_change_log where entity_id="+q(campaign)+" and action in ('draft_context_saved','draft_context_removed','draft_updated');update public.marketing_campaigns set revision="+original.revision+",updated_at="+q(original.updated_at)+" where id="+q(campaign)+";commit");
+  owner("update marketing_v2_private.upload_control set enabled="+gate+" where singleton;update public.marketing_partners set active="+priorActive+" where id="+q(partner));
+ }
+}

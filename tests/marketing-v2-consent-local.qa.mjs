@@ -11,6 +11,7 @@ import {boundedRead} from "../scripts/marketing-v2-local/bounded-read.mjs";
 import {runProjectionBrowserQA} from "./marketing-v2-page-browser.qa.mjs";
 import {runListSurfacePublisherQA} from "./marketing-v2-list-surfaces.qa.mjs";
 import {runReviewedPublisherQA} from "./marketing-v2-reviewed-publisher.qa.mjs";
+import {runSurfaceProposalQA} from "./marketing-v2-surface-proposals.qa.mjs";
 assert.equal(process.env.GITHUB_ACTIONS,"true");
 assert.equal(process.env.QA_SUPABASE_URL,"http://127.0.0.1:54321");
 assert.equal(process.env.PGHOST,"127.0.0.1");assert.equal(process.env.PGPORT,"55432");assert.equal(process.env.PGDATABASE,"postgres");
@@ -673,6 +674,7 @@ try{
    for(const [id,slug,body] of [[sidebarArticle,"qa-sidebar",longBody],[sidebarShort,"qa-sidebar-short","[]"],[sidebarOther,"qa-sidebar-exclusive",longBody]])owner("insert into public.blog_posts(id,slug,title,category,published,body) values("+[q(id),q(slug),"'Synthetic sidebar article'","'Noticias'","true",q(body)].join(",")+")");
    owner("insert into marketing_v2_private.article_editorial_rules(article_id,partner_id,revision) values("+q(sidebarOther)+","+q(wpt.id)+",1)");
    owner("insert into public.marketing_assignments(campaign_id,placement_key,explicit_device_selection,desktop_creative_id) values("+q(cid)+",'article_sidebar',true,"+q(sidebarId)+")");
+   await runSurfaceProposalQA({owner,svc,anon,admin:admin.client,player:player.client,campaign:cid,partner:testPartner,desktop:kid,mobile:mobileCompactId,wrongCreative:cardId});
    const proposal={p_campaign:cid,p_expected_revision:1,p_article:sidebarArticle,p_placement:"article_sidebar",p_priority:50,p_desktop:sidebarId,p_mobile:null,p_remove:false};
    // Exercise the actual disabled gate first, then isolate each authorization/validation check.
    owner("update marketing_v2_private.upload_control set enabled=false where singleton");
