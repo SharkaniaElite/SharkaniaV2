@@ -47,7 +47,7 @@ const publisherPiece=(path,device)=>{
  if(!placement||placement==="article_sidebar"&&device!=="desktop")return null;
  const id=uuid(10+Object.keys(publisherSlots).indexOf(path)*2+(device==="mobile"?1:0));
  const [width,height]=placement==="article_sidebar"?[300,250]:placement==="news_directory"?[720,405]:device==="mobile"?[320,100]:[728,90];
- return {placement,campaignId:uuid(1),partnerId:uuid(2),creativeId:id,title:"QA publisher "+placement,disclosure:"Synthetic full affiliate disclosure",image:{src:"/api/marketing-v2/asset/"+id+"?"+new URLSearchParams({path,device}),width,height,alt:"QA "+placement+" "+device},commercial:{destinationUrl:"https://fixture.invalid/affiliate",sourceUrl:"https://fixture.invalid/terms",description:"Synthetic publisher only",customText:"",customCode:""}};
+ return {placement,campaignId:uuid(1),partnerId:uuid(2),creativeId:id,title:"QA publisher "+placement,disclosure:"Synthetic full affiliate disclosure",image:{src:"/api/marketing-v2/asset/"+id+"?"+new URLSearchParams({path,device}),width,height,alt:"QA "+path+" "+device},commercial:{destinationUrl:"https://fixture.invalid/affiliate",sourceUrl:"https://fixture.invalid/terms",description:"Synthetic publisher only",customText:"",customCode:""}};
 };
 function png(width,height){
  const chunk=(type,data)=>{
@@ -285,9 +285,9 @@ try{
  const ad="[data-marketing-v2-slot]";
  const loaded=async(path,device)=>{
   const piece=publisherPiece(path,device),sel=ad+"["+ "data-marketing-v2-slot="+JSON.stringify(piece.placement)+"]";
-  await eventually(()=>evaluate("(()=>{const f=document.querySelector("+JSON.stringify(sel)+"),i=f?.querySelector('img');return !!i&&i.complete&&i.naturalWidth==="+piece.image.width+"&&i.naturalHeight==="+piece.image.height+"&&i.getBoundingClientRect().width>0&&f.querySelector('a[data-marketing-v2-banner-link]')?.href==='https://fixture.invalid/affiliate'&&f.textContent.includes('Synthetic full affiliate disclosure');})()"),"real App publisher "+path+" "+device);
+  await eventually(async()=>publisherRequests.some(r=>r.scope===path&&r.device===device&&r.route==="/api/marketing-v2/asset/"+piece.creativeId)&&await evaluate("(()=>{const f=document.querySelector("+JSON.stringify(sel)+"),i=f?.querySelector('img');return location.pathname==="+JSON.stringify(path)+"&&!!i&&i.alt==="+JSON.stringify(piece.image.alt)+"&&i.complete&&i.naturalWidth==="+piece.image.width+"&&i.naturalHeight==="+piece.image.height+"&&i.getBoundingClientRect().width>0&&f.querySelector('a[data-marketing-v2-banner-link]')?.href==='https://fixture.invalid/affiliate'&&f.textContent.includes('Synthetic full affiliate disclosure');})()"),"real App publisher "+path+" "+device);
   assert.equal(await count(ad),1);assert.equal(await count(anyAd),0);
-  assert.ok(publisherRequests.some(r=>r.scope===path&&r.device===device&&r.route==="/api/marketing-v2/asset/"+piece.creativeId));
+  assert.ok(publisherRequests.some(r=>r.scope===path&&r.device===device&&r.route==="/api/marketing-v2/asset/"+piece.creativeId),path+" "+device+" exact asset");
  };
  for(const device of ["desktop","mobile"]){
   stage="publisher "+device;

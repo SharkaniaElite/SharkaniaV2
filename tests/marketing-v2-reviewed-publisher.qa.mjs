@@ -2,8 +2,9 @@
 import assert from "node:assert/strict";
 import {randomUUID,createHash} from "node:crypto";
 import {readFileSync} from "node:fs";
-import {spawnSync} from "node:child_process";
-export async function runReviewedPublisherQA({owner,svc,anon,player,identity,campaign,partner,desktop,mobile,wrongCreative}){
+import {spawn,spawnSync} from "node:child_process";
+import {runListSurfacePublisherQA} from "./marketing-v2-list-surfaces.qa.mjs";
+export async function runReviewedPublisherQA({owner,svc,anon,player,identity,anonKey,serviceKey,campaign,partner,desktop,mobile,wrongCreative}){
  assert.equal(process.env.GITHUB_ACTIONS,"true");assert.equal(process.env.QA_SUPABASE_URL,"http://127.0.0.1:54321");
  assert.equal(process.env.PGHOST,"127.0.0.1");assert.equal(process.env.PGPORT,"55432");
  const q=x=>"'"+String(x).replaceAll("'","''")+"'";
@@ -178,4 +179,65 @@ export async function runReviewedPublisherQA({owner,svc,anon,player,identity,cam
  }
  console.log("PASS: five reviewed families and static education, exact PC/mobile assignment and private proof, no generic fallback, context revision, exclusive parent, OFF and service-only REST");
  console.log("PASS: persistent exact reviewed assignment binding, unbound/stale highest intent denied, education UUID alias denied");
+ // Commit ONLY disposable fixture rows so separate real REST/Storage connections
+ // can see the contexts. The earlier transaction remains unchanged and rolled back.
+ const slotKeys="('tournament_info','club_info','league_info','education_end','promotion_detail')";
+ const savedSlots=JSON.parse(owner("select jsonb_agg(to_jsonb(p) order by key) from public.marketing_placements p where key in "+slotKeys));
+ assert.equal(savedSlots.length,5);
+ const fixtureCases=cases.filter(([,path])=>path!=="/glosario");
+ const bindings=cases.map(([,p,slot,id])=>"insert into marketing_v2_private.surface_assignment_reviews(assignment_id,context_id,context_revision) select a.id,r.id,r.revision from public.marketing_assignments a cross join marketing_v2_private.surface_context_reviews r where a.campaign_id="+q(campaign)+" and a.placement_key="+q(slot)+" and a.content_id="+q(id)+" and r.path="+q(p)+";").join("");
+ const httpCases=fixtureCases.flatMap(([family,path,placement])=>["desktop","mobile"].map(device=>({family,path,placement,device,id:device==="desktop"?desktop:mobile,width:device==="desktop"?728:320,height:device==="desktop"?90:100,destination:"https://affiliate.example/piece"+(device==="mobile"?"-mobile":"")})));
+ const paths=cases.map(([,p])=>q(p)).join(",");
+ let committed=false;
+ try{
+  owner(setup+cases.map(([,p,slot,id])=>insertAssignment(slot,id)).join("")+bindings+"COMMIT;");committed=true;
+  // Positive baseline, then independent connection holds a conflicting table
+  // lock without any data change. NOWAIT helper must fail closed and recover.
+  const target=httpCases[0],lockCall="marketing_v2_private.lock_reviewed_measurement_context("+[q(target.path),q(target.placement),1].join(",")+")";
+  assert.equal(owner("select ("+lockCall+" is not null)::text"),"true");
+  for(const table of ["marketing_v2_private.surface_context_reviews","public.tournaments","public.marketing_assignments","marketing_v2_private.surface_assignment_reviews"]){
+   const child=spawn("psql",["-X","-qAt","-v","ON_ERROR_STOP=1","-f","-"],{stdio:["pipe","pipe","pipe"]});
+   let timer;
+   const closed=new Promise(resolve=>child.once("close",resolve));
+   try{
+    await new Promise((resolve,reject)=>{
+     let buffer="";
+     timer=setTimeout(()=>reject(Error("lock fixture readiness timeout "+table)),10000);
+     child.once("error",reject);child.once("exit",code=>reject(Error("lock fixture exited "+code)));
+     child.stdout.on("data",data=>{buffer+=data.toString();if(buffer.includes("qa-lock-held"))resolve();});
+     child.stdin.write("BEGIN; LOCK TABLE "+table+" IN ROW EXCLUSIVE MODE; SELECT 'qa-lock-held';\n");
+    });
+    assert.equal(owner("select ("+lockCall+" is null)::text"),"true",table+" NOWAIT");
+   }finally{
+    clearTimeout(timer);child.stdin.end("ROLLBACK;\n");
+    const killer=setTimeout(()=>child.kill("SIGKILL"),5000);
+    try{assert.equal(await closed,0,"lock fixture cleanup");}finally{clearTimeout(killer);}
+   }
+   assert.equal(owner("select ("+lockCall+" is not null)::text"),"true",table+" restored");
+  }
+  console.log("PASS: reviewed registry, entity, assignment and binding lock contention denies without waiting; baseline restored");
+  await runListSurfacePublisherQA({owner,svc,identity,anonKey,serviceKey,campaignId:campaign,cases:httpCases,reviewed:true,deniedPaths:["/tournament/missing","/clubs/missing","/leagues/missing","/glosario/missing","/promociones/missing","/promociones/freeroll-diario","/promociones/coinpoker","/ignition"],verifyContext:async request=>{
+   for(const c of httpCases.filter(c=>c.device==="desktop")){
+    const where=" where path="+q(c.path);
+    const saved=JSON.parse(owner("select to_jsonb(r) from marketing_v2_private.surface_context_reviews r"+where));
+    try{
+     for(const patch of ["enabled=false","review_due_at=reviewed_at+interval '1 second'","revision=revision+1"]){
+      owner("update marketing_v2_private.surface_context_reviews set "+patch+where);
+      for(const guest of [false,true]){
+       assert.equal((await request({...c,guest})).status,404,c.path+" "+patch);
+       assert.equal((await request({...c,guest,route:"asset/"+c.id})).status,404,c.path+" "+patch+" asset");
+      }
+      owner("update marketing_v2_private.surface_context_reviews set enabled="+saved.enabled+",review_due_at="+q(saved.review_due_at)+",revision="+saved.revision+where);
+     }
+     for(const guest of [false,true]){
+      const response=await request({...c,guest,headers:{"x-sharkania-renewal":"1"}});assert.equal(response.status,200,c.path+" restored");
+      assert.equal((await response.json()).pieces[0]?.creativeId,c.id);
+     }
+    }finally{owner("update marketing_v2_private.surface_context_reviews set enabled="+saved.enabled+",review_due_at="+q(saved.review_due_at)+",revision="+saved.revision+where);}
+   }
+   console.log("PASS: real signed reviewed page and private asset deny revoked, expired and stale bindings for all five families, then restore");
+  }});
+ }finally{
+  if(committed)owner("BEGIN; delete from public.marketing_assignments where campaign_id="+q(campaign)+" and placement_key in "+slotKeys+" and content_id in ("+cases.map(([,p,slot,id])=>q(id)).join(",")+"); delete from marketing_v2_private.surface_context_reviews where path in ("+paths+"); delete from marketing_v2_private.article_editorial_rules where article_id="+q(promo)+"; delete from public.blog_posts where id="+q(promo)+"; delete from public.marketing_partners where id="+q(other)+"; drop table public.academy_lessons,public.academy_modules,public.glossary_terms,public.tournaments,public.leagues,public.clubs; "+savedSlots.map(p=>"update public.marketing_placements set enabled="+p.enabled+",revision="+p.revision+" where key="+q(p.key)+";").join("")+" COMMIT;");
+ }
 }

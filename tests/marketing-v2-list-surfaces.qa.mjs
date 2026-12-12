@@ -5,7 +5,7 @@ import {build} from "esbuild";
 import {fileURLToPath} from "node:url";
 import {runProjectionBrowserQA} from "./marketing-v2-page-browser.qa.mjs";
 
-export async function runListSurfacePublisherQA({owner,svc,identity,anonKey,serviceKey,campaignId,cases,deniedPaths=[]}){
+export async function runListSurfacePublisherQA({owner,svc,identity,anonKey,serviceKey,campaignId,cases,deniedPaths=[],reviewed=false,verifyContext}){
  assert.equal(process.env.GITHUB_ACTIONS,"true");
  assert.equal(process.env.QA_SUPABASE_URL,"http://127.0.0.1:54321");
  assert.equal(process.env.PGHOST,"127.0.0.1");assert.equal(process.env.PGPORT,"55432");
@@ -26,7 +26,7 @@ export async function runListSurfacePublisherQA({owner,svc,identity,anonKey,serv
  let live=true;
  const actualEdge=createPublisherEdgeHandler({url:host,anonKey,serviceKey,relaySecret:secret,enabled:()=>live,contextualEnabled:()=>true,guestMeasurementEnabled:()=>true},async(input,init)=>{
   const u=new URL(input);assert.equal(u.origin,host);
-  assert.match(u.pathname,/^\/(?:auth\/v1\/user|rest\/v1\/rpc\/marketing_(?:read_(?:consent|publisher_content|publisher_snapshot|declared_asset_proof)|issue_publisher_measurement|record_publisher_measurement|issue_guest_measurement|record_guest_measurement|withdraw_guest_measurement)|storage\/v1\/object\/authenticated\/marketing-v2-drafts\/[a-f0-9-]{36}\/[a-f0-9-]{36}\.png)$/);
+  assert.match(u.pathname,/^\/(?:auth\/v1\/user|rest\/v1\/rpc\/marketing_(?:read_(?:consent|publisher_content|publisher_snapshot|declared_asset_proof|reviewed_publisher_snapshot|reviewed_publisher_proof)|issue_publisher_measurement|record_publisher_measurement|issue_guest_measurement|record_guest_measurement|withdraw_guest_measurement)|storage\/v1\/object\/authenticated\/marketing-v2-drafts\/[a-f0-9-]{36}\/[a-f0-9-]{36}\.png)$/);
   return fetch(local+u.pathname,init);
  });
  const relay=async(input,init)=>{
@@ -58,10 +58,11 @@ export async function runListSurfacePublisherQA({owner,svc,identity,anonKey,serv
    assert.ok(ok(await actor.client.rpc("marketing_grant_consent",{p_purpose:purpose,p_version:p.version,p_notice_sha256:p.noticeSha256,p_expected:p.prepareNonce})));
   }
   owner("update marketing_v2_private.measurement_storage_control set enabled=true,retain_seconds=600 where singleton; update marketing_v2_private.guest_measurement_policy set enabled=true where singleton");
+  assert.equal(owner("select count(*) from marketing_v2_private.measurement_events where campaign_id="+q(campaignId)),"0","isolated empty campaign baseline");
   for(const guest of [false,true])for(const c of cases){
    const response=await request({...c,guest,headers:{"x-sharkania-renewal":"1"}});assert.equal(response.status,200,c.path+" "+c.device);
    const dto=await response.json();assert.equal(dto.pieces.length,1);
-   const p=dto.pieces[0];assert.equal(p.campaignId,campaignId);assert.equal(p.creativeId,c.id);assert.equal(p.placement,c.placement);assert.equal(p.commercial.destinationUrl,c.destination);assert.equal(p.image.width,c.width);assert.equal(p.image.height,c.height);assert.equal(p.measurement,undefined);
+   const p=dto.pieces[0];assert.equal(p.campaignId,campaignId);assert.equal(p.creativeId,c.id);assert.equal(p.placement,c.placement);assert.equal(p.commercial.destinationUrl,c.destination);assert.equal(p.image.width,c.width);assert.equal(p.image.height,c.height);assert.equal(p.measurement,undefined);assert.equal(p.contextRevision,undefined);assert.equal(p.telemetry,undefined);
    const asset=await request({...c,guest,route:"asset/"+c.id});assert.equal(asset.status,200);assert.equal(asset.headers.get("content-type"),"image/png");
    assert.equal(createHash("sha256").update(Buffer.from(await asset.arrayBuffer())).digest("hex"),owner("select checksum from public.marketing_creatives where id="+q(c.id)));
    assert.equal((await request({...c,guest,route:"asset/"+c.id,device:c.device==="desktop"?"mobile":"desktop"})).status,404);
@@ -70,10 +71,11 @@ export async function runListSurfacePublisherQA({owner,svc,identity,anonKey,serv
    assert.equal((await request({...c,guest,path:"/blog"})).status,404);
   }
   for(const guest of [false,true])for(const path of deniedPaths){
-   const sidebar=cases.find(c=>c.placement==="article_sidebar");assert.ok(sidebar);
+   const sidebar=reviewed?cases[0]:cases.find(c=>c.placement==="article_sidebar");assert.ok(sidebar);
    assert.equal((await request({...sidebar,path,guest})).status,404);
    assert.equal((await request({...sidebar,path,guest,route:"asset/"+sidebar.id})).status,404);
   }
+  if(verifyContext)await verifyContext(request);
   live=false;for(const guest of [false,true])assert.equal((await request({...cases[0],guest})).status,404);live=true;
   console.log("PASS: list Pages/Edge signed reads, exact private PC/mobile PNG, destination, country/device/path and OFF denials");
   for(const guest of [false,true]){
@@ -88,7 +90,7 @@ export async function runListSurfacePublisherQA({owner,svc,identity,anonKey,serv
   }
   for(const guest of [false,true])for(const c of cases)assert.deepEqual(events(c,guest),["partner_promotion_impression","partner_promotion_click"]);
   assert.equal(owner("select count(*) from marketing_v2_private.measurement_events where campaign_id="+q(campaignId)),String(cases.length*4));
-  console.log("PASS: all list surfaces exact family/device durable Auth and voluntary guest measurements");
+  console.log(reviewed?"PASS: all five reviewed surfaces signed Pages/Edge, private PNG, exact family/device durable Auth and voluntary guest measurements (20 browser cases, 40 events)":"PASS: all list surfaces exact family/device durable Auth and voluntary guest measurements");
  }finally{
   // Only synthetic campaign/admissions created by this helper. Restore local controls.
   const guestIds=[...guestCaps].map(c=>owner("select id from marketing_v2_private.guest_measurement_admissions where capability_sha256=encode(sha256(convert_to("+q(c)+",'UTF8')),'hex')")).filter(Boolean);

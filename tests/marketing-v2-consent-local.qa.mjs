@@ -708,7 +708,7 @@ try{
    owner("update marketing_v2_private.publication_control set enabled=true,emergency_off=false");
    const snap=ok(await svc.rpc("marketing_read_publisher_snapshot",snapArgs));
    assert.ok(snap.assignments.some(a=>a.campaignId===cid&&a.creativeId===kid),"approved exact piece selected");
-   await runReviewedPublisherQA({owner,svc,anon,player:player.client,identity,campaign:cid,partner:testPartner,desktop:kid,mobile:mobileCompactId,wrongCreative:cardId});
+   await runReviewedPublisherQA({owner,svc,anon,player:player.client,identity,anonKey,serviceKey,campaign:cid,partner:testPartner,desktop:kid,mobile:mobileCompactId,wrongCreative:cardId});
    for(const [place,piece,family,path,dest] of [["ranking_info",kid,"ranking","/ranking","https://affiliate.example/piece"],["calendar_info",kid,"calendar","/calendar","https://affiliate.example/piece"],["news_directory",cardId,"news_index","/noticias","https://affiliate.example/card"]]){
     const a={...snapArgs,p_placements:[place]},result=ok(await svc.rpc("marketing_read_publisher_snapshot",a));
     assert.ok(result.assignments.some(x=>x.campaignId===cid&&x.creativeId===piece&&x.placement===place));
