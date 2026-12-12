@@ -1,3 +1,4 @@
+import { MarketingV2ReviewedSlot } from "../components/marketing/marketing-v2-reviewed-slot";
 // src/pages/tournament-detail.tsx
 import { useParams, Link } from "react-router-dom";
 import { useEffect, useState } from "react";
@@ -58,16 +59,20 @@ export function TournamentDetailPage() {
   const [tournament, setTournament] = useState<any>(null);
   const [results, setResults] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [resolvedIdentifier,setResolvedIdentifier]=useState<string|null>(null);
 
   // 🛡️ LLAMADA CORRECTA DEL HOOK (Antes de cualquier return)
   const { timeStr, isExpired } = useTournamentStatus(tournament);
 
   useEffect(() => {
+    setResolvedIdentifier(null);
     if (!identifier) return;
+    let active=true;
 
     // 1. Primero buscamos el torneo por su SLUG
     getTournamentBySlug(identifier)
       .then((tData) => {
+        if(!active)return;
         if (!tData) {
           setLoading(false);
           return;
@@ -76,14 +81,18 @@ export function TournamentDetailPage() {
         
         // 2. UNA VEZ CARGADO EL TORNEO, usamos su ID real (UUID) para buscar los resultados
         return getTournamentResults(tData.id).then((rData) => {
+          if(!active)return;
           setResults(rData);
+          setResolvedIdentifier(identifier);
           setLoading(false);
         });
       })
       .catch((err) => {
+        if(!active)return;
         console.error("Error al cargar el torneo:", err);
         setLoading(false);
       });
+    return ()=>{active=false;};
   }, [identifier]);
 
   if (loading) {
@@ -339,6 +348,7 @@ export function TournamentDetailPage() {
             </div>
           )}
         </div>
+          <MarketingV2ReviewedSlot placement="tournament_info" canonicalPath={`/tournament/${tournament.slug}`} ready={resolvedIdentifier===identifier&&identifier===tournament.slug&&["scheduled","live","late_registration","completed"].includes(tournament.status)} />
       </div>
     </PageShell>
   );

@@ -1,6 +1,6 @@
 import {resolveMarketingPage} from "./core";
 import type {Input,Context,Device,Family,PlacementKey} from "./core";
-import {classifyMarketingPath} from "./page-routes";
+import {classifyMarketingPath,reviewedPublisherPlacement} from "./page-routes";
 
 /** Not an HTTP handler. All providers must be implemented by trusted SERVER code.
  * This candidate is exclusively for isolated fixtures. No browser credentials or claims,
@@ -29,8 +29,7 @@ const reviewedFamilies=new Set<Family>(["tournament","club","league","education"
 const uuid=(v:unknown):v is string=>typeof v==="string"&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(v);
 const revision=(v:unknown):v is number=>typeof v==="number"&&Number.isInteger(v)&&v>=1&&v<=2147483647;
 const record=(v:unknown):v is Record<string,unknown>=>typeof v==="object"&&v!==null&&!Array.isArray(v);
-const excludedReviewed=new Set(["/ignition","/como-jugar-en-clubgg","/tutorial-ignition","/tutorial-coinpoker","/promociones/ignition-bonus","/promociones/coinpoker","/promociones/freeroll-diario"]);
-function reviewedRoute(path:string){const r=classifyMarketingPath(path);return reviewedFamilies.has(r.family)&&r.contentRequired&&r.placements.length===1&&!excludedReviewed.has(path)?r:null;}
+function reviewedRoute(path:string){return reviewedPublisherPlacement(path)!==null?classifyMarketingPath(path):null;}
 // Postgres JSON timestamptz uses explicit UTC offset and up to six fractional
 // digits. Floor sub-millisecond precision; never extend the authorization.
 function reviewInstant(v:unknown):number|null{

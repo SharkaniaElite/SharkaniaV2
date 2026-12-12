@@ -56,8 +56,9 @@ BEGIN
   IF p_path !~ '^/tournament/[a-z0-9]+(-[a-z0-9]+)*$' THEN RETURN NULL; END IF;
   SELECT count(*) INTO v_count FROM public.tournaments WHERE slug=v_slug;
   IF v_count<>1 THEN RETURN NULL; END IF;
-  SELECT t.id INTO v_id FROM public.tournaments t JOIN public.clubs c ON c.id=t.club_id AND c.is_approved
-  WHERE t.slug=v_slug AND t.status::text IN ('scheduled','live','late_registration','completed');
+  SELECT t.id,CASE WHEN t.results_uploaded IS TRUE THEN r.review_due_at ELSE least(r.review_due_at,t.start_datetime+interval '168 hours') END INTO v_id,r.review_due_at FROM public.tournaments t JOIN public.clubs c ON c.id=t.club_id AND c.is_approved
+  WHERE t.slug=v_slug AND t.status::text IN ('scheduled','live','late_registration','completed')
+  AND (t.results_uploaded IS TRUE OR t.start_datetime>statement_timestamp()-interval '168 hours');
   IF NOT FOUND THEN RETURN NULL; END IF;
   -- An existing exclusive parent review must not be contradicted, even if expired or disabled.
   IF EXISTS(SELECT 1 FROM public.tournaments t JOIN marketing_v2_private.surface_context_reviews parent

@@ -1,3 +1,4 @@
+import { MarketingV2ReviewedSlot } from "../components/marketing/marketing-v2-reviewed-slot";
 // src/pages/league-detail.tsx
 import { useState, useEffect } from "react";
 import { useParams, Link } from "react-router-dom";
@@ -352,6 +353,7 @@ export function LeagueDetailPage() {
               </div>
             </div>
           )}
+          <MarketingV2ReviewedSlot placement="league_info" canonicalPath={`/leagues/${league.slug}`} ready={leagueSlug===league.slug&&["upcoming","active","finished"].includes(league.status)} />
         </div>
       </div>
 

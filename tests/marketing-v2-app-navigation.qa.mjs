@@ -20,7 +20,28 @@ const publisherRequests=[];
 const cache="private, no-store, max-age=0";
 const publisherHeaders=[{name:"Cache-Control",value:cache},{name:"Cross-Origin-Resource-Policy",value:"same-origin"}];
 const uuid=n=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
-const publisherSlots={"/ranking":"ranking_info","/calendar":"calendar_info","/noticias":"news_directory","/noticias/qa-ordinary":"article_sidebar"};
+const reviewedPages=[
+ ["/tournament/qa-reviewed","QA TORNEO","tournament_info"],
+ ["/clubs/qa-reviewed","QA CLUB","club_info"],
+ ["/leagues/qa-reviewed","QA LIGA","league_info"],
+ ["/glosario","QA TERMINO","education_end"],
+ ["/glosario/qa-term","QA TERMINO","education_end"],
+ ["/academia","QA MODULO LIBRE","education_end"],
+ ["/academia/fundamentos","QA MODULO LIBRE","education_end"],
+ ["/academia/fundamentos/qa-lesson","QA LECCION","education_end"],
+ ["/sistema-elo","SISTEMA ELO","education_end"],
+ ["/promociones/qa-promotion","QA PROMOCION VIGENTE","promotion_detail"]
+];
+const publisherSlots={"/ranking":"ranking_info","/calendar":"calendar_info","/noticias":"news_directory","/noticias/qa-ordinary":"article_sidebar",...Object.fromEntries(reviewedPages.map(([path,,slot])=>[path,slot]))};
+let readinessProbe=null;
+const reviewClub={id:uuid(100),slug:"qa-reviewed",name:"QA CLUB",description:"Fixture",country_code:"CL",is_approved:true,club_rooms:[]};
+const reviewLeague={id:uuid(101),slug:"qa-reviewed",name:"QA LIGA",description:"Fixture",status:"active",start_date:"2000-01-01",end_date:"2099-12-31",league_clubs:[],league_rooms:[]};
+const reviewTournament={id:uuid(102),slug:"qa-reviewed",name:"QA TORNEO",club_id:reviewClub.id,league_id:null,room_id:null,status:"scheduled",start_datetime:new Date(Date.now()+86400000).toISOString(),results_uploaded:false,buy_in:0,game_type:"NLH",tournament_type:"MTT"};
+const term={id:uuid(103),slug:"qa-term",term:"QA TERMINO",category:"estrategia",short_definition:"Definición sintética",full_definition:"Contenido educativo sintético",related_terms:[],related_links:[],is_active:true,sort_order:1};
+const moduleFixture={id:uuid(104),level:"fundamentos",sort_order:1,title:"QA MODULO LIBRE",subtitle:null,description:"Contenido sintético",icon:"📖",price_coins:0,total_lessons:1,estimated_minutes:3,is_active:true,unlock_message:null};
+const paidModule={...moduleFixture,id:uuid(105),level:"pensamiento",title:"QA MODULO PAGO",price_coins:10};
+const lesson={id:uuid(106),module_id:moduleFixture.id,slug:"qa-lesson",title:"QA LECCION",sort_order:1,subtitle:null,estimated_minutes:3,xp_reward:0,coins_reward:0,body:[{type:"text",content:"Lección sintética"}],quiz:[],action_challenge:null,glossary_terms:[],is_active:true};
+const reviewedFixtures={clubs:[reviewClub,{...reviewClub,id:uuid(107),slug:"qa-unapproved",name:"QA CLUB NO APROBADO",is_approved:false}],leagues:[reviewLeague],tournaments:[reviewTournament],glossary_terms:[term],academy_modules:[moduleFixture,paidModule],academy_lessons:[lesson]};
 const publisherPiece=(path,device)=>{
  const placement=publisherSlots[path];
  if(!placement||placement==="article_sidebar"&&device!=="desktop")return null;
@@ -115,6 +136,21 @@ async function intercept(event){
    else if(key==="eq.latin_club_stats")result=[{value:{bbjClp:100,lastUpdate:"QA"}}];
   }else if(table==="blog_posts"){
    result=posts.filter(p=>(!params.get("slug")||params.get("slug")==="eq."+p.slug)&&(!params.get("category")||params.get("category")==="eq."+p.category));
+  }else if(publisher&&Object.hasOwn(reviewedFixtures,table)){
+   result=reviewedFixtures[table].filter(row=>{
+    for(const [key,value] of params){
+     if(value.startsWith("eq.")&&Object.hasOwn(row,key)&&String(row[key])!==value.slice(3))return false;
+     if(value.startsWith("in.(")&&Object.hasOwn(row,key)&&!value.slice(4,-1).split(",").includes(String(row[key])))return false;
+    }
+    return true;
+   });
+   if((table==="tournaments"||table==="leagues"||table==="clubs")&&!params.has("slug")&&!params.has("id"))result=[];
+   if(single&&!result.length)return fulfill(id,JSON.stringify({code:"PGRST116",message:"Synthetic missing row"}),jsonHeaders,406);
+   if(readinessProbe&&table==="tournaments"&&params.get("slug")==="eq.qa-reviewed"){
+    await sleep(350);
+    assert.ok(!publisherRequests.slice(readinessProbe.before).some(r=>r.scope===readinessProbe.path),"reviewed request before content resolved");
+    readinessProbe.checked=true;
+   }
   }
   if(table.startsWith("rpc/"))result=null;
   return fulfill(id,JSON.stringify(single&&Array.isArray(result)?result[0]??null:result));
@@ -275,7 +311,20 @@ try{
   await route("/noticias/"+exclusive.slug,"QA ARTICULO EXCLUSIVO");
   assert.equal(await count(ad),0);
   assert.ok(await evaluate("getComputedStyle(document.querySelector('.shark-article-ad-sidebar')).display==='none'&&getComputedStyle(document.querySelector('.blog-grid')).display!=='grid'"));
+  for(const [path,marker,slot] of reviewedPages){
+   stage="reviewed App "+path+" "+device;
+   if(slot==="tournament_info")readinessProbe={before:publisherRequests.length,path,checked:false};
+   await route(path,marker);await loaded(path,device);
+   if(readinessProbe){assert.equal(readinessProbe.checked,true);readinessProbe=null;}
+   await shot("app-reviewed-"+path.slice(1).replaceAll("/","-")+"-"+device);
+  }
+  for(const [path,marker] of [["/academia/pensamiento","QA MODULO PAGO"],["/academia/pensamiento/qa-lesson","QA LECCION"],["/clubs/qa-unapproved","QA CLUB NO APROBADO"],["/clubs/qa-missing","Club no encontrado"],["/tournament/"+reviewTournament.id,"QA TORNEO"]]){
+   const before=publisherRequests.length;await route(path,marker);await sleep(350);
+   assert.equal(await count(ad),0,path);
+   assert.ok(!publisherRequests.slice(before).some(r=>r.scope===path),"unready/alias route requested "+path);
+  }
  }
+ console.log("PASS: actual App reviewed ten routes PC/mobile, canonical loaded readiness, paid/wrong module, unapproved/missing club and UUID alias deny, synthetic HTTP only");
  assert.ok(publisherRequests.every(r=>r.method==="GET"),"no event writes in actual App fixture");
  assert.ok(!publisherRequests.some(r=>r.scope==="/noticias/qa-ordinary"&&r.device==="mobile"&&r.route.startsWith("/api/marketing-v2/asset/")),"no mobile sidebar asset");
  await cdp("Page.navigate",{url:"about:blank"});await vite.close();vite=null;

@@ -3,7 +3,7 @@
 BEGIN;
 CREATE TABLE public.clubs(id uuid PRIMARY KEY,slug text NOT NULL,is_approved boolean NOT NULL);
 CREATE TABLE public.leagues(id uuid PRIMARY KEY,slug text NOT NULL,status text NOT NULL);
-CREATE TABLE public.tournaments(id uuid PRIMARY KEY,slug text,club_id uuid NOT NULL REFERENCES public.clubs(id),league_id uuid REFERENCES public.leagues(id),status text NOT NULL);
+CREATE TABLE public.tournaments(id uuid PRIMARY KEY,slug text,club_id uuid NOT NULL REFERENCES public.clubs(id),league_id uuid REFERENCES public.leagues(id),status text NOT NULL,start_datetime timestamptz NOT NULL DEFAULT now(),results_uploaded boolean NOT NULL DEFAULT false);
 CREATE TABLE public.glossary_terms(id uuid PRIMARY KEY,slug text NOT NULL,is_active boolean NOT NULL);
 CREATE TABLE public.academy_modules(id uuid PRIMARY KEY,level text NOT NULL,price_coins integer NOT NULL,is_active boolean NOT NULL);
 CREATE TABLE public.academy_lessons(id uuid PRIMARY KEY,module_id uuid NOT NULL REFERENCES public.academy_modules(id),slug text NOT NULL,is_active boolean NOT NULL);
@@ -20,7 +20,7 @@ BEGIN
  (wpt,'qa-context-wpt','Synthetic reviewed sponsor',true),(other,'qa-context-other','Synthetic other sponsor',true);
  INSERT INTO public.clubs VALUES(club,'qa-context-club',true);
  INSERT INTO public.leagues VALUES(league,'qa-context-league','active');
- INSERT INTO public.tournaments VALUES(tour,'qa-context-tournament',club,league,'scheduled');
+ INSERT INTO public.tournaments(id,slug,club_id,league_id,status) VALUES(tour,'qa-context-tournament',club,league,'scheduled');
  INSERT INTO public.glossary_terms VALUES(term,'qa-context-term',true);
  INSERT INTO public.academy_modules VALUES(mod,'fundamentos',0,true);
  INSERT INTO public.academy_lessons VALUES(lesson,mod,'qa-context-lesson',true);
@@ -66,7 +66,13 @@ BEGIN
  UPDATE public.clubs SET is_approved=true WHERE id=club;
  UPDATE public.tournaments SET status='cancelled' WHERE id=tour;
  IF marketing_v2_private.read_reviewed_surface_context('/tournament/qa-context-tournament') IS NOT NULL THEN RAISE EXCEPTION 'Cancelled tournament delivered'; END IF;
- UPDATE public.tournaments SET status='scheduled' WHERE id=tour;
+ UPDATE public.tournaments SET status='completed',start_datetime=statement_timestamp()-interval '168 hours',results_uploaded=false WHERE id=tour;
+ IF marketing_v2_private.read_reviewed_surface_context('/tournament/qa-context-tournament') IS NOT NULL THEN RAISE EXCEPTION 'Archived tournament without results delivered'; END IF;
+ UPDATE public.tournaments SET results_uploaded=true WHERE id=tour;
+ IF marketing_v2_private.read_reviewed_surface_context('/tournament/qa-context-tournament') IS NULL THEN RAISE EXCEPTION 'Historical results should remain public'; END IF;
+ UPDATE public.tournaments SET start_datetime=statement_timestamp()-interval '167 hours 59 minutes',results_uploaded=false WHERE id=tour;
+ IF (marketing_v2_private.read_reviewed_surface_context('/tournament/qa-context-tournament')->>'reviewUntil')::timestamptz IS DISTINCT FROM statement_timestamp()+interval '1 minute' THEN RAISE EXCEPTION 'Tournament context lease exceeds archive boundary'; END IF;
+ UPDATE public.tournaments SET status='scheduled',start_datetime=statement_timestamp(),results_uploaded=false WHERE id=tour;
  UPDATE marketing_v2_private.surface_context_reviews SET partner_id=other WHERE path='/leagues/qa-context-league';
  IF marketing_v2_private.read_reviewed_surface_context('/tournament/qa-context-tournament') IS NOT NULL THEN RAISE EXCEPTION 'Conflicting league sponsor delivered'; END IF;
  UPDATE marketing_v2_private.surface_context_reviews SET partner_id=wpt WHERE path='/leagues/qa-context-league';

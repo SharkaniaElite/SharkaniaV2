@@ -1,3 +1,4 @@
+import { MarketingV2ReviewedSlot } from "../components/marketing/marketing-v2-reviewed-slot";
 // src/pages/glossary-term.tsx
 import { useParams, Link } from "react-router-dom";
 import { PageShell } from "../components/layout/page-shell";
@@ -171,6 +172,7 @@ export function GlossaryTermPage() {
               Ver todos los términos del glosario
             </Link>
           </div>
+          <MarketingV2ReviewedSlot placement="education_end" canonicalPath={`/glosario/${term.slug}`} ready={slug===term.slug&&term.is_active===true} />
         </div>
       </div>
     </PageShell>

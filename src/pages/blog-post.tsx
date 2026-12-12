@@ -1,3 +1,4 @@
+import { MarketingV2ReviewedSlot } from "../components/marketing/marketing-v2-reviewed-slot";
 import { MarketingV2PreviewSlot } from "../components/marketing/marketing-v2-page-preview";
 import { LegacySurfaceGate } from "../components/marketing/marketing-v2-release-boundary";
 // src/pages/blog-post.tsx
@@ -231,6 +232,7 @@ export default function BlogPostPage() {
   const navigate    = useNavigate();
   const [post, setPost]       = useState<BlogPost | null>(null);
   const [loading, setLoading] = useState(true);
+  const [resolvedSlug,setResolvedSlug]=useState<string|null>(null);
   const [error, setError]     = useState(false);
   const h2Count               = useRef(0);
   const { data: glossaryTerms } = useGlossaryTerms();
@@ -266,13 +268,17 @@ export default function BlogPostPage() {
 
   // 2. Hook de carga de datos
   useEffect(() => {
+    setResolvedSlug(null);
     if (!slug) return;
+    let active=true;
     window.scrollTo(0, 0);
     getBlogPost(slug)
       .then((data) => {
+        if(!active)return;
         if (!data) { navigate("/blog", { replace: true }); }
         else { 
-          setPost(data); 
+          setPost(data);
+          setResolvedSlug(slug); 
           setOGMeta(data); 
           h2Count.current = 0;
           alreadyLinked.current = new Set(); 
@@ -282,9 +288,9 @@ export default function BlogPostPage() {
           setTimeLeft(timeInSeconds);
         }
       })
-      .catch(() => setError(true))
-      .finally(() => setLoading(false));
-    return () => resetOGMeta();
+      .catch(() => {if(active)setError(true);})
+      .finally(() => {if(active)setLoading(false);});
+    return () => {active=false;resetOGMeta();};
   }, [slug, navigate]);
 
   // 3. Hook de temporizador
@@ -557,6 +563,7 @@ export default function BlogPostPage() {
                 </div>
 
                 <MarketingV2PreviewSlot placement="article_end" />
+                 <MarketingV2ReviewedSlot placement="promotion_detail" canonicalPath={getEditorialPath(post.category,post.slug)} ready={resolvedSlug===slug&&post.slug===slug&&post.category==="Promociones"&&post.published===true&&typeof post.published_at==="string"&&Number.isFinite(Date.parse(post.published_at))&&Date.parse(post.published_at)<=Date.now()&&Array.isArray(post.body)} />
                 <LegacySurfaceGate surface="article_end">
                 {isIgnitionBasesArticle(post) ? <LegacySurfaceGate surface="ignition_exclusive"><IgnitionBasesBanner slot="final" /></LegacySurfaceGate>
                  : isIgnitionLeagueArticle(post) ? <LegacySurfaceGate surface="ignition_exclusive"><IgnitionArticleBanner slot="final" /></LegacySurfaceGate>

@@ -1,4 +1,5 @@
 /** Narrow, server-only relay protocol. Never import from a browser entrypoint. */
+import {reviewedPublisherPlacement} from "./page-routes";
 export const PUBLISHER_EDGE_PATH="/functions/v1/marketing-v2-public";
 export const PUBLISHER_ORIGIN="https://nhpjzywfzljtlqaigzed.supabase.co";
 const ID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
@@ -21,7 +22,7 @@ export function publisherCommand(v:unknown,now=Date.now()):v is PublisherCommand
  const expected=assetDigest?"action,assetSha256,country,creative,declaredAge,device,issued,measurementAllowed,networkRisk,path":x.action==="event"?"action,capability,country,creative,declaredAge,device,event,issued,measurementAllowed,networkRisk,path":x.action==="grant"?"action,country,creative,declaredAge,device,issued,measurementAllowed,networkRisk,noticeSha256,path,scope,version":x.action==="withdraw"?"action,capability,country,creative,declaredAge,device,issued,measurementAllowed,networkRisk,path":base;
  return Object.keys(x).filter(k=>k!=="contextual").sort().join(",")===expected&&typeof x.measurementAllowed==="boolean"&&
  typeof x.issued==="number"&&Number.isSafeInteger(x.issued)&&x.issued<=now&&x.issued>now-5000&&
- publisherCountry(x.country)&&(x.path==="/"||x.path==="/promociones"||x.path==="/ranking"||x.path==="/calendar"||x.path==="/noticias"||typeof x.path==="string"&&x.path.length<=512&&/^\/(?:noticias|blog)\/[a-z0-9]+(?:-[a-z0-9]+)*$/.test(x.path))&&(x.device==="desktop"||x.device==="mobile")&&
+ publisherCountry(x.country)&&(x.path==="/"||x.path==="/promociones"||x.path==="/ranking"||x.path==="/calendar"||x.path==="/noticias"||typeof x.path==="string"&&x.path.length<=512&&/^\/(?:noticias|blog)\/[a-z0-9]+(?:-[a-z0-9]+)*$/.test(x.path)||reviewedPublisherPlacement(x.path)!==null)&&(x.device==="desktop"||x.device==="mobile")&&
  (x.action==="page"&&x.creative===null||(x.action==="asset"||x.action==="event"&&x.measurementAllowed===true&&typeof x.capability==="string"&&ID.test(x.capability)&&publisherEvent(x.event)||x.action==="grant"&&typeof x.scope==="string"&&ID.test(x.scope)&&typeof x.version==="string"&&/^[a-z0-9-]{1,80}$/.test(x.version)&&typeof x.noticeSha256==="string"&&/^[a-f0-9]{64}$/.test(x.noticeSha256)||x.action==="withdraw"&&typeof x.capability==="string"&&ID.test(x.capability))&&typeof x.creative==="string"&&ID.test(x.creative))&&x.declaredAge===18&&x.networkRisk==="unknown";
 }
 const hex=(bytes:Uint8Array)=>Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("");

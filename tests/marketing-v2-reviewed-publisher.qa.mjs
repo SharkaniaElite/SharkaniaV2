@@ -17,7 +17,7 @@ export async function runReviewedPublisherQA({owner,svc,anon,player,identity,cam
  const setup="BEGIN;"+ddl+
  "insert into public.clubs values("+[q(club),q(slug),"true"].join(",")+");"+
  "insert into public.leagues values("+[q(league),q(slug),"'active'"].join(",")+");"+
- "insert into public.tournaments values("+[q(tour),q(slug),q(club),q(league),"'scheduled'"].join(",")+");"+
+ "insert into public.tournaments(id,slug,club_id,league_id,status) values("+[q(tour),q(slug),q(club),q(league),"'scheduled'"].join(",")+");"+
  "insert into public.glossary_terms values("+[q(term),q(slug),"true"].join(",")+");"+
  "insert into public.marketing_partners(id,slug,name,active) values("+[q(other),q(otherSlug),"'Synthetic exclusive other'","true"].join(",")+");"+
  "insert into public.blog_posts(id,slug,title,category,published,published_at,tags,body) values("+[q(promo),q(slug),"'Synthetic promotion'","'Promociones'","true","now()-interval '1 hour'","array['partner:wptglobal','verified-on:'||((now() at time zone 'America/Santiago')::date-1)::text,'review-by:'||((now() at time zone 'America/Santiago')::date+1)::text]","'[]'"].join(",")+");"+

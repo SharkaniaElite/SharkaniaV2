@@ -54,7 +54,7 @@ try{
  owner(ddl);fixtureCreated=true;
  owner("insert into public.marketing_partners(id,slug,name,active) values('"+partner+"','"+slug+"','Synthetic context partner',true);"+
  "insert into public.clubs values('"+club+"','"+slug+"',true);insert into public.leagues values('"+league+"','"+slug+"','active');"+
- "insert into public.tournaments values('"+tour+"','"+slug+"','"+club+"','"+league+"','scheduled');"+
+ "insert into public.tournaments(id,slug,club_id,league_id,status) values('"+tour+"','"+slug+"','"+club+"','"+league+"','scheduled');"+
  "insert into public.glossary_terms values('"+term+"','"+slug+"',true);"+
  "insert into public.blog_posts(id,slug,title,category,published,published_at,tags,body) values('"+promo+"','"+slug+"','Synthetic promotion','Promociones',true,now()-interval '1 day',array['partner:"+slug+"','verified-on:'||((now() at time zone 'America/Santiago')::date-1)::text,'review-by:'||((now() at time zone 'America/Santiago')::date+1)::text],'[]');"+
  "insert into marketing_v2_private.article_editorial_rules(article_id,partner_id,revision) values('"+promo+"','"+partner+"',1)");

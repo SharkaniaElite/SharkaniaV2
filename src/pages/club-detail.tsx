@@ -1,3 +1,4 @@
+import { MarketingV2ReviewedSlot } from "../components/marketing/marketing-v2-reviewed-slot";
 // src/pages/club-detail.tsx
 import { useParams, Link } from "react-router-dom";
 import { useState } from "react";
@@ -277,6 +278,7 @@ export function ClubDetailPage() {
             )}
           </div>
 
+          <MarketingV2ReviewedSlot placement="club_info" canonicalPath={`/clubs/${club.slug}`} ready={clubSlug===club.slug&&club.is_approved===true} />
         </div>
       </div>
 
