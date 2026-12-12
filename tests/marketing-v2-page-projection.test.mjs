@@ -10,7 +10,7 @@ const load=async(path,imports={})=>{
 };
 const core=await load("core"),routes=await load("page-routes");
 const {classifyMarketingPath}=await import(routes);
-const {createIsolatedPageProjection}=await import(await load("page-projection",{core,"page-routes":routes}));
+const {createIsolatedPageProjection,decodeReviewedPublisherContent}=await import(await load("page-projection",{core,"page-routes":routes}));
 const now="2026-12-05T12:00:00Z",start="2026-12-01T00:00:00Z",end="2026-12-10T00:00:00Z";
 const path="/noticias/qa";
 function fixture(){
@@ -180,4 +180,54 @@ test("directory requires fresh display evidence and rejects consent revocation a
  assert.equal((await project("/promociones","desktop",f.handle)).pieces.length,3);
  f.providers.readSnapshot=async()=>{e.b.display.granted=false;return f.snapshot;};
  assert.equal((await project("/promociones","desktop",f.handle)).pieces.length,0);
+});
+
+const reviewedId="12345678-1234-4234-8234-123456789abc",reviewedPartner="12345678-1234-4234-8234-123456789abd";
+const reviewedPath="/glosario/qa",reviewedEnd="2026-12-05T12:00:03.456789+00:00";
+const reviewedDto={path:reviewedPath,family:"education",contentId:reviewedId,contextRevision:4,editoriallyRelevant:true,sponsorship:{kind:"none"},reviewUntil:reviewedEnd};
+test("reviewed server decoder binds canonical family, UUID, revision, sponsorship and floored UTC expiry",()=>{
+ const t=Date.parse(now),lease=t+15000;
+ const decoded=decodeReviewedPublisherContent(reviewedDto,reviewedPath,lease,t);
+ assert.deepEqual(decoded,{path:reviewedPath,family:"education",contentId:reviewedId,contextRevision:4,editoriallyRelevant:true,sponsorship:{kind:"none"},validUntil:"2026-12-05T12:00:03.456Z"});
+ assert.equal(decodeReviewedPublisherContent(reviewedDto,reviewedPath,t+1000,t).validUntil,"2026-12-05T12:00:01.000Z");
+ for(const patch of [{family:"article"},{path:"/glosario/other"},{contextRevision:0},{contextRevision:4.5},{contextRevision:"4"},{contextRevision:2147483648},{contentId:"forged"},{editoriallyRelevant:false},{reviewUntil:"2026-12-05T12:00:00Z"},{reviewUntil:"2026-11-31T12:00:00Z"},{reviewUntil:"2026-12-05T12:00:04"},{reviewUntil:"infinity"},{sponsorship:{kind:"none",partnerId:reviewedPartner}},{sponsorship:{kind:"exclusive",partnerId:reviewedPartner,partnerSlug:"wpt--global"}},{category:"forged"}])assert.equal(decodeReviewedPublisherContent({...reviewedDto,...patch},reviewedPath,lease,t),null,JSON.stringify(patch));
+ for(const p of ["/ignition","/promociones/freeroll-diario","/promociones/ignition-bonus","/promociones/coinpoker","/glosario/qa?x=1"])assert.equal(decodeReviewedPublisherContent({...reviewedDto,path:p,family:"promotion_detail"},p,lease,t),null,p);
+ for(const [p,f] of [["/tournament/qa","tournament"],["/clubs/qa","club"],["/leagues/qa","league"],["/academia/fundamentos/qa","education"],["/promociones/qa","promotion_detail"]]){
+  const x={...reviewedDto,path:p,family:f,sponsorship:{kind:"exclusive",partnerId:reviewedPartner,partnerSlug:"wptglobal"}};
+  assert.ok(decodeReviewedPublisherContent(x,p,lease,t),p);
+  if(["club","league","promotion_detail"].includes(f))assert.equal(decodeReviewedPublisherContent({...x,sponsorship:{kind:"none"}},p,lease,t),null);
+ }
+});
+function reviewedFixture(){
+ const f=fixture();f.config.mode="publisher";
+ f.content=decodeReviewedPublisherContent(reviewedDto,reviewedPath,Date.parse(now)+15000,Date.parse(now));
+ f.audience={countryCode:"XY",verifiedAgeThreshold:null,declaredAgeThreshold:18,networkRisk:"unknown",validUntil:end};
+ Object.assign(f.snapshot.partners[0],{slug:"wptglobal"});
+ Object.assign(f.snapshot.campaigns[0],{revision:1});
+ Object.assign(f.snapshot.permissions[0],{ageControlMethod:"declared_18",networkRiskMethod:"wpt_location_only"});
+ Object.assign(f.snapshot.creatives[0],{format:"compact",width:728,height:90,revision:1,publisherEditorial:{title:"Reviewed",description:"",customText:"",customCode:"",sourceUrl:"https://source.example/terms",destinationUrl:"https://partner.example/details",reviewUntil:end}});
+ Object.assign(f.snapshot.assignments[0],{placement:"education_end",contentId:reviewedId,creativeId:"i"});
+ f.snapshot.enabledPlacements=["education_end"];return f;
+}
+test("reviewed publisher sends exact scope, denies generic or malformed snapshots and stale revision",async()=>{
+ const f=reviewedFixture(),r=await f.run(reviewedPath);
+ assert.equal(r.pieces.length,1);assert.equal(r.validUntil,"2026-12-05T12:00:03.456Z");assert.equal(f.scope.contextPath,reviewedPath);assert.equal(f.scope.contextRevision,4);
+ const generic=reviewedFixture();delete generic.snapshot.assignments[0].contentId;assert.equal((await generic.run(reviewedPath)).pieces.length,0);
+ const stale=reviewedFixture();delete stale.content.contextRevision;assert.equal((await stale.run(reviewedPath)).pieces.length,0);assert.equal(stale.calls.snapshot,0);
+ const changed=reviewedFixture();changed.providers.readSnapshot=async()=>{changed.content={...changed.content,contextRevision:5};return changed.snapshot;};
+ assert.equal((await createEvidenceBoundProjection(changed.config,changed.providers)(reviewedPath,"desktop",changed.handle)).pieces.length,0);
+});
+test("reviewed RPC adapters never forward browser content or sponsor fields and never fallback on error",async()=>{
+ const {createIsolatedSnapshotReader}=await import(await load("page-snapshot-reader"));
+ const {createIsolatedAssetProofReader}=await import(await load("page-asset-gate",{"page-projection":await load("page-projection",{core,"page-routes":routes})}));
+ const calls=[],rpc=async(name,args)=>{calls.push([name,args]);return {data:null,error:true};};
+ const snap=createIsolatedSnapshotReader(rpc),proof=createIsolatedAssetProofReader(rpc);
+ const scope={countryCode:"XY",verifiedAgeThreshold:null,declaredAgeThreshold:18,networkRisk:"unknown",locationOnly:true,device:"desktop",placements:["education_end"],contentId:reviewedId,exclusivePartnerId:reviewedPartner,exclusivePartnerSlug:"wptglobal",contextPath:reviewedPath,contextRevision:4};
+ assert.equal(await snap(scope),null);assert.equal(await proof(scope,reviewedId),null);
+ const args={p_country:"XY",p_declared_age:18,p_device:"desktop",p_path:reviewedPath,p_placement:"education_end",p_context_revision:4};
+ assert.deepEqual(calls,[["marketing_read_reviewed_publisher_snapshot",args],["marketing_read_reviewed_publisher_proof",{...args,p_creative:reviewedId}]]);
+ for(const patch of [{contextRevision:undefined},{contextPath:undefined},{contextRevision:0},{contextPath:"/glosario/../qa"},{placements:["education_end","article_end"]},{locationOnly:undefined},{category:"forged"},{verifiedAgeThreshold:18}]){
+  assert.equal(await snap({...scope,...patch}),null);assert.equal(await proof({...scope,...patch},reviewedId),null);
+ }
+ assert.equal(calls.length,2);
 });

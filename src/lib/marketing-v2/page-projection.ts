@@ -8,8 +8,8 @@ import {classifyMarketingPath} from "./page-routes";
  */
 export type Audience={countryCode:string;verifiedAgeThreshold:number|null;declaredAgeThreshold?:18;networkRisk?:"clear"|"unknown";validUntil:string;consentGeneration?:string};
 export type Sponsorship={kind:"none"}|{kind:"exclusive";partnerId:string;partnerSlug:string};
-export type ContentContext={path:string;family:Family;contentId:string;category?:string;sponsorship:Sponsorship;validUntil:string;articleLength?:"short"|"long";editoriallyRelevant?:boolean};
-export type QueryScope={locationOnly?:true;countryCode:string;verifiedAgeThreshold:number|null;declaredAgeThreshold?:18;networkRisk?:"clear"|"unknown";device:Device;placements:readonly PlacementKey[];contentId?:string;category?:string;exclusivePartnerId?:string;exclusivePartnerSlug?:string};
+export type ContentContext={path:string;family:Family;contentId:string;category?:string;sponsorship:Sponsorship;validUntil:string;articleLength?:"short"|"long";editoriallyRelevant?:boolean;contextRevision?:number};
+export type QueryScope={locationOnly?:true;countryCode:string;verifiedAgeThreshold:number|null;declaredAgeThreshold?:18;networkRisk?:"clear"|"unknown";device:Device;placements:readonly PlacementKey[];contentId?:string;category?:string;exclusivePartnerId?:string;exclusivePartnerSlug?:string;contextPath?:string;contextRevision?:number};
 type PublisherEditorial={title:string;sourceUrl:string;destinationUrl:string;description:string;customText:string;customCode:string;reviewUntil:string};
 export type Snapshot=Pick<Input,"permissions"|"assignments"|"enabledPlacements">&{partners:readonly (Input["partners"][number]&{slug?:string})[];campaigns:readonly (Input["campaigns"][number]&{revision?:number})[];creatives:readonly (Input["creatives"][number]&{revision?:number;publisherEditorial?:PublisherEditorial})[]};
 export type PieceTelemetry={partner:string;campaignRevision:number;creativeRevision:number};
@@ -22,6 +22,38 @@ function instant(s:unknown):number|null{
  if(typeof s!=="string"||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(s))return null;
  const t=Date.parse(s);return Number.isFinite(t)&&new Date(t).toISOString()===(s.length===20?s.replace("Z",".000Z"):s)?t:null;
 }
+
+// Reviewed context reader is server-only. Existing articles retain their original
+// contract; no route is admitted by this decoder or by the projection alone.
+const reviewedFamilies=new Set<Family>(["tournament","club","league","education","promotion_detail"]);
+const uuid=(v:unknown):v is string=>typeof v==="string"&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(v);
+const revision=(v:unknown):v is number=>typeof v==="number"&&Number.isInteger(v)&&v>=1&&v<=2147483647;
+const record=(v:unknown):v is Record<string,unknown>=>typeof v==="object"&&v!==null&&!Array.isArray(v);
+const excludedReviewed=new Set(["/ignition","/como-jugar-en-clubgg","/tutorial-ignition","/tutorial-coinpoker","/promociones/ignition-bonus","/promociones/coinpoker","/promociones/freeroll-diario"]);
+function reviewedRoute(path:string){const r=classifyMarketingPath(path);return reviewedFamilies.has(r.family)&&r.contentRequired&&r.placements.length===1&&!excludedReviewed.has(path)?r:null;}
+// Postgres JSON timestamptz uses explicit UTC offset and up to six fractional
+// digits. Floor sub-millisecond precision; never extend the authorization.
+function reviewInstant(v:unknown):number|null{
+ if(typeof v!=="string")return null;
+ const m=/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?(?:Z|\+00:00)$/.exec(v);
+ if(!m)return null;
+ return instant(m[1]+"."+(m[2]??"").padEnd(3,"0").slice(0,3)+"Z");
+}
+export function decodeReviewedPublisherContent(data:unknown,path:string,leaseEnd:number,at:number):ContentContext|null{
+ const route=reviewedRoute(path);
+ if(!route||!record(data)||Object.keys(data).sort().join(",")!=="contentId,contextRevision,editoriallyRelevant,family,path,reviewUntil,sponsorship"||
+ data.path!==path||data.family!==route.family||!uuid(data.contentId)||!revision(data.contextRevision)||typeof data.editoriallyRelevant!=="boolean"||
+ route.family==="education"&&data.editoriallyRelevant!==true||!record(data.sponsorship)||!Number.isFinite(leaseEnd)||!Number.isFinite(at))return null;
+ const s=data.sponsorship;
+ const sponsorship:Sponsorship|null=s.kind==="none"&&Object.keys(s).length===1?{kind:"none"}:
+ s.kind==="exclusive"&&Object.keys(s).sort().join(",")==="kind,partnerId,partnerSlug"&&uuid(s.partnerId)&&typeof s.partnerSlug==="string"&&s.partnerSlug.length<=80&&/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(s.partnerSlug)?{kind:"exclusive",partnerId:s.partnerId,partnerSlug:s.partnerSlug}:null;
+ const expiry=reviewInstant(data.reviewUntil);
+ if(!sponsorship||route.exclusiveRequired&&sponsorship.kind!=="exclusive"||expiry===null)return null;
+ const deadline=Math.min(leaseEnd,expiry);
+ if(deadline<=at)return null;
+ return {path,family:route.family,contentId:data.contentId,contextRevision:data.contextRevision,editoriallyRelevant:data.editoriallyRelevant,sponsorship,validUntil:new Date(deadline).toISOString()};
+}
+
 const nonempty=(v:unknown):v is string=>typeof v==="string"&&!!v.trim();
 function one<T>(rows:readonly T[],predicate:(r:T)=>boolean):T|null{const matches=rows.filter(predicate);return matches.length===1?(matches[0]??null):null;}
 export function createIsolatedPageProjection<Handle>(config:IsolatedConfig,providers:Providers<Handle>){
@@ -40,6 +72,9 @@ export function createIsolatedPageProjection<Handle>(config:IsolatedConfig,provi
    const content=route.contentRequired?await providers.readContent(path):null;
    const contentEnd=route.contentRequired?instant(content?.validUntil):ageEnd;
    if(route.contentRequired&&(!content||content.path!==path||content.family!==route.family||!nonempty(content.contentId)||contentEnd===null||contentEnd<=start))return empty();
+   const reviewed=config.mode==="publisher"&&reviewedFamilies.has(route.family);
+   if(reviewed&&(!reviewedRoute(path)||!content||!uuid(content.contentId)||!revision(content.contextRevision)||content.category!==undefined||content.articleLength!==undefined))return empty();
+   if(!reviewed&&content?.contextRevision!==undefined)return empty();
    const sponsor=content?.sponsorship;
    if(content&&(!sponsor||(sponsor.kind!=="none"&&sponsor.kind!=="exclusive")))return empty();
    if(sponsor?.kind==="exclusive"&&(!nonempty(sponsor.partnerId)||!nonempty(sponsor.partnerSlug)))return empty();
@@ -50,10 +85,13 @@ export function createIsolatedPageProjection<Handle>(config:IsolatedConfig,provi
    const exclusive=sponsor?.kind==="exclusive"?sponsor.partnerId:undefined;
    const requested=route.placements.filter(p=>!(device==="mobile"&&p==="article_sidebar")&&!(content?.articleLength==="short"&&p!=="article_end"));
    if(!requested.length)return empty();
-   const scope:QueryScope={countryCode:audience.countryCode,verifiedAgeThreshold:audience.verifiedAgeThreshold,...(audience.declaredAgeThreshold===18?{declaredAgeThreshold:18 as const}:{}),...(audience.networkRisk!==undefined?{networkRisk:audience.networkRisk}:{}),device,placements:requested,contentId:content?.contentId,category:content?.category,exclusivePartnerId:exclusive,exclusivePartnerSlug:sponsor?.kind==="exclusive"?sponsor.partnerSlug:undefined};
+   const scope:QueryScope={countryCode:audience.countryCode,verifiedAgeThreshold:audience.verifiedAgeThreshold,...(audience.declaredAgeThreshold===18?{declaredAgeThreshold:18 as const}:{}),...(audience.networkRisk!==undefined?{networkRisk:audience.networkRisk}:{}),device,placements:requested,...(reviewed?{contextPath:path,contextRevision:content!.contextRevision}:{}),contentId:content?.contentId,category:content?.category,exclusivePartnerId:exclusive,exclusivePartnerSlug:sponsor?.kind==="exclusive"?sponsor.partnerSlug:undefined};
    const snapshot=await providers.readSnapshot(scope);
    const now=providers.now(),t=instant(now);
    if(!snapshot||t===null||t<start||t>=ageEnd||contentEnd===null||t>=contentEnd||config.enabled!==true||config.emergencyOff!==false)return empty();
+   // SQL returns exactly one bound assignment for reviewed contexts. Reject an
+   // inconsistent response, rather than letting the generic resolver choose.
+   if(reviewed&&(snapshot.assignments.length!==1||snapshot.assignments[0]?.contentId!==content?.contentId||snapshot.assignments[0]?.placement!==requested[0]||snapshot.assignments[0]?.enabled!==true))return empty();
    const context:Context={family:route.family,device,countryCode:audience.countryCode,verifiedAgeThreshold:audience.verifiedAgeThreshold,...(audience.declaredAgeThreshold===18?{declaredAgeThreshold:18 as const}:{}),...(audience.networkRisk!==undefined?{networkRisk:audience.networkRisk}:{}),now,contentId:content?.contentId,category:content?.category,exclusivePartnerId:exclusive,articleLength:content?.articleLength,editoriallyRelevant:content?.editoriallyRelevant};
    const decisions=resolveMarketingPage({...snapshot,context,enabled:true,emergencyOff:false,requestedPlacements:requested,approvedAssetHosts:config.approvedAssetHosts});
    // Bound every response to evidence and assignment deadlines, and at most 15 seconds.
