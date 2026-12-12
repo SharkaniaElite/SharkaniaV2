@@ -159,12 +159,14 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-reviewed-publisher-candidate.sql
           psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-surface-proposals-candidate.sql
           psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-surface-approval-candidate.sql
+          psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-reviewed-measurement-candidate.sql
           node --check tests/marketing-v2-surface-proposals.qa.mjs
           node --check tests/marketing-v2-reviewed-publisher.qa.mjs
           psql -X -v ON_ERROR_STOP=1 -c "NOTIFY pgrst, 'reload schema';"
           sleep 2
           node --check tests/marketing-v2-consent-local.qa.mjs
           node tests/marketing-v2-consent-local.qa.mjs
+          psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-reviewed-measurement-rollback.NO-GO.sql
           psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-surface-approval-rollback.NO-GO.sql
           psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-surface-proposals-rollback.NO-GO.sql
           psql -X -v ON_ERROR_STOP=1 -f docs/marketing-v2-reviewed-publisher-rollback.NO-GO.sql

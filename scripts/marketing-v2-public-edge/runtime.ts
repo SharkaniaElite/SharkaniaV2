@@ -7,6 +7,7 @@ import {createIsolatedSnapshotReader} from "../../src/lib/marketing-v2/page-snap
 import {createIsolatedAssetProofReader} from "../../src/lib/marketing-v2/page-asset-gate.ts";
 import {createBoundedEvidenceProjection,createBoundedEvidenceAssetGate} from "../../src/lib/marketing-v2/evidence-bound-io.ts";
 import {decodeReviewedPublisherContent} from "../../src/lib/marketing-v2/page-projection.ts";
+import {classifyMarketingPath} from "../../src/lib/marketing-v2/page-routes.ts";
 import type {ContentContext,PublicPiece} from "../../src/lib/marketing-v2/page-projection.ts";
 import type {AssetProof} from "../../src/lib/marketing-v2/page-asset-gate.ts";
 import {CONSENT_NOTICES} from "../../src/lib/marketing-v2/consent-client.ts";
@@ -165,9 +166,12 @@ export function createPublisherEdgeHandler(config:Config,transport:typeof fetch=
   const projectionEnd=Date.parse(result.validUntil);
   const meta=(p:PublicPiece)=>{
    if(!p.telemetry||!p.editorial)return null;
-   const family=c.path==="/"?"home":c.path==="/promociones"?"promotion_directory":c.path==="/ranking"?"ranking":c.path==="/calendar"?"calendar":c.path==="/noticias"?"news_index":"article";
+   const route=classifyMarketingPath(c.path),family=route.family;
+   const reviewed=["tournament","club","league","education","promotion_detail"].includes(family);
+   const revision=p.telemetry.contextRevision;
+   if(!route.placements.includes(p.placement)||(reviewed?(typeof revision!=="number"||!Number.isInteger(revision)||revision<1||revision>2147483647):revision!==undefined))return null;
    return {campaignId:p.campaignId,creativeId:p.creativeId,campaignRevision:p.telemetry.campaignRevision,creativeRevision:p.telemetry.creativeRevision,
-    partner:p.telemetry.partner,placement:p.placement,family,device:c.device,destinationUrl:p.destinationUrl,sourceUrl:p.sourceUrl,affiliateHost:new URL(p.destinationUrl).hostname,termsHost:new URL(p.sourceUrl).hostname};
+    partner:p.telemetry.partner,placement:p.placement,family,device:c.device,...(reviewed?{contextRevision:revision}:{}),destinationUrl:p.destinationUrl,sourceUrl:p.sourceUrl,affiliateHost:new URL(p.destinationUrl).hostname,termsHost:new URL(p.sourceUrl).hostname};
   };
   if(guestWrite&&(c.action==="grant"||c.action==="event")){
    const chosen=result.pieces.filter(p=>p.creativeId===c.creative);
