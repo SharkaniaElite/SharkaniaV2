@@ -42,6 +42,16 @@ export async function runSurfaceProposalQA({owner,svc,anon,admin,player,campaign
   const got=ok(await read(admin,2));assert.deepEqual(got.proposal,{id:first.assignmentId,priority:30,desktop,mobile,contextRevision:1});
   assert.equal(owner("select (not enabled and explicit_device_selection and content_id="+q(staticId)+" and category is null)::text from public.marketing_assignments where id="+q(first.assignmentId)),"true");
   assert.equal(owner("select context_id::text||':'||context_revision from marketing_v2_private.surface_assignment_reviews where assignment_id="+q(first.assignmentId)),staticId+":1");
+  // Real authenticated POST (not owner SQL) must permit the gate row lock.
+  const preview=(revision)=>admin.rpc("marketing_read_surface_publication_contexts",{p_campaign:campaign,p_expected_revision:revision});
+  const previewState=()=>owner("select jsonb_build_array((select to_jsonb(c) from public.marketing_campaigns c where id="+q(campaign)+"),(select to_jsonb(a) from public.marketing_assignments a where id="+q(first.assignmentId)+"),(select count(*) from public.marketing_change_log),"+stat()+")");
+  const beforePreview=previewState();
+  assert.deepEqual(ok(await preview(2)),[{assignmentId:first.assignmentId,path,contextRevision:1,boundRevision:1,eligible:true}]);
+  await reject(preview(1),"40001");
+  const editorGate=owner("select enabled::text from marketing_v2_private.editor_control where singleton");assert.equal(editorGate,"true");
+  try{owner("update marketing_v2_private.editor_control set enabled=false where singleton");await reject(preview(2),"42501");}finally{owner("update marketing_v2_private.editor_control set enabled="+editorGate+" where singleton");}
+  assert.equal(previewState(),beforePreview,"preview POST never mutates campaign, assignment, audit, markets or events");
+  console.log("PASS: authenticated REST approval preview with editor gate lock, OFF denial, CAS and no mutation");
   // Saving general metadata must retain the exact proposal rather than dropping or replacing it.
   const payload={title:original.title,partner:"wptglobal",summary:original.summary??"",sourceUrl:original.source_url??"",destinationUrl:original.destination_url??"",startsAt:new Date(original.starts_at).toISOString(),endsAt:new Date(original.ends_at).toISOString(),reviewDueAt:new Date(original.review_due_at).toISOString(),placements:generic};
   const meta=ok(await admin.rpc("marketing_save_advanced_draft",{p_id:campaign,p_expected_revision:2,p_payload:payload}));assert.equal(meta.revision,3);
@@ -49,6 +59,7 @@ export async function runSurfaceProposalQA({owner,svc,anon,admin,player,campaign
   owner("update marketing_v2_private.surface_context_reviews set revision=2 where id="+q(staticId));
   await reject(save(admin,{p_expected_revision:3}),"40001");
   const stale=ok(await read(admin,3));assert.equal(stale.contextRevision,2);assert.equal(stale.proposal.contextRevision,1);
+  assert.deepEqual(ok(await preview(3)),[{assignmentId:first.assignmentId,path,contextRevision:2,boundRevision:1,eligible:false}]);
   const revised=ok(await save(admin,{p_expected_revision:3,p_context_revision:2,p_desktop:null}));assert.equal(revised.assignmentId,first.assignmentId);assert.equal(revised.revision,4);
   assert.equal(ok(await read(admin,4)).proposal.desktop,null);assert.equal(ok(await read(admin,4)).proposal.mobile,mobile);
   owner("update marketing_v2_private.surface_context_reviews set enabled=false,revision=3 where id="+q(staticId));
@@ -107,6 +118,7 @@ export async function runSurfaceProposalQA({owner,svc,anon,admin,player,campaign
    const browser=spawnSync(process.execPath,["tests/marketing-v2-browser-local.qa.mjs"],{env:{...process.env,QA_MARKETING_FINAL_BROWSER:"true",QA_MARKETING_EDITORIAL_BROWSER:"true",QA_MARKETING_REVIEWED_BROWSER:JSON.stringify({campaign,desktop,mobile,path:uiPath})},encoding:"utf8",timeout:240000,maxBuffer:4*1024*1024});
    // Forward only this explicit non-sensitive success marker.
    const marker=browser.stdout?.split("\n").find(x=>x.startsWith("PASS: real Chromium reviewed admin"));
+   if(browser.status!==0){const diagnostic=browser.stderr?.split("\n").find(x=>x.startsWith("Reviewed admin approval diagnostic"));if(diagnostic)console.error(diagnostic);}
    assert.equal(browser.status,0,(browser.stderr??"").slice(-1800)||browser.error?.message);
    assert.ok(marker);console.log(marker);
    assert.equal(owner("select status from public.marketing_campaigns where id="+q(campaign)),"paused");

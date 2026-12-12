@@ -11,7 +11,7 @@ const rows=[
  ["reviewed-contexts-admin","f2a187793595af0822f42d1eef4099598b71626c","a289e0969865080af597b4ef232fd11b11622edd"],
  ["reviewed-publisher","b2303e38ba7130a240441938da452474de707460","555330c31040939cf91123b4d9ae494dc278be93"],
  ["surface-proposals","a658f1a7e7b6f94f424d4015abf1288a22b19cd2","71fade7c9e8600579149b6796b29264a8bc75296"],
- ["surface-approval","7f7d523743640cb0835c0f805b6b173e270ea705","10311592936b37f4f4092bee16cfc30b4de5d989"],
+ ["surface-approval","fb52037ba1677922ccf079f0d614f43405835b42","4f73e5ac2cfa5b1068ae1305a6cdcba709a97eac"],
  ["reviewed-measurement","27428e6ef8375151a70f33af517e3c03369634cd","4b78542748efcced337a5d45288c10cd4a97ce79"]
 ];
 const hash=(algorithm,data)=>createHash(algorithm).update(data).digest("hex");

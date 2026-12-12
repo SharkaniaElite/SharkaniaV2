@@ -190,10 +190,10 @@ BEGIN
  INTO result FROM public.marketing_assignments a LEFT JOIN marketing_v2_private.surface_assignment_reviews b ON b.assignment_id=a.id
  LEFT JOIN marketing_v2_private.surface_context_reviews r ON r.id=b.context_id WHERE a.campaign_id=c.id AND a.placement_key IN ('tournament_info','club_info','league_info','education_end','promotion_detail');
  RETURN result;
-END $exact$ AND provolatile='s' AND prosecdef=true AND prorettype='jsonb'::regtype AND proconfig=ARRAY['search_path=""']) THEN RAISE EXCEPTION 'Unexpected function marketing_v2_private.read_surface_publication_contexts'; END IF;
+END $exact$ AND provolatile='v' AND prosecdef=true AND prorettype='jsonb'::regtype AND proconfig=ARRAY['search_path=""']) THEN RAISE EXCEPTION 'Unexpected function marketing_v2_private.read_surface_publication_contexts'; END IF;
  IF NOT EXISTS(SELECT 1 FROM pg_catalog.pg_proc WHERE oid=to_regprocedure('public.marketing_read_surface_publication_contexts(uuid,integer)') AND prosrc=$exact$
  SELECT marketing_v2_private.read_surface_publication_contexts(p_campaign,p_expected_revision)
-$exact$ AND provolatile='s' AND prosecdef=false AND prorettype='jsonb'::regtype AND proconfig=ARRAY['search_path=""']) THEN RAISE EXCEPTION 'Unexpected function public.marketing_read_surface_publication_contexts'; END IF;
+$exact$ AND provolatile='v' AND prosecdef=false AND prorettype='jsonb'::regtype AND proconfig=ARRAY['search_path=""']) THEN RAISE EXCEPTION 'Unexpected function public.marketing_read_surface_publication_contexts'; END IF;
 END $guard$;
 CREATE OR REPLACE FUNCTION marketing_v2_private.admin_publication(p_id uuid, p_expected_revision integer, p_action text, p_countries text[], p_evidence text, p_hosts text[], p_disclosure text, p_reason text, p_confirmed boolean)
  RETURNS jsonb

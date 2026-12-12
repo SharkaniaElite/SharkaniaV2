@@ -171,8 +171,10 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION marketing_v2_private.valid_surface_assignment_review(public.marketing_assignments,uuid) FROM PUBLIC,anon,authenticated,service_role;
 
+-- This read-only result takes the existing editor gate row lock. VOLATILE
+-- keeps PostgREST POST in a read/write transaction without relaxing the lock.
 CREATE FUNCTION marketing_v2_private.read_surface_publication_contexts(p_campaign uuid,p_expected_revision integer)
-RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path='' AS $$
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path='' AS $$
 DECLARE c public.marketing_campaigns%ROWTYPE; result jsonb;
 BEGIN
  PERFORM marketing_v2_private.require_editor_enabled();
@@ -192,7 +194,7 @@ REVOKE ALL ON FUNCTION marketing_v2_private.read_surface_publication_contexts(uu
 GRANT EXECUTE ON FUNCTION marketing_v2_private.read_surface_publication_contexts(uuid,integer) TO authenticated;
 
 CREATE FUNCTION public.marketing_read_surface_publication_contexts(p_campaign uuid,p_expected_revision integer)
-RETURNS jsonb LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' AS $$
+RETURNS jsonb LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path='' AS $$
  SELECT marketing_v2_private.read_surface_publication_contexts(p_campaign,p_expected_revision)
 $$;
 REVOKE ALL ON FUNCTION public.marketing_read_surface_publication_contexts(uuid,integer) FROM PUBLIC,anon,authenticated,service_role;
