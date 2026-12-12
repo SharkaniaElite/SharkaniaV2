@@ -106,7 +106,7 @@ test("B06 Pages retains private denials without temporary diagnostics",async()=>
 });
 
 test("B06 Pages 2024-01-01 relay uses private signed POST without unsupported fetch options and rejects redirects",async()=>{
- const protocol=await load(root+"publisher-relay-protocol.ts");
+ const protocol=await load(root+"publisher-relay-protocol.ts",{"page-routes":routes});
  const path="functions/api/marketing-v2/publisher-relay.ts";
  const code=ts.transpileModule(readFileSync(new URL("../"+path,import.meta.url),"utf8"),{compilerOptions:{target:ts.ScriptTarget.ES2023,module:ts.ModuleKind.ESNext}}).outputText.replaceAll('"../../../src/lib/marketing-v2/publisher-relay-protocol"','"'+protocol+'"');
  const {createPublisherRelay}=await import("data:text/javascript;base64,"+Buffer.from(code).toString("base64"));
@@ -149,7 +149,7 @@ test("B06 Edge retains all private denials without temporary diagnostic emission
  const {build}=await import("esbuild"),{fileURLToPath}=await import("node:url");
  const bundled=await build({entryPoints:[fileURLToPath(new URL("../scripts/marketing-v2-public-edge/runtime.ts",import.meta.url))],bundle:true,platform:"browser",format:"esm",target:"es2022",write:false,logLevel:"silent"});
  const {createPublisherEdgeHandler}=await import("data:text/javascript;base64,"+Buffer.from(bundled.outputFiles[0].text).toString("base64"));
- const {signPublisherRelay,PUBLISHER_ORIGIN,PUBLISHER_EDGE_PATH}=await import(await load(root+"publisher-relay-protocol.ts"));
+ const {signPublisherRelay,PUBLISHER_ORIGIN,PUBLISHER_EDGE_PATH}=await import(await load(root+"publisher-relay-protocol.ts",{"page-routes":routes}));
  const secret="a".repeat(64),anonKey="fixture.only.token",serviceKey="fixture.service.token";
  const config={url:PUBLISHER_ORIGIN,anonKey,serviceKey,relaySecret:secret,enabled:()=>true,contextualEnabled:()=>true};
  const command=()=>({issued:Date.now(),country:"CL",path:"/",device:"desktop",declaredAge:18,networkRisk:"unknown",measurementAllowed:false,contextual:true,action:"page",creative:null});
@@ -179,7 +179,7 @@ test("B06 Edge retains all private denials without temporary diagnostic emission
 });
 
 test("B06 relay accepts a Deno server window alias but never a DOM realm; signature failures stay private",async()=>{
- const {signPublisherRelay,verifyPublisherRelay}=await import(await load(root+"publisher-relay-protocol.ts"));
+ const {signPublisherRelay,verifyPublisherRelay}=await import(await load(root+"publisher-relay-protocol.ts",{"page-routes":routes}));
  const secret="a".repeat(64),body='{"fixture":true}',jwt="fixture.only.token";
  const signature=await signPublisherRelay(secret,body,jwt);
  const globals=["window","document","Deno"];
@@ -207,7 +207,7 @@ test("B06 hosted modern API keys preserve exact legacy contextual JWT pin and se
  const {build}=await import("esbuild"),{fileURLToPath}=await import("node:url"),{createHash}=await import("node:crypto");
  const bundle=async(file)=>(await build({entryPoints:[fileURLToPath(new URL("../scripts/marketing-v2-public-edge/"+file,import.meta.url))],bundle:true,platform:"browser",format:"esm",target:"es2022",write:false,logLevel:"silent"})).outputFiles[0].text;
  const {createPublisherEdgeHandler}=await import("data:text/javascript;base64,"+Buffer.from(await bundle("runtime.ts")).toString("base64"));
- const {signPublisherRelay,PUBLISHER_ORIGIN,PUBLISHER_EDGE_PATH}=await import(await load(root+"publisher-relay-protocol.ts"));
+ const {signPublisherRelay,PUBLISHER_ORIGIN,PUBLISHER_EDGE_PATH}=await import(await load(root+"publisher-relay-protocol.ts",{"page-routes":routes}));
  const relaySecret="a".repeat(64),legacy="fixture.only.token",modern="sb_publishable_fixture",service="sb_secret_fixture";
  const pin=createHash("sha256").update(legacy).digest("hex");
  const base={url:PUBLISHER_ORIGIN,anonKey:modern,serviceKey:service,relaySecret,enabled:()=>true,contextualEnabled:()=>true};
@@ -270,7 +270,7 @@ test("B06 hosted modern API keys preserve exact legacy contextual JWT pin and se
 test("B06 signed hosted projection and private asset survive a Deno server alias but reject DOM, foreign alias, OFF and invalid proof",async()=>{
  const {build}=await import("esbuild"),{fileURLToPath}=await import("node:url"),{createHash}=await import("node:crypto");
  const code=(await build({entryPoints:[fileURLToPath(new URL("../scripts/marketing-v2-public-edge/index.ts",import.meta.url))],bundle:true,platform:"browser",format:"esm",target:"es2022",write:false,logLevel:"silent"})).outputFiles[0].text;
- const {signPublisherRelay,PUBLISHER_ORIGIN,PUBLISHER_EDGE_PATH}=await import(await load(root+"publisher-relay-protocol.ts"));
+ const {signPublisherRelay,PUBLISHER_ORIGIN,PUBLISHER_EDGE_PATH}=await import(await load(root+"publisher-relay-protocol.ts",{"page-routes":routes}));
  const legacy="fixture.only.token",secret="a".repeat(64),service="sb_secret_fixture",sha=v=>createHash("sha256").update(v).digest("hex");
  const id="00000000-0000-4000-8000-000000000001",partner="00000000-0000-4000-8000-000000000002",creative="00000000-0000-4000-8000-000000000003",assignment="00000000-0000-4000-8000-000000000004";
  const start=new Date(Date.now()-86400000).toISOString(),end=new Date(Date.now()+86400000).toISOString(),url="https://example.invalid/";

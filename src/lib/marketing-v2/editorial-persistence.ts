@@ -28,7 +28,7 @@ export async function readEditorialWorkspace(d:EditorDraft):Promise<EditorialWor
  guard(d);const id=d.persistedId!;
  const [pieces,assignments]=await Promise.all([
   supabase.from("marketing_creatives").select("id,approved,editorial_title,editorial_description,editorial_source_url,editorial_destination_url,editorial_verified_on,editorial_review_by,editorial_custom_text,editorial_custom_code").eq("campaign_id",id).order("id").limit(101),
-  supabase.from("marketing_assignments").select("id,placement_key,content_id,priority,desktop_creative_id,mobile_creative_id,enabled,explicit_device_selection,creative_id,starts_at,ends_at").eq("campaign_id",id).not("content_id","is",null).is("category",null).in("placement_key",["article_mid","article_end"]).order("id").limit(201)
+  supabase.from("marketing_assignments").select("id,placement_key,content_id,priority,desktop_creative_id,mobile_creative_id,enabled,explicit_device_selection,creative_id,starts_at,ends_at").eq("campaign_id",id).not("content_id","is",null).is("category",null).in("placement_key",["article_mid","article_end","article_sidebar"]).order("id").limit(201)
  ]);
  check(pieces.error);check(assignments.error);
  if(!Array.isArray(pieces.data)||pieces.data.length>100||!Array.isArray(assignments.data)||assignments.data.length>200)throw new EditorError("Biblioteca o asignaciones editoriales fuera del límite.");
@@ -63,8 +63,8 @@ export async function savePieceEditorial(d:EditorDraft,pieceId:string,editorial:
 }
 export async function saveArticleProposal(d:EditorDraft,input:ProposalInput,existingId:string|null,remove=false):Promise<number>{
  guard(d,true);
- if(!uuid(input.articleId)||!["article_mid","article_end"].includes(input.placement)||!Number.isInteger(input.priority)||input.priority<0||input.priority>100||
- !(input.desktop===null||uuid(input.desktop))||!(input.mobile===null||uuid(input.mobile))||!(existingId===null||uuid(existingId))||(remove&&!existingId))throw new EditorError("Propuesta editorial inválida.");
+ if(!uuid(input.articleId)||!["article_mid","article_end","article_sidebar"].includes(input.placement)||!Number.isInteger(input.priority)||input.priority<0||input.priority>100||
+ !(input.desktop===null||uuid(input.desktop))||!(input.mobile===null||uuid(input.mobile))||(input.placement==="article_sidebar"&&input.mobile!==null)||!(existingId===null||uuid(existingId))||(remove&&!existingId))throw new EditorError("Propuesta editorial inválida.");
  const {data,error}=await supabase.rpc("marketing_save_article_proposal",{p_campaign:d.persistedId,p_expected_revision:d.revision,p_article:input.articleId,p_placement:input.placement,p_priority:input.priority,p_desktop:remove?null:input.desktop,p_mobile:remove?null:input.mobile,p_remove:remove});check(error);
  const revision=receipt(data,d);if(!record(data)||!uuid(data.assignmentId)||(existingId&&data.assignmentId!==existingId)||data.removed!==remove)throw new EditorError("Respuesta de asignación inesperada.",true);
  return revision;
@@ -87,7 +87,7 @@ function snapshotPiece(v:unknown):SnapshotPiece{
  return {id:v.id,campaignId:v.campaignId,device:v.device,format:v.format,width:v.width,height:v.height,approved:v.approved,alt:v.alt,editorial:parseRedactedPieceEditorial(v.editorial)};
 }
 export async function readArticleEditorialPreview(articleId:string,placement:EditorialPlacement):Promise<ArticleEditorialSnapshot>{
- guard();if(!uuid(articleId)||!(placement==="article_mid"||placement==="article_end"))throw new EditorError("Contexto editorial inválido.");
+ guard();if(!uuid(articleId)||!(placement==="article_mid"||placement==="article_end"||placement==="article_sidebar"))throw new EditorError("Contexto editorial inválido.");
  const {data,error}=await supabase.rpc("marketing_read_article_editorial_preview",{p_article:articleId,p_placement:placement});check(error);
  if(!record(data)||!Array.isArray(data.proposals)||data.proposals.length>200||!Array.isArray(data.pieces)||data.pieces.length>400)throw new EditorError("Simulación no disponible.");
  const rule=parseRule(data.rule,articleId),proposals=(data.proposals as unknown[]).map(parseEditorialProposal),pieces=(data.pieces as unknown[]).map(snapshotPiece);

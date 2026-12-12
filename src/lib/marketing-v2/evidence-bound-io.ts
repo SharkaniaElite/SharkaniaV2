@@ -10,7 +10,7 @@ function time(v:unknown):number{
  if(!Number.isFinite(n)||new Date(n).toISOString()!==(v.length===20?v.replace("Z",".000Z"):v))throw Error("invalid clock");
  return n;
 }
-const contentKey=(c:ContentContext)=>JSON.stringify([c.path,c.family,c.contentId,c.category??null,c.articleLength??null,c.editoriallyRelevant??null,c.sponsorship.kind,c.sponsorship.kind==="exclusive"?c.sponsorship.partnerId:null,c.sponsorship.kind==="exclusive"?c.sponsorship.partnerSlug:null]);
+const contentKey=(c:ContentContext)=>JSON.stringify([c.path,c.family,c.contentId,c.contextRevision??null,c.category??null,c.articleLength??null,c.editoriallyRelevant??null,c.sponsorship.kind,c.sponsorship.kind==="exclusive"?c.sponsorship.partnerId:null,c.sponsorship.kind==="exclusive"?c.sponsorship.partnerSlug:null]);
 /** Total response budget for disposable reads. Signal propagated to each provider. Underlying I/O must honor it;
  * optional legacy provider arguments preserve existing isolated callers. No mutation or SDK here.
  * Late results cannot authorize a response or initiate further guarded reads.

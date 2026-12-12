@@ -1,6 +1,7 @@
 // src/pages/noticias.tsx
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { MarketingV2PreviewSlot } from "../components/marketing/marketing-v2-page-preview";
 import { PageShell } from "../components/layout/page-shell";
 import { ArenaPageHero } from "../components/arena/arena-page-hero";
 import { SEOHead } from "../components/seo/seo-head";
@@ -86,6 +87,7 @@ export function NoticiasPage() {
           </div>
         </section>
 
+        <MarketingV2PreviewSlot placement="news_directory" />
         {/* ══ CONTENIDO DE NOTICIAS ══ */}
         <section className="arena-interior-container">
           {loading ? (

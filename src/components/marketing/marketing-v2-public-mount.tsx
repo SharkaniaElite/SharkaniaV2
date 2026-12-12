@@ -1,17 +1,27 @@
-import {useEffect,useMemo,useState} from "react";
+import {useCallback,useEffect,useMemo,useState} from "react";
 import type {ReactNode} from "react";
 import {useLocation} from "react-router-dom";
 import {supabase} from "../../lib/supabase";
 import {createIsolatedProtectedPreviewClient} from "../../lib/marketing-v2/protected-preview-client";
 import {MarketingV2PagePreview} from "./marketing-v2-page-preview";
-import type {Device} from "../../lib/marketing-v2/core";
+import type {Device,PlacementKey} from "../../lib/marketing-v2/core";
+import {reviewedPublisherPlacement} from "../../lib/marketing-v2/page-routes";
+import {ReviewedMountRegistration} from "./marketing-v2-reviewed-slot";
 import {publicMountAllowed} from "../../lib/marketing-v2/public-mount-policy";
 
 /** Actual App mount, deliberately dormant until separate build opt-in.
  * Pages onRequest remains hard OFF; this does not grant eligibility or consent.
  * No links, tracking, SDK, direct storage URL or fallback. */
 export function MarketingV2PublicMount({mode,transportEnabled,children}:{mode:unknown;transportEnabled:unknown;children:ReactNode}){
- const {pathname}=useLocation();
+ const {pathname,key:locationKey}=useLocation();
+ const placement=reviewedPublisherPlacement(pathname);
+ const [registered,setRegistered]=useState<{path:string;locationKey:string;placement:PlacementKey;token:symbol}|null>(null);
+ const register=useCallback((path:string,key:string,slot:PlacementKey)=>{
+  if(reviewedPublisherPlacement(path)!==slot)return ()=>{};
+  const token=Symbol();setRegistered({path,locationKey:key,placement:slot,token});
+  return ()=>setRegistered(previous=>previous?.token===token?null:previous);
+ },[]);
+ const ready=placement===null||(registered?.path===pathname&&registered.locationKey===locationKey&&registered.placement===placement);
  const origin=typeof window==="undefined"?"":window.location.origin;
  const allowed=publicMountAllowed(mode,transportEnabled,origin,pathname);
  const [identity,setIdentity]=useState<{token:string|null;revision:number}>({token:null,revision:0});
@@ -37,6 +47,6 @@ export function MarketingV2PublicMount({mode,transportEnabled,children}:{mode:un
  const client=useMemo(()=>createIsolatedProtectedPreviewClient(request=>fetch(request),()=>identity.token,()=>declared,true,contextual,guestMeasurement),[identity.token,declared,contextual,guestMeasurement]);
  // Invalidate projection immediately on session changes without remounting routes.
  // The provider owns cancellation, expiry and object URL cleanup.
- return <MarketingV2PagePreview scopeKey={String(identity.revision)} path={pathname} device={device}
-  mode={allowed&&(identity.token||contextual)&&declared?"v2":"off"} loadPage={client.loadPage} renewPage={contextual?client.renewPage:undefined} loadAsset={client.loadAsset} recordEvent={client.recordEvent} guestMeasurement={guestMeasurement?client:undefined}>{children}</MarketingV2PagePreview>;
+ return <ReviewedMountRegistration.Provider value={register}><MarketingV2PagePreview scopeKey={String(identity.revision)} path={pathname} device={device}
+  mode={allowed&&ready&&(identity.token||contextual)&&declared?"v2":"off"} loadPage={client.loadPage} renewPage={contextual?client.renewPage:undefined} loadAsset={client.loadAsset} recordEvent={client.recordEvent} guestMeasurement={guestMeasurement?client:undefined}>{children}</MarketingV2PagePreview></ReviewedMountRegistration.Provider>;
 }

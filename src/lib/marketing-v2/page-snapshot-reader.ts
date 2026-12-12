@@ -13,7 +13,12 @@ export function createIsolatedSnapshotReader(rpc:ServerRpc,assetOrigin:"https://
    const declared=scope.declaredAgeThreshold!==undefined;
    if(declared&&(scope.declaredAgeThreshold!==18||scope.verifiedAgeThreshold!==null)||scope.locationOnly===true&&!declared)return null;
    if(scope.networkRisk!==undefined&&scope.networkRisk!=="clear"&&scope.networkRisk!=="unknown"||scope.networkRisk==="unknown"&&!declared)return null;
-   const {data,error}=await rpc(scope.locationOnly===true?"marketing_read_publisher_snapshot":declared?"marketing_read_declared_page_snapshot":"marketing_read_page_snapshot",{p_country:scope.countryCode,...(declared?{p_declared_age:18,...(scope.networkRisk==="unknown"&&scope.locationOnly!==true?{p_network_risk:"unknown"}:{})}:{p_age:scope.verifiedAgeThreshold}),p_device:scope.device,p_placements:[...scope.placements],p_content_id:scope.contentId??null,p_category:scope.category??null,p_sponsor_id:scope.exclusivePartnerId??null,p_sponsor_slug:scope.exclusivePartnerSlug??null},signal);
+   const reviewed=scope.contextPath!==undefined||scope.contextRevision!==undefined;
+   if(reviewed&&(!declared||scope.locationOnly!==true||scope.placements.length!==1||
+    !["tournament_info","club_info","league_info","education_end","promotion_detail"].includes(scope.placements[0]??"")||
+    typeof scope.contextPath!=="string"||scope.contextPath.length>512||!/^\/[a-z0-9]+(?:-[a-z0-9]+)*(?:\/[a-z0-9]+(?:-[a-z0-9]+)*){0,2}$/.test(scope.contextPath)||
+    typeof scope.contextRevision!=="number"||!Number.isInteger(scope.contextRevision)||scope.contextRevision<1||scope.contextRevision>2147483647||!uuid(scope.contentId)||scope.category!==undefined))return null;
+   const {data,error}=await (reviewed?rpc("marketing_read_reviewed_publisher_snapshot",{p_country:scope.countryCode,p_declared_age:18,p_device:scope.device,p_path:scope.contextPath,p_placement:scope.placements[0],p_context_revision:scope.contextRevision},signal):rpc(scope.locationOnly===true?"marketing_read_publisher_snapshot":declared?"marketing_read_declared_page_snapshot":"marketing_read_page_snapshot",{p_country:scope.countryCode,...(declared?{p_declared_age:18,...(scope.networkRisk==="unknown"&&scope.locationOnly!==true?{p_network_risk:"unknown"}:{})}:{p_age:scope.verifiedAgeThreshold}),p_device:scope.device,p_placements:[...scope.placements],p_content_id:scope.contentId??null,p_category:scope.category??null,p_sponsor_id:scope.exclusivePartnerId??null,p_sponsor_slug:scope.exclusivePartnerSlug??null},signal));
    if(error||!record(data))return null;
    for(const key of ["partners","campaigns","permissions","creatives","assignments","enabledPlacements"]){
     if(!Array.isArray(data[key])||(data[key] as unknown[]).length>200)return null;

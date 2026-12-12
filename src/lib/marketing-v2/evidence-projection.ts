@@ -2,7 +2,7 @@ import {createIsolatedPageProjection} from "./page-projection";
 import type {Audience,ContentContext,IsolatedConfig,PageProjection,Providers} from "./page-projection";
 import type {Device} from "./core";
 const empty=():PageProjection=>({pieces:[],validUntil:null,cacheControl:"private, no-store, max-age=0",legacyFallback:false});
-const key=(c:ContentContext)=>JSON.stringify([c.path,c.family,c.contentId,c.category??null,c.articleLength??null,c.editoriallyRelevant??null,c.sponsorship.kind,c.sponsorship.kind==="exclusive"?c.sponsorship.partnerId:null,c.sponsorship.kind==="exclusive"?c.sponsorship.partnerSlug:null]);
+const key=(c:ContentContext)=>JSON.stringify([c.path,c.family,c.contentId,c.contextRevision??null,c.category??null,c.articleLength??null,c.editoriallyRelevant??null,c.sponsorship.kind,c.sponsorship.kind==="exclusive"?c.sponsorship.partnerId:null,c.sponsorship.kind==="exclusive"?c.sponsorship.partnerSlug:null]);
 /** Isolated adapter: fresh context and evidence recheck before returning a projection.
  * No production transport. Trusted content/source readers must bound their own I/O.
  */

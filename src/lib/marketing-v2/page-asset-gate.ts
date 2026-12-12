@@ -21,7 +21,12 @@ export function createIsolatedAssetProofReader(rpc:Rpc){
    const declared=scope.declaredAgeThreshold!==undefined;
    if(declared&&(scope.declaredAgeThreshold!==18||scope.verifiedAgeThreshold!==null)||scope.locationOnly===true&&!declared)return null;
    if(scope.networkRisk!==undefined&&scope.networkRisk!=="clear"&&scope.networkRisk!=="unknown"||scope.networkRisk==="unknown"&&!declared)return null;
-   const {data,error}=await rpc(declared?"marketing_read_declared_asset_proof":"marketing_read_asset_proof",{p_country:scope.countryCode,...(declared?{p_declared_age:18,...(scope.networkRisk==="unknown"?{p_network_risk:"unknown"}:{}),...(scope.locationOnly===true?{p_location_only:true}:{})}:{p_age:scope.verifiedAgeThreshold}),p_device:scope.device,p_placements:[...scope.placements],p_content_id:scope.contentId??null,p_category:scope.category??null,p_sponsor_id:scope.exclusivePartnerId??null,p_sponsor_slug:scope.exclusivePartnerSlug??null,p_creative:id},signal);
+   const reviewed=scope.contextPath!==undefined||scope.contextRevision!==undefined;
+   if(reviewed&&(!declared||scope.locationOnly!==true||scope.placements.length!==1||
+    !["tournament_info","club_info","league_info","education_end","promotion_detail"].includes(scope.placements[0]??"")||
+    typeof scope.contextPath!=="string"||scope.contextPath.length>512||!/^\/[a-z0-9]+(?:-[a-z0-9]+)*(?:\/[a-z0-9]+(?:-[a-z0-9]+)*){0,2}$/.test(scope.contextPath)||
+    typeof scope.contextRevision!=="number"||!Number.isInteger(scope.contextRevision)||scope.contextRevision<1||scope.contextRevision>2147483647||!uuid(scope.contentId)||scope.category!==undefined))return null;
+   const {data,error}=await (reviewed?rpc("marketing_read_reviewed_publisher_proof",{p_country:scope.countryCode,p_declared_age:18,p_device:scope.device,p_path:scope.contextPath,p_placement:scope.placements[0],p_context_revision:scope.contextRevision,p_creative:id},signal):rpc(declared?"marketing_read_declared_asset_proof":"marketing_read_asset_proof",{p_country:scope.countryCode,...(declared?{p_declared_age:18,...(scope.networkRisk==="unknown"?{p_network_risk:"unknown"}:{}),...(scope.locationOnly===true?{p_location_only:true}:{})}:{p_age:scope.verifiedAgeThreshold}),p_device:scope.device,p_placements:[...scope.placements],p_content_id:scope.contentId??null,p_category:scope.category??null,p_sponsor_id:scope.exclusivePartnerId??null,p_sponsor_slug:scope.exclusivePartnerSlug??null,p_creative:id},signal));
    return error?null:parseProof(data,id);
   }catch{return null;}
  };
