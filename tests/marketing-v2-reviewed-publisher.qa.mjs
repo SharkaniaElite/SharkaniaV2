@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
 import {readFileSync} from "node:fs";
+import {spawnSync} from "node:child_process";
 export async function runReviewedPublisherQA({owner,svc,anon,player,identity,campaign,partner,desktop,mobile,wrongCreative}){
  assert.equal(process.env.GITHUB_ACTIONS,"true");assert.equal(process.env.QA_SUPABASE_URL,"http://127.0.0.1:54321");
  assert.equal(process.env.PGHOST,"127.0.0.1");assert.equal(process.env.PGPORT,"55432");
@@ -145,7 +146,14 @@ export async function runReviewedPublisherQA({owner,svc,anon,player,identity,cam
   check("has_function_privilege('service_role',"+q(signature)+",'EXECUTE')","service allowed");
  }
  flush();
- owner(setup+statements.join("\n")+"ROLLBACK;");
+ // psql -c sends a multi-statement string as one query message, keeping
+ // statement_timestamp() fixed before the events are written by clock_timestamp().
+ // stdin executes each top-level statement separately on the SAME connection;
+ // BEGIN/ROLLBACK, ON_ERROR_STOP and every assertion remain intact.
+ const transaction=spawnSync("psql",["-X","-qAt","-v","ON_ERROR_STOP=1","-f","-"],{
+  input:setup+"\n"+statements.join("\n")+"\nROLLBACK;\n",encoding:"utf8"
+ });
+ assert.equal(transaction.status,0,transaction.stderr?.slice(0,1800)||transaction.error?.message);
  }finally{
   for(const p of previous)owner("update marketing_v2_private.consent_policy set enabled="+p.enabled+",version="+sqlText(p.version)+",notice_sha256="+sqlText(p.notice_sha256)+" where purpose="+q(p.purpose));
   await actor.client.auth.signOut();
