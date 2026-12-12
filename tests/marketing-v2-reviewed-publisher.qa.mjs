@@ -1,6 +1,6 @@
 // Disposable real Postgres + private Storage metadata from already-approved lifecycle fixture.
 import assert from "node:assert/strict";
-import {randomUUID} from "node:crypto";
+import {randomUUID,createHash} from "node:crypto";
 import {readFileSync} from "node:fs";
 import {spawnSync} from "node:child_process";
 export async function runReviewedPublisherQA({owner,svc,anon,player,identity,campaign,partner,desktop,mobile,wrongCreative}){
@@ -65,6 +65,8 @@ export async function runReviewedPublisherQA({owner,svc,anon,player,identity,cam
  const actor=await identity();
  const previous=JSON.parse(owner("select jsonb_agg(to_jsonb(p) order by purpose) from marketing_v2_private.consent_policy p"));
  const sqlText=v=>v===null?"null":q(v),gens={};
+ const higher=randomUUID(),higherPiece=randomUUID(),higherKey=higher+"/"+higherPiece+".png";
+ let higherUploaded=false;
  try{
   for(const purpose of ["commercial_display","commercial_measurement"]){
    owner("update marketing_v2_private.consent_policy set enabled=true,version='reviewed-qa-v1',notice_sha256='"+ "b".repeat(64)+"' where purpose="+q(purpose));
@@ -121,8 +123,16 @@ export async function runReviewedPublisherQA({owner,svc,anon,player,identity,cam
  statements.push("update marketing_v2_private.surface_context_reviews set revision=2 where path='/glosario';");
  check(snap("/glosario","education_end","desktop",1)+" IS NULL AND "+snap("/glosario","education_end","desktop",2)+" IS NULL AND "+proof("/glosario","education_end","desktop",desktop,2)+" IS NULL","new review does not silently renew assignment");flush();
  statements.push("update marketing_v2_private.surface_context_reviews set revision=1 where path='/glosario';");
- const higher=randomUUID(),higherPiece=randomUUID();
- statements.push("update public.marketing_assignments set priority=50 where campaign_id="+q(campaign)+" and placement_key='education_end' and content_id="+q(staticId)+";insert into public.marketing_campaigns(id,partner_id,slug,title) values("+[q(higher),q(partner),q("qa-"+higher),"'Synthetic higher intent'"].join(",")+");insert into public.marketing_creatives(id,campaign_id,device,format,storage_path,width,height,alt,checksum) select "+q(higherPiece)+","+q(higher)+",device,format,"+q(higher+"/"+higherPiece+".png")+",width,height,alt,checksum from public.marketing_creatives where id="+q(desktop)+";insert into public.marketing_assignments(campaign_id,placement_key,content_id,enabled,priority,explicit_device_selection,desktop_creative_id) values("+q(higher)+",'education_end',"+q(staticId)+",true,100,true,"+q(higherPiece)+");");
+ // Copy actual private fixture bytes and their verified registration metadata.
+ // Never invent verification fields or a storage object for the higher intent.
+ const original=JSON.parse(owner("select jsonb_build_object('path',storage_path,'checksum',checksum,'bytes',verified_bytes,'mime',verified_mime) from public.marketing_creatives where id="+q(desktop)));
+ const downloaded=await svc.storage.from("marketing-v2-drafts").download(original.path);
+ assert.ok(!downloaded.error,downloaded.error?.message);
+ const bytes=Buffer.from(await downloaded.data.arrayBuffer());
+ assert.equal(original.mime,"image/png");assert.equal(bytes.length,original.bytes);assert.equal(createHash("sha256").update(bytes).digest("hex"),original.checksum);
+ const copied=await svc.storage.from("marketing-v2-drafts").upload(higherKey,bytes,{contentType:"image/png",upsert:false});
+ assert.ok(!copied.error,copied.error?.message);higherUploaded=true;
+ statements.push("update public.marketing_assignments set priority=50 where campaign_id="+q(campaign)+" and placement_key='education_end' and content_id="+q(staticId)+";insert into public.marketing_campaigns(id,partner_id,slug,title) values("+[q(higher),q(partner),q("qa-"+higher),"'Synthetic higher intent'"].join(",")+");insert into public.marketing_creatives(id,campaign_id,device,format,storage_path,width,height,alt,checksum,verified_mime,verified_bytes,verified_at,verified_by,registration_expected_revision,editorial_title,editorial_source_url,editorial_destination_url,editorial_verified_on,editorial_review_by) select "+q(higherPiece)+","+q(higher)+",device,format,"+q(higherKey)+",width,height,alt,checksum,verified_mime,verified_bytes,verified_at,verified_by,1,editorial_title,editorial_source_url,editorial_destination_url,editorial_verified_on,editorial_review_by from public.marketing_creatives where id="+q(desktop)+";insert into public.marketing_assignments(campaign_id,placement_key,content_id,enabled,priority,explicit_device_selection,desktop_creative_id) values("+q(higher)+",'education_end',"+q(staticId)+",true,100,true,"+q(higherPiece)+");");
  check(snap("/glosario","education_end")+" IS NULL","unbound highest intent blocks eligible lower");flush();
  statements.push("delete from public.marketing_assignments where campaign_id="+q(higher)+";delete from public.marketing_creatives where id="+q(higherPiece)+";delete from public.marketing_campaigns where id="+q(higher)+";");
  check(snap("/glosario","education_end")+" IS NOT NULL","lower restored after higher intent removal");flush();
@@ -155,6 +165,7 @@ export async function runReviewedPublisherQA({owner,svc,anon,player,identity,cam
  });
  assert.equal(transaction.status,0,transaction.stderr?.slice(0,1800)||transaction.error?.message);
  }finally{
+  if(higherUploaded){const removed=await svc.storage.from("marketing-v2-drafts").remove([higherKey]);assert.ok(!removed.error,removed.error?.message);}
   for(const p of previous)owner("update marketing_v2_private.consent_policy set enabled="+p.enabled+",version="+sqlText(p.version)+",notice_sha256="+sqlText(p.notice_sha256)+" where purpose="+q(p.purpose));
   await actor.client.auth.signOut();
   await svc.auth.admin.deleteUser(actor.userId);
