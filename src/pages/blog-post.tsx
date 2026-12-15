@@ -24,6 +24,7 @@ import { claimBlogReward } from "../lib/api/players";
 import { supabase } from "../lib/supabase";
 import { getEditorialPath, getEditorialSection, getEditorialSectionLabel } from "../lib/editorial-routing";
 import { getRumbleEmbedUrl } from "../lib/rumble-embed";
+import { getYouTubeShortEmbedUrl } from "../lib/youtube-short-embed";
 
 // Importaciones para interceptar las landings dinámicas
 import { PromoFreerollPage } from "./promo-freeroll";
@@ -174,6 +175,27 @@ function BlockRenderer({ block, inlineImage, h2Index, postTitle, glossaryTerms, 
   }
 
   if (block.type === "video") {
+    const youtubeSrc = getYouTubeShortEmbedUrl(block.value);
+    if (youtubeSrc) {
+      return (
+        <figure className="my-10 mx-auto w-full max-w-[360px]">
+          <div className="overflow-hidden rounded-xl border border-sk-border-2 bg-[#0a0a0a] shadow-lg">
+            <iframe
+              src={youtubeSrc}
+              title="YouTube Short en Sharkania"
+              loading="lazy"
+              className="block w-full aspect-[9/16]"
+              allow="encrypted-media; fullscreen; picture-in-picture"
+              allowFullScreen
+              referrerPolicy="strict-origin-when-cross-origin"
+            />
+          </div>
+          <figcaption className="text-center text-sk-xs text-sk-text-4 mt-3">
+            <a href={block.value} target="_blank" rel="noopener noreferrer" className="underline">Ver en YouTube</a>
+          </figcaption>
+        </figure>
+      );
+    }
     const rumbleSrc = getRumbleEmbedUrl(block.value);
     return (
       <figure className="my-10">
