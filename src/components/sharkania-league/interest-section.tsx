@@ -106,12 +106,12 @@ export function InterestSection() {
     <div className="grid gap-6 lg:grid-cols-[1fr_1fr] lg:items-start">
       <div>
         <h2 className="flex items-center gap-2 text-xl font-extrabold sm:text-2xl"><Bell className="text-cyan-300"/> ¿Te interesa participar en enero?</h2>
-        <p className="mt-2 max-w-lg text-sm leading-relaxed text-slate-300">La primera fecha está anunciada para el 3 de enero a las 21:00 (Chile). Déjanos tu WhatsApp si deseas recibir un recordatorio el 2 de enero. No es una inscripción al torneo ni implica un compromiso de participar.</p>
+        <p className="mt-2 max-w-lg text-sm leading-relaxed text-slate-300">La primera fecha está anunciada para el 3 de enero a las 21:00 (Chile). Déjanos tu WhatsApp y te recordaremos el inicio el 2 de enero. También podrás recibir avisos de próximas ediciones de Sharkania League. No es una inscripción al torneo ni implica un compromiso de participar.</p>
         {enabled && !count.isError && count.data != null && <div aria-live="polite" className="mt-4 inline-flex items-center gap-3 rounded-lg border border-cyan-300/25 bg-cyan-950/40 px-4 py-3 text-cyan-300"><Users aria-hidden="true"/><span><strong className="text-2xl font-black tabular-nums">{count.data}</strong><span className="ml-2 text-sm font-semibold">interesados confirmados</span></span></div>}
-        <p className="mt-3 text-xs leading-relaxed text-slate-400">Tu número será privado y se utilizará solo para gestionar este aviso de enero. Puedes solicitar la eliminación del registro a la administración al +56 9 7791 0256.</p>
+        <p className="mt-3 text-xs leading-relaxed text-slate-400">Tu número será privado y se conservará para los recordatorios de Sharkania League hasta que solicites dejar de recibirlos. Puedes pedir la baja y eliminación del registro cuando quieras al +56 9 7791 0256.</p>
       </div>
       {closed ? <p className="rounded-lg border border-white/10 p-4 text-sm text-slate-300">El registro de recordatorios de enero ha cerrado.</p> :
-      success ? <div role="status" className="rounded-lg border border-cyan-300/25 bg-cyan-950/30 p-5 text-sm"><CheckCircle className="mb-2 text-cyan-300"/><strong>Solicitud recibida.</strong><p className="mt-2 text-slate-300">La organización gestionará el recordatorio. No necesitas volver a enviar tu número.</p></div> :
+      success ? <div role="status" className="rounded-lg border border-cyan-300/25 bg-cyan-950/30 p-5 text-sm"><CheckCircle className="mb-2 text-cyan-300"/><strong>Solicitud recibida.</strong><p className="mt-2 text-slate-300">Te avisaremos del inicio de enero y de próximas temporadas. No necesitas volver a enviar tu número.</p></div> :
       <form onSubmit={submit} className="space-y-3 ph-no-capture" data-ph-no-capture autoComplete="off">
         {!enabled && <p role="status" className="rounded-md bg-slate-950/60 p-3 text-sm text-slate-300">El registro de recordatorios todavía no está habilitado.</p>}
         <label className="block text-sm font-semibold">WhatsApp
@@ -122,7 +122,7 @@ export function InterestSection() {
         </label>
         <label className="flex items-start gap-2 text-sm leading-relaxed text-slate-300">
           <input type="checkbox" required checked={consent} onChange={e=>setConsent(e.target.checked)} disabled={!enabled || submitting} className="mt-1 accent-cyan-300"/>
-          Acepto que Sharkania me contacte por WhatsApp para recordarme el inicio de enero. Confirmo que tengo 18 años o más.
+          Acepto recibir por WhatsApp recordatorios de Sharkania League de enero y de futuras temporadas hasta que solicite la baja. Confirmo que tengo 18 años o más.
         </label>
         {enabled && <div ref={challenge} className="min-h-[65px]"/>}
         {challengeFailed && <p role="alert" className="text-xs text-amber-200">No se cargó la verificación. Recarga la página para continuar.</p>}
