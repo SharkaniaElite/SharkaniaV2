@@ -143,7 +143,7 @@ export function SharkaniaLeaguePage(){
           <li><strong className="text-white">Resultados.</strong> Publicación después de cada fecha. <a href="#tabla-puntos" className="text-cyan-300 hover:underline">Ver tabla de puntos.</a></li>
         </ul>
         <div className="mt-4 flex flex-wrap items-center gap-4 border-t border-white/10 pt-4">
-          <a href="/docs/sharkania-league/SHARKANIA_LEAGUE_2027_Bases.pdf" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 font-bold text-cyan-300 hover:underline"><FileText size={19} aria-hidden="true"/> Descargar bases (PDF)</a>
+          <a href="/docs/sharkania-league/SHARKANIA_LEAGUE_2027_Bases.pdf?v=65e3e846" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 font-bold text-cyan-300 hover:underline"><FileText size={19} aria-hidden="true"/> Descargar bases (PDF)</a>
           <a href="#calendario" className="font-semibold text-cyan-300 hover:underline">Ver calendario</a>
           <a href="#simulacion-premios" className="font-semibold text-cyan-300 hover:underline">Ver simulación de premios</a>
         </div>

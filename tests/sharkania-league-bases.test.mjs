@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 test("Sharkania League links the local PDF, explicit participation steps and contact", () => {
   const page = readFileSync(new URL("../src/pages/sharkania-league.tsx", import.meta.url), "utf8");
   const pdfPath = "/docs/sharkania-league/SHARKANIA_LEAGUE_2027_Bases.pdf";
-  assert.ok(page.includes('href="' + pdfPath + '"'));
+  assert.ok(page.includes('href="' + pdfPath + '?v=65e3e846"'));
   assert.ok(page.includes('href="https://wa.me/56977910256"'));
   assert.ok(page.includes('href="https://clubgg.app.link/p8xEUcC2U8b"'));
   assert.ok(page.includes("802592"));
