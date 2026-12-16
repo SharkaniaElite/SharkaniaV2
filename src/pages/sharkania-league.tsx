@@ -1,8 +1,9 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { InterestSection } from "../components/sharkania-league/interest-section";
 import { PrizeExamples } from "../components/sharkania-league/prize-examples";
 import { TOTAL_BUY_IN_USD, TOURNAMENT_BUY_IN_USD, MONTHLY_POOL_PER_ENTRY_USD, ADMIN_FEE_USD } from "../lib/sharkania-league/prize-simulation";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
+import { isLeagueInterestDeepLink, LEAGUE_INTEREST_HASH, LEAGUE_INTEREST_ID, scheduleLeagueInterestScroll } from "../lib/sharkania-league/interest-anchor";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, FileText, ShieldCheck, Trophy } from "lucide-react";
 import { PageShell } from "../components/layout/page-shell";
@@ -60,6 +61,21 @@ function RankingRow({row}:{row:DisplayStanding}){
 }
 
 export function SharkaniaLeaguePage(){
+  const { pathname, hash, key } = useLocation();
+  useEffect(() => {
+    if (!isLeagueInterestDeepLink(pathname, hash)) return;
+    return scheduleLeagueInterestScroll({
+      target: () => document.getElementById(LEAGUE_INTEREST_ID),
+      blocked: () => !!document.getElementById("age-verification-title") || document.body.style.overflow === "hidden",
+      requestFrame: callback => window.requestAnimationFrame(callback),
+      cancelFrame: id => window.cancelAnimationFrame(id),
+      observe: callback => {
+        const observer = new MutationObserver(callback);
+        observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["style"] });
+        return () => observer.disconnect();
+      },
+    });
+  }, [pathname, hash, key]);
   const [month,setMonth]=useState(seasonMonth);
   const [search,setSearch]=useState("");
   const [page,setPage]=useState(0);
@@ -100,7 +116,8 @@ export function SharkaniaLeaguePage(){
               {["NLH Freezeout","Best 5", "USD " + TOTAL_BUY_IN_USD + " por fecha","Domingos y lunes · 21:00 Chile"].map(x=><span key={x} className="rounded-full border border-cyan-300/20 bg-black/30 px-3 py-1.5 text-slate-200">{x}</span>)}
             </div>
             <div className="mt-6 flex flex-wrap gap-3">
-              <a href="#como-participar" className="inline-flex items-center justify-center rounded-md bg-cyan-300 px-5 py-3 font-bold text-slate-950 hover:bg-cyan-200">Cómo participar</a>
+              <Link to={LEAGUE_INTEREST_HASH} className="inline-flex items-center justify-center rounded-md bg-cyan-300 px-5 py-3 font-bold text-slate-950 hover:bg-cyan-200">Avísame cuando empiece</Link>
+              <a href="#como-participar" className="inline-flex items-center justify-center rounded-md border border-cyan-300/30 px-5 py-3 font-bold text-cyan-300 hover:bg-cyan-950/50">Cómo participar</a>
               <a href="#clasificacion" className="inline-flex items-center gap-2 rounded-md border border-cyan-300/30 px-5 py-3 font-bold text-cyan-300 hover:bg-cyan-950/50"><Trophy size={19}/> Ver clasificación</a>
             </div>
           </div>
