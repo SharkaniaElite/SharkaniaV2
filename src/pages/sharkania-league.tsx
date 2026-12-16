@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ShieldCheck, Trophy } from "lucide-react";
+import { ArrowLeft, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, FileText, ShieldCheck, Trophy } from "lucide-react";
 import { PageShell } from "../components/layout/page-shell";
 import { SEOHead } from "../components/seo/seo-head";
 import { useLeagues, useLeagueStandings } from "../hooks/use-leagues";
@@ -154,7 +154,13 @@ export function SharkaniaLeaguePage(){
             <li><strong className="text-white">Desempates.</strong> Se comparan las cinco mejores posiciones, sin favorecer participaciones adicionales. Si el empate absoluto afecta posiciones premiadas, se resuelve mediante un desempate deportivo.</li>
             <li><strong className="text-white">Resultados.</strong> Se publican tras cada torneo; puedes revisar las fechas que suman o se descartan en tu clasificación.</li>
             <li><strong className="text-white">ClubGG:</strong> Sharkania League · ID 802592. Consulta los requisitos y condiciones aplicables antes de participar.</li>
+            <li><strong className="text-white">Carga de fichas virtuales.</strong> Para consultas sobre la asignación de fichas sin valor monetario del club, contacta a la administración al <a href="tel:+56977910256" className="font-semibold text-cyan-300 underline-offset-4 hover:underline">+56 9 7791 0256</a>.</li>
           </ul>
+          <div className="mt-5 rounded-lg border border-cyan-300/20 bg-cyan-950/25 p-4">
+            <a href="/docs/sharkania-league/SHARKANIA_LEAGUE_2027_Bases.pdf" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 font-bold text-cyan-300 underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-cyan-300"><FileText size={19} aria-hidden="true"/> Consultar bases deportivas (PDF)</a>
+            <p className="mt-1 text-xs leading-relaxed text-slate-400">Versión para revisión · Reglamento, puntuación, ciegas y condiciones de participación.</p>
+          </div>
+          <p className="mt-4 text-xs font-semibold leading-relaxed text-slate-400">ClubGG es un cliente gratuito de póker con fichas de juego sin valor monetario. No patrocina, avala ni organiza esta actividad independiente.</p>
         </div>
         <div className="rounded-xl border border-white/10 bg-slate-900/70 p-5 sm:p-6">
           <h2 className="text-xl font-extrabold">Tabla de puntos por posición</h2>

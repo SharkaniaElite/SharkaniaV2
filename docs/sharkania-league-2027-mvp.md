@@ -47,3 +47,10 @@ Test: node --test tests/sharkania-league-ranking-view.test.mjs (synthetic data).
 
 ## Blind structure — owner supplied screenshots
 The public page shows exact ClubGG Hyper Turbo structure for levels 1–24, 7,000 starting chips (140 BB), 9 minutes per level and 5-minute breaks every 55 minutes. The first 24 levels are not a tournament time limit; further levels may occur. Added exact fixture test for the full 24-level table, including rounded antes 8/23/38.
+
+## Bases deportivas y contacto — 16/12/2026
+- Added the administration phone supplied by the owner and a link to the five-page review PDF at `/docs/sharkania-league/SHARKANIA_LEAGUE_2027_Bases.pdf` (Vite public assets).
+- PDF consolidates approved sporting rules, tournament settings, levels 1–24, and the proposed monthly distribution percentages, expressly conditional on an admissible implementation; unresolved cases remain marked. The organizer opted not to run a pilot.
+- ClubGG's published [media guideline](https://www.clubgg.com/media-guideline) expressly prohibits public promotion of payment methods and states its play-money disclaimer; [terms](https://www.clubgg.com/poker-terms-of-service), sections 7, 19–20, limit the platform to play money and describe official tournament ticket restoration efforts. No public payment-method advertisement or money-transfer workflow was added; commercial authorization remains unverified. The contact is for club administration / virtual chip inquiries only. No production changes.
+
+Regenerate the PDF from the repository root with `python scripts/generate-sharkania-league-bases.py` (ReportLab and Pillow required; no new app dependency). This script reads the exact blind structure and existing escudo asset.
