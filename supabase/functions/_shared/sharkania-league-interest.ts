@@ -2,7 +2,7 @@ export const INTEREST_SEASON = "2027-01";
 export const PUBLIC_THRESHOLD = 20;
 // 2 January, 21:00 Chile (UTC-3); one day before first tournament.
 export const CLOSES_AT = Date.parse("2027-01-03T00:00:00Z");
-export const CONSENT_VERSION = "jan-2027-reminder-v1";
+export const CONSENT_VERSION = "league-reminders-v1";
 export function visibleInterest(count: number | null): number | null {
   return typeof count === "number" && Number.isSafeInteger(count) && count >= PUBLIC_THRESHOLD ? count : null;
 }
