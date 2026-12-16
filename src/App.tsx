@@ -40,6 +40,7 @@ const ClubsPage = lazy(() => import("./pages/clubs").then(m => ({ default: m.Clu
 const ClubDetailPage = lazy(() => import("./pages/club-detail").then(m => ({ default: m.ClubDetailPage })));
 const LeaguesPage = lazy(() => import("./pages/leagues").then(m => ({ default: m.LeaguesPage })));
 const LeagueDetailPage = lazy(() => import("./pages/league-detail").then(m => ({ default: m.LeagueDetailPage })));
+const SharkaniaLeaguePage = lazy(() => import("./pages/sharkania-league").then(m => ({ default: m.SharkaniaLeaguePage })));
 const ComparePage = lazy(() => import("./pages/compare").then(m => ({ default: m.ComparePage })));
 const LoginPage = lazy(() => import("./pages/login").then(m => ({ default: m.LoginPage })));
 const RegisterPage = lazy(() => import("./pages/register").then(m => ({ default: m.RegisterPage })));
@@ -104,7 +105,7 @@ function AuthInitializer({ children }: { children: React.ReactNode }) {
 // Explicit allowlist for preview hosts sharing a read-only public catalog.
 const READ_ONLY_ARENA_PATHS = [
  /^\/$/, /^\/ranking(?:\/[^/]+)?$/, /^\/calendar$/,
- /^\/clubs(?:\/[^/]+)?$/, /^\/leagues(?:\/[^/]+)?$/,
+ /^\/clubs(?:\/[^/]+)?$/, /^\/leagues(?:\/[^/]+)?$/, /^\/sharkania-league\/?$/,
  /^\/tournament\/[^/]+$/, /^\/noticias$/, /^\/blog$/,
  /^\/glosario(?:\/[^/]+)?$/, /^\/sistema-elo$/,
  /^\/academia$/, /^\/terms$/, /^\/privacy$/,
@@ -167,6 +168,7 @@ export function App() {
               <Route path="/clubs" element={<ClubsPage />} />
               <Route path="/clubs/:clubSlug" element={<ClubDetailPage />} />
               <Route path="/leagues" element={<LeaguesPage />} />
+              <Route path="/sharkania-league" element={<SharkaniaLeaguePage />} />
               <Route path="/leagues/:leagueSlug" element={<LeagueDetailPage />} />
               <Route path="/compare" element={<ComparePage />} />
               <Route path="/login" element={<LoginPage />} />
