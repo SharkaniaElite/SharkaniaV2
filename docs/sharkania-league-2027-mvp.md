@@ -44,3 +44,6 @@ server metadata, full build, existing regression, lint and route smoke tests.
 Rollback: revert the candidate PR; no database state involved.
 
 Test: node --test tests/sharkania-league-ranking-view.test.mjs (synthetic data).
+
+## Blind structure — owner supplied screenshots
+The public page shows exact ClubGG Hyper Turbo structure for levels 1–24, 7,000 starting chips (140 BB), 9 minutes per level and 5-minute breaks every 55 minutes. The first 24 levels are not a tournament time limit; further levels may occur. Added exact fixture test for the full 24-level table, including rounded antes 8/23/38.

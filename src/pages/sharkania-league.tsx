@@ -8,6 +8,7 @@ import { useLeagues, useLeagueStandings } from "../hooks/use-leagues";
 import { useTournamentsByLeague } from "../hooks/use-tournaments";
 import { buildRankingView, findSeason, MONTHS, regularDates } from "../lib/sharkania-league/ranking-view";
 import { readPublishedLeagueFinishes } from "../lib/sharkania-league/read-results";
+import { BLIND_LEVELS, BLIND_LEVEL_MINUTES, STARTING_STACK } from "../lib/sharkania-league/blind-structure";
 import type { DisplayStanding } from "../lib/sharkania-league/ranking-view";
 
 const TZ="America/Santiago";
@@ -149,7 +150,7 @@ export function SharkaniaLeaguePage(){
           <h2 className="flex items-center gap-2 text-xl font-extrabold"><ShieldCheck className="text-cyan-300"/> Cómo funciona</h2>
           <ul className="mt-4 space-y-3 text-sm leading-relaxed text-slate-300">
             <li><strong className="text-white">Best 5.</strong> Solo cuentan tus cinco mejores resultados del mes. Si disputas menos fechas, se suman las disponibles.</li>
-            <li><strong className="text-white">Freezeout.</strong> Una entrada por fecha, sin reentradas. Stack de 7.000 fichas, niveles de 9 minutos, registro tardío de 30 minutos.</li>
+            <li><strong className="text-white">Freezeout.</strong> Una entrada por fecha, sin reentradas. Stack de 7.000 fichas, niveles de 9 minutos, registro tardío de 30 minutos. <a href="#estructura-ciegas" className="text-cyan-300 underline-offset-4 hover:underline">Ver estructura de ciegas.</a></li>
             <li><strong className="text-white">Desempates.</strong> Se comparan las cinco mejores posiciones, sin favorecer participaciones adicionales. Si el empate absoluto afecta posiciones premiadas, se resuelve mediante un desempate deportivo.</li>
             <li><strong className="text-white">Resultados.</strong> Se publican tras cada torneo; puedes revisar las fechas que suman o se descartan en tu clasificación.</li>
             <li><strong className="text-white">ClubGG:</strong> Sharkania League · ID 802592. Consulta los requisitos y condiciones aplicables antes de participar.</li>
@@ -159,6 +160,40 @@ export function SharkaniaLeaguePage(){
           <h2 className="text-xl font-extrabold">Tabla de puntos por posición</h2>
           <div className="mt-4 grid grid-cols-2 gap-x-5">{POINT_ROWS.map(([position,points])=><div key={position} className="flex justify-between gap-2 border-b border-white/10 py-2 text-sm"><span className="text-slate-300">{position}</span><strong className="text-cyan-300 tabular-nums">{points}</strong></div>)}</div>
         </div>
+      </section>
+
+      <section id="estructura-ciegas" className="mt-9 scroll-mt-28 rounded-xl border border-white/10 bg-slate-900/70 p-4 sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-2xl font-extrabold">Estructura de ciegas</h2>
+            <p className="mt-1 text-sm text-slate-300">Hyper Turbo · Niveles 1–24 · Antes y duración según ClubGG.</p>
+          </div>
+          <span className="rounded-md border border-cyan-300/20 bg-cyan-950/35 px-3 py-2 text-sm font-semibold text-cyan-300">{BLIND_LEVEL_MINUTES} min por nivel</span>
+        </div>
+        <div className="my-4 grid grid-cols-1 gap-2 sm:grid-cols-3">
+          <div className="rounded-lg border border-white/10 bg-slate-950/60 p-3"><span className="block text-xs text-slate-400">Fichas iniciales</span><strong className="text-lg text-cyan-300">{scoreNumber.format(STARTING_STACK)}</strong></div>
+          <div className="rounded-lg border border-white/10 bg-slate-950/60 p-3"><span className="block text-xs text-slate-400">Stack inicial</span><strong className="text-lg text-cyan-300">140 BB</strong></div>
+          <div className="rounded-lg border border-white/10 bg-slate-950/60 p-3"><span className="block text-xs text-slate-400">Descansos</span><strong className="text-lg text-cyan-300">5 min cada 55 min</strong></div>
+        </div>
+        <div className="grid gap-4 xl:grid-cols-2">
+          {[BLIND_LEVELS.slice(0,12),BLIND_LEVELS.slice(12)].map((levels,i)=>
+            <div key={i} className="min-w-0 overflow-x-auto rounded-lg border border-white/10">
+              <table className="w-full text-left text-xs sm:text-sm">
+                <caption className="bg-slate-950/60 px-3 py-3 text-left font-semibold text-slate-200">Niveles {i===0?"1–12":"13–24"}</caption>
+                <thead className="border-y border-white/10 bg-slate-950/80 text-slate-400">
+                  <tr><th scope="col" className="px-2 py-2 sm:px-3">Nivel</th><th scope="col" className="px-2 py-2 sm:px-3">Ciegas (SB/BB)</th><th scope="col" className="px-2 py-2 text-right sm:px-3">Ante</th><th scope="col" className="px-2 py-2 text-right sm:px-3">Duración</th></tr>
+                </thead>
+                <tbody>{levels.map(([level,sb,bb,ante])=>
+                  <tr key={level} className="border-b border-white/10 last:border-0 hover:bg-white/[.03]">
+                    <th scope="row" className="px-2 py-2.5 font-semibold text-slate-200 sm:px-3">{level}</th>
+                    <td className="whitespace-nowrap px-2 py-2.5 tabular-nums text-slate-100 sm:px-3">{scoreNumber.format(sb)} / {scoreNumber.format(bb)}</td>
+                    <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-cyan-300 sm:px-3">{scoreNumber.format(ante)}</td>
+                    <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-slate-300 sm:px-3">{BLIND_LEVEL_MINUTES} min</td>
+                  </tr>)}</tbody>
+              </table>
+            </div>)}
+        </div>
+        <p className="mt-3 text-xs leading-relaxed text-slate-400">La tabla muestra los primeros 24 niveles de la estructura configurada. El torneo puede finalizar antes o continuar en niveles posteriores.</p>
       </section>
     </div>
   </PageShell>;
