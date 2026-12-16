@@ -13,6 +13,7 @@ import { ScrollToTop } from "./components/layout/scroll-to-top";
 import { FloatingCTA } from "./components/marketing/FloatingCTA";
 import { Spinner } from "./components/ui/spinner";
 import { AgeVerificationModal } from "./components/layout/age-verification-modal";
+import { SharkaniaLeagueSeasonPopup } from "./components/sharkania-league/season-popup";
 import { isArenaPreviewAuthBlocked } from "./lib/arena-preview";
 const EloSystemPage = lazy(() => import("./pages/elo-system").then(m => ({ default: m.EloSystemPage })));
 const TutorialCsvPage = lazy(() => import("./pages/tutorial-csv").then(m => ({ default: m.TutorialCsvPage })));
@@ -314,6 +315,7 @@ export function App() {
           </Suspense>
           </PublicBannerMount>
 
+          {!isArenaPreviewAuthBlocked() && <SharkaniaLeagueSeasonPopup marketingMode={import.meta.env.VITE_MARKETING_V2_SURFACE_MODE} />}
           {!isArenaPreviewAuthBlocked() && <LegacySurfaceGate surface="floating_cta"><FloatingCTA /></LegacySurfaceGate>}
         </AuthInitializer>
       </BrowserRouter>
