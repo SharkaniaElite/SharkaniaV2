@@ -5,14 +5,14 @@ create table public.sharkania_league_interest (
   season text not null check (season = '2027-01'),
   phone text not null check (phone ~ '^\+[1-9][0-9]{7,14}$'),
   nickname text check (nickname is null or (char_length(nickname) between 1 and 40 and nickname !~ '[[:cntrl:]]')),
-  consent_version text not null check (consent_version = 'jan-2027-reminder-v1'),
+  consent_version text not null check (consent_version = 'league-reminders-v1'),
   created_at timestamptz not null default now(),
   status text not null default 'pending' check (status in ('pending','confirmed')),
   unique (season, phone)
 );
 create index sharkania_league_interest_season_status_idx on public.sharkania_league_interest(season, status);
 alter table public.sharkania_league_interest enable row level security;
-revoke all on public.sharkania_league_interest from public, anon, authenticated;
+revoke all on public.sharkania_league_interest from public, anon, authenticated, service_role;
 grant select, delete on public.sharkania_league_interest to authenticated;
 grant update (status) on public.sharkania_league_interest to authenticated;
 grant select, insert on public.sharkania_league_interest to service_role;

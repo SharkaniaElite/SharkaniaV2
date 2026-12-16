@@ -1,0 +1,42 @@
+name: Sharkania League interest isolated QA
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'docs/operations/sharkania-league-interest-candidate.sql'
+      - 'tests/sql/sharkania-league-interest-rls.sql'
+      - 'tests/sharkania-league-interest-edge.test.mjs'
+      - 'supabase/functions/sharkania-league-interest/**'
+      - 'supabase/functions/_shared/sharkania-league-interest.ts'
+      - '.github/workflows/sharkania-league-interest-qa.yml'
+permissions:
+  contents: read
+jobs:
+  isolated:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: synthetic-ci-only
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify public handler using synthetic requests and mocked dependencies
+        run: node --test tests/sharkania-league-interest*.test.mjs
+      - name: Verify SQL in disposable PostgreSQL 17
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker exec "$PG_CONTAINER" mkdir -p /tmp/interest-qa/tests/sql /tmp/interest-qa/docs/operations
+          docker cp tests/sql/sharkania-league-interest-rls.sql "$PG_CONTAINER":/tmp/interest-qa/tests/sql/
+          docker cp docs/operations/sharkania-league-interest-candidate.sql "$PG_CONTAINER":/tmp/interest-qa/docs/operations/
+          docker exec "$PG_CONTAINER" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -f /tmp/interest-qa/tests/sql/sharkania-league-interest-rls.sql
