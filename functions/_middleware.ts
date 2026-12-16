@@ -348,6 +348,10 @@ export const onRequest: PagesFunction<{ SUPABASE_ANON_KEY: string }> = async (co
     description = episode ? episodeDescription(episode) : SHARK_TV_DESCRIPTION;
     image = getEpisodeThumbnail(episode?.thumbnail_url) ?? image;
     if (episodeVideo) ogType = "video.other";
+  } else if (canonicalPath === "/sharkania-league") {
+    title = "Sharkania League 2027 — Calendario y clasificación | Sharkania";
+    description = "Consulta las temporadas de Sharkania League, calendario de torneos Freezeout, clasificación mensual Best 5 y reglamento competitivo.";
+    image = `${SITE_URL}/images/sharkania-league/escudo.webp`;
   } else if (PAGE_META[canonicalPath]) {
     title = PAGE_META[canonicalPath].title;
     description = PAGE_META[canonicalPath].desc;
@@ -477,7 +481,7 @@ export const onRequest: PagesFunction<{ SUPABASE_ANON_KEY: string }> = async (co
     }
   }
 
-  const routeNoIndex = isSharkTv && Boolean(episodeId) && !episode;
+  const routeNoIndex = canonicalPath === "/sharkania-league" || (isSharkTv && Boolean(episodeId) && !episode);
   const publicPreview = (canonicalPath === "/" || isSharkTv) && url.hostname.endsWith(".pages.dev");
 
   // 3. INYECTAR METADATOS AL VUELO: Reemplazamos las etiquetas del index.html
