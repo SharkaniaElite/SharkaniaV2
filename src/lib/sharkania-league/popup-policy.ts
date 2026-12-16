@@ -23,10 +23,6 @@ export function isLeaguePopupRoute(path: string): boolean {
 export function isLeaguePopupWindow(now: number): boolean {
   return LEAGUE_POPUP_ENABLED && Number.isFinite(now) && now >= LEAGUE_POPUP_START && now < LEAGUE_POPUP_END;
 }
-export function isLeaguePopupMarket(country: unknown, now: number): boolean {
-  // Use only trusted same-site Cloudflare metadata, never a user-supplied country or IP.
-  return country === "CL" && isLeaguePopupWindow(now);
-}
 export function leaguePopupDate(now: number): {text:string; nextChangeAt:number} | null {
   if (!isLeaguePopupWindow(now)) return null;
   for (const date of DATES) {

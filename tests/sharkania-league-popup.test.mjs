@@ -2,7 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync,statSync} from "node:fs";
 import {
-  cooldownAllows,isLeaguePopupRoute,isLeaguePopupWindow,isLeaguePopupMarket,leaguePopupDate,
+  cooldownAllows,isLeaguePopupRoute,isLeaguePopupWindow,leaguePopupDate,
   LEAGUE_POPUP_COOLDOWN_MS,LEAGUE_POPUP_DELAY_MS,LEAGUE_POPUP_END,LEAGUE_POPUP_DESTINATION,
 } from "../src/lib/sharkania-league/popup-policy.ts";
 import {leaguePopupAvailability} from "../functions/api/sharkania-league-popup.ts";
@@ -41,25 +41,25 @@ test("12 seconds and no more than once per 24 hours, fail closed if corrupted ti
  assert.equal(cooldownAllows(String(now-LEAGUE_POPUP_COOLDOWN_MS),now),true);
  for(const s of ["","NaN","x","123.4"," 123",String(now+1)])assert.equal(cooldownAllows(s,now),false);
 });
-test("market limited to trusted Cloudflare Chile metadata, no inferred or forged eligibility",async()=>{
+test("first-party announcement is country-independent; same-origin and time gates remain",async()=>{
  const now=date("2026-12-16T18:00:00Z"),url="https://sharkania.com/api/sharkania-league-popup";
  const req=(country,opts={})=>{
   const r=new Request(opts.url??url,{method:opts.method??"GET",headers:opts.headers});
   if(country!==undefined)Object.defineProperty(r,"cf",{value:{country}});
   return r;
  };
- assert.equal(isLeaguePopupMarket("CL",now),true);
- for(const country of ["US","AR","XX","T1",undefined,null]){
-  assert.equal(isLeaguePopupMarket(country,now),false);
-  const denied=await leaguePopupAvailability(req(country,{headers:{"cf-ipcountry":"CL"}}),now).json();
-  assert.deepEqual(denied,{eligible:false});
+ for(const country of ["CL","US","AR","BR","ES","XX","T1",undefined,null]){
+  const eligible=leaguePopupAvailability(req(country,{headers:{"cf-ipcountry":"CL","sec-fetch-site":"same-origin"}}),now);
+  assert.equal(eligible.status,200);
+  assert.deepEqual(await eligible.json(),{eligible:true,serverNow:now});
+  assert.deepEqual(await leaguePopupAvailability(req(country),LEAGUE_POPUP_END).json(),{eligible:false});
  }
  const yes=leaguePopupAvailability(req("CL",{headers:{"sec-fetch-site":"same-origin"}}),now);
  assert.equal(yes.status,200);assert.deepEqual(await yes.json(),{eligible:true,serverNow:now});
  assert.equal(yes.headers.get("cache-control"),"private, no-store, max-age=0");
  assert.equal(yes.headers.get("access-control-allow-origin"),null);
  assert.equal(yes.headers.get("set-cookie"),null);
- for(const options of [{url:url+"?country=CL"},{url:url.replace("https://sharkania.com","https://preview.pages.dev")},{method:"POST"},{headers:{origin:"https://other.test"}},{headers:{"sec-fetch-site":"cross-site"}}]){
+ for(const options of [{url:url+"?country=CL"},{url:url.replace("https://sharkania.com","https://preview.pages.dev")},{method:"POST"},{headers:{origin:"https://other.test"}},{headers:{"sec-fetch-site":"cross-site"}},{headers:{"sec-fetch-site":"none"}}]){
   const res=leaguePopupAvailability(req("CL",options),now);
   assert.equal(res.status,404);assert.deepEqual(await res.json(),{eligible:false});
  }
