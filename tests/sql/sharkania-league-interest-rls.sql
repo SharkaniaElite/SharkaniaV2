@@ -23,11 +23,11 @@ do $$ begin
  if has_table_privilege('service_role','public.sharkania_league_interest','UPDATE, DELETE, TRUNCATE, TRIGGER, REFERENCES') then raise exception 'service role broad privilege'; end if;
 end $$;
 set role service_role;
-insert into public.sharkania_league_interest(season,phone,consent_version) values ('2027-01','+19990000001','jan-2027-reminder-v1');
-insert into public.sharkania_league_interest(season,phone,consent_version) values ('2027-01','+19990000001','jan-2027-reminder-v1') on conflict(season,phone) do nothing;
+insert into public.sharkania_league_interest(season,phone,consent_version) values ('2027-01','+19990000001','league-reminders-v1');
+insert into public.sharkania_league_interest(season,phone,consent_version) values ('2027-01','+19990000001','league-reminders-v1') on conflict(season,phone) do nothing;
 do $$ begin
  if (select count(*) from public.sharkania_league_interest) <> 1 then raise exception 'duplicate'; end if;
- begin insert into public.sharkania_league_interest(season,phone,consent_version) values('2027-01','invalid','jan-2027-reminder-v1'); raise exception 'invalid accepted'; exception when check_violation then null; end;
+ begin insert into public.sharkania_league_interest(season,phone,consent_version) values('2027-01','invalid','league-reminders-v1'); raise exception 'invalid accepted'; exception when check_violation then null; end;
  begin insert into public.sharkania_league_interest(season,phone,consent_version) values('2027-01','+19990000002','bad'); raise exception 'missing consent accepted'; exception when check_violation then null; end;
  begin delete from public.sharkania_league_interest; raise exception 'service delete allowed'; exception when insufficient_privilege then null; end;
 end $$;
@@ -35,7 +35,7 @@ reset role;
 set role anon;
 do $$ begin
  begin perform * from public.sharkania_league_interest; raise exception 'anon read allowed'; exception when insufficient_privilege then null; end;
- begin insert into public.sharkania_league_interest(season,phone,consent_version) values('2027-01','+19990000002','jan-2027-reminder-v1'); raise exception 'anon insert allowed'; exception when insufficient_privilege then null; end;
+ begin insert into public.sharkania_league_interest(season,phone,consent_version) values('2027-01','+19990000002','league-reminders-v1'); raise exception 'anon insert allowed'; exception when insufficient_privilege then null; end;
  begin update public.sharkania_league_interest set status='confirmed'; raise exception 'anon update allowed'; exception when insufficient_privilege then null; end;
  begin delete from public.sharkania_league_interest; raise exception 'anon delete allowed'; exception when insufficient_privilege then null; end;
 end $$;
@@ -55,7 +55,7 @@ do $$ begin
  update public.sharkania_league_interest set status='confirmed';
  if not found then raise exception 'admin update'; end if;
  begin update public.sharkania_league_interest set phone='+19990000002'; raise exception 'admin phone edit allowed'; exception when insufficient_privilege then null; end;
- begin insert into public.sharkania_league_interest(season,phone,consent_version) values('2027-01','+19990000002','jan-2027-reminder-v1'); raise exception 'admin insert allowed'; exception when insufficient_privilege then null; end;
+ begin insert into public.sharkania_league_interest(season,phone,consent_version) values('2027-01','+19990000002','league-reminders-v1'); raise exception 'admin insert allowed'; exception when insufficient_privilege then null; end;
  delete from public.sharkania_league_interest;
  if not found then raise exception 'admin delete'; end if;
 end $$;
