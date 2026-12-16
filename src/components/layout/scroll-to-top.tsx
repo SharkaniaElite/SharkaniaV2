@@ -1,6 +1,7 @@
 // src/components/layout/scroll-to-top.tsx
 import { useLayoutEffect } from "react";
 import { useLocation } from "react-router-dom";
+import { isLeagueInterestDeepLink } from "../../lib/sharkania-league/interest-anchor";
 
 /**
  * Scrolls to top on every route change.
@@ -18,6 +19,10 @@ export function ScrollToTop() {
 
   // useLayoutEffect fires synchronously after DOM mutations
   useLayoutEffect(() => {
+    // The lazy League route positions its own interest deep link after the age gate.
+    // Leave normal route and fragment behavior unchanged everywhere else.
+    if (isLeagueInterestDeepLink(pathname, window.location.hash)) return;
+
     // Immediate attempt
     window.scrollTo(0, 0);
     document.documentElement.scrollTop = 0;
