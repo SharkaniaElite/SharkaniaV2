@@ -5,7 +5,7 @@ create table public.sharkania_league_interest (
   season text not null check (season = '2027-01'),
   phone text not null check (phone ~ '^\+[1-9][0-9]{7,14}$'),
   nickname text check (nickname is null or (char_length(nickname) between 1 and 40 and nickname !~ '[[:cntrl:]]')),
-  consent_version text not null check (consent_version = 'jan-2027-reminder-v1'),
+  consent_version text not null check (consent_version = 'league-reminders-v1'),
   created_at timestamptz not null default now(),
   status text not null default 'pending' check (status in ('pending','confirmed')),
   unique (season, phone)
