@@ -12,7 +12,7 @@ create table public.sharkania_league_interest (
 );
 create index sharkania_league_interest_season_status_idx on public.sharkania_league_interest(season, status);
 alter table public.sharkania_league_interest enable row level security;
-revoke all on public.sharkania_league_interest from public, anon, authenticated;
+revoke all on public.sharkania_league_interest from public, anon, authenticated, service_role;
 grant select, delete on public.sharkania_league_interest to authenticated;
 grant update (status) on public.sharkania_league_interest to authenticated;
 grant select, insert on public.sharkania_league_interest to service_role;
