@@ -1,3 +1,4 @@
+import { SharkaniaLeagueInterestAdmin } from "../components/admin/sharkania-league-interest-admin";
 import { MarketingV2AdvancedEditor } from "../components/admin/marketing-v2-advanced-editor";
 import { CAN_USE_RELEASE_METADATA } from "../lib/marketing-v2/advanced-editor";
 import { MarketingV2ReleaseStatus } from "../components/admin/marketing-v2-release-status";
@@ -45,7 +46,7 @@ import { IGNITION_FECHA1 } from "../lib/ignition-liga-fecha1";
 
 // ── Tipos ─────────────────────────────────────────────────
 
-type AdminTab = "overview" | "users" | "requests" | "missions" | "rooms" | "scoring" | "banners" | "glossary" | "analytics" | "shark_tv" | "blog" | "teleprompter";
+type AdminTab = "league_interest" | "overview" | "users" | "requests" | "missions" | "rooms" | "scoring" | "banners" | "glossary" | "analytics" | "shark_tv" | "blog" | "teleprompter";
 
 // UX07: source-only rollback switch. Never derive from runtime state or V2 availability.
 // The legacy writer and slot editor are retained solely for a separately authorized revert.
@@ -1173,6 +1174,7 @@ export function SuperAdminPage() {
 
   const TABS: { key: AdminTab; label: string; badge?: number }[] = [
     { key: "overview",  label: "General" },
+    { key: "league_interest", label: "Interesados League" },
     { key: "analytics", label: "Analytics" },
     { key: "users",     label: "Usuarios" },
     { key: "requests",  label: "Solicitudes", badge: pendingTotal > 0 ? pendingTotal : undefined },
@@ -1220,6 +1222,8 @@ export function SuperAdminPage() {
               </button>
             ))}
           </div>
+
+          {tab === "league_interest" && <SharkaniaLeagueInterestAdmin/>}
 
           {/* ══ OVERVIEW ══ */}
           {tab === "overview" && (

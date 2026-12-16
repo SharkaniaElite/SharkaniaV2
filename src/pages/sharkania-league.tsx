@@ -1,4 +1,6 @@
 import { useMemo, useState } from "react";
+import { InterestSection } from "../components/sharkania-league/interest-section";
+import { PrizeExamples } from "../components/sharkania-league/prize-examples";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, FileText, ShieldCheck, Trophy } from "lucide-react";
@@ -102,6 +104,8 @@ export function SharkaniaLeaguePage(){
         </div>
       </section>
 
+      <InterestSection/>
+
       <section id="clasificacion" className="mt-8 scroll-mt-28">
         <div className="flex flex-wrap items-end justify-between gap-4 mb-4">
           <div><p className="text-xs font-semibold uppercase tracking-wider text-cyan-300">Temporadas 2027</p><h2 className="mt-1 text-2xl font-extrabold sm:text-3xl">Clasificación mensual</h2></div>
@@ -144,6 +148,8 @@ export function SharkaniaLeaguePage(){
         </Link>)}</div>{calendar.length<(league?.total_dates??planned.length)&&<p className="mt-3 text-sm text-slate-400">Algunas fechas todavía pueden estar pendientes de registrar o reprogramar.</p>}</>:
         <><p className="mb-3 text-sm text-slate-300">{month===1?"Calendario anunciado en ClubGG; pendiente de vincular en Sharkania.com.":"Calendario regular previsto, sujeto a confirmación de la organización."}</p><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{planned.map((date,i)=><div key={date} className="rounded-lg border border-white/10 bg-slate-900/70 p-4"><span className="text-xs font-semibold uppercase text-slate-400">Fecha {i+1}</span><p className="mt-1 capitalize font-bold">{regularLabel(date)}</p><p className="text-sm text-cyan-300">21:00 Chile</p></div>)}</div></>}
       </section>
+
+      <PrizeExamples/>
 
       <section className="mt-9 grid gap-4 lg:grid-cols-[1fr_1.15fr]" id="reglamento">
         <div className="rounded-xl border border-white/10 bg-slate-900/70 p-5 sm:p-6">
