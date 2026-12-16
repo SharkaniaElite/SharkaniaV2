@@ -4,7 +4,7 @@
 - Voluntary WhatsApp reminder request for January, optional nickname, explicit consent (including 18+ self-declaration); closes 2 January 21:00 Chile.
 - One canonical international number per month. Uniform success for retries; requests initially pending. Admin confirms only plausible, genuinely interested contacts and removes withdrawals. A pending request does not demonstrate phone ownership. Public count shows only confirmed unique registrants when >=20; even the public API returns null below the threshold.
 - Admin tab "Interesados League" inside existing protected super-admin route, private rows with RLS; CSV preserves text and neutralizes formulas. No automatic messaging, no lead data in analytics, no money flow. Organizer sends the consented reminder manually on Jan 2, and deletes contact records after reminder/withdrawal requests (proposed retention: by Jan 9; owner needs to confirm).
-- Existing ranking, calendar and Best 5 remain untouched. Three explicitly hypothetical virtual-unit examples (30/50/100 identical unique participants each of nine dates, four units per entry; top 20%, existing approved percentages). No guaranteed or monetizable award.
+- Existing ranking, calendar and Best 5 remain untouched. Three estimated USD scenarios (30/50/100 identical unique participants in each of nine dates, USD 4 per entry; top 20%, normalized decreasing weights with a relative floor). Owner confirmed USD 25 (USD 20 tournament / USD 4 monthly / USD 1 administration) on Dec 16. PDF and frontend show rules and owner-supplied amounts; commercial/platform authorization remains unverified and is a separate production release gate. No payment processing or authorization claim has been added.
 
 ## Activation dependencies — BLOCKED pending explicit owner release approval
 1. Isolated test DB/project (no production PII): run the candidate SQL; verify anon cannot SELECT/INSERT/UPDATE/DELETE, ordinary authenticated users cannot access rows, super-admin only can read/update status/delete, service role inserts. Verify duplicate formatting, missing consent, malformed JSON, challenge failure/replay, 19 confirmed => null, 20 => 20, pending ignored, withdrawal changes count. No real numbers.
@@ -15,3 +15,7 @@
 
 ## Rollback
 Disable server flag first, then frontend flag and revert the focused PR with owner approval. Disable or delete only this Edge function per separate approval. Preserve private records while honoring withdrawals and consent-based retention; no silent destructive DB rollback. Revoke grants and drop the new table only pursuant to explicit owner approval and confirmed retention/deletion plan. No changes to scoring, ELO, other PRs, production records, settings or secrets during candidate creation.
+
+
+## Owner-requested presentation revision
+Participation steps, club ID 802592, owner-supplied download and WhatsApp links, facts and PDF precede interest/rankings; simulation last. The new payout curve replaces the 30% champion plus two-part remainder model. Rate 0.75 / 0.76 / 0.77 by paid-position ranges and floor min(0.085, 1.7/k), normalized, exact cents largest remainder. Equal minimum prizes intentionally grouped. The public PDF is limited to competitive rules; unresolved technical/commercial verification remains tracked internally. No production changes.

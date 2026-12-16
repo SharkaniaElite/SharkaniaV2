@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { InterestSection } from "../components/sharkania-league/interest-section";
 import { PrizeExamples } from "../components/sharkania-league/prize-examples";
+import { TOTAL_BUY_IN_USD, TOURNAMENT_BUY_IN_USD, MONTHLY_POOL_PER_ENTRY_USD, ADMIN_FEE_USD } from "../lib/sharkania-league/prize-simulation";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, FileText, ShieldCheck, Trophy } from "lucide-react";
@@ -96,11 +97,55 @@ export function SharkaniaLeaguePage(){
             <h1 className="text-4xl font-black uppercase leading-[.98] tracking-tight sm:text-6xl">Sharkania <span className="text-cyan-300">League</span></h1>
             <p className="mt-5 max-w-xl text-lg font-medium leading-relaxed text-slate-200">Una mala fecha no define tu temporada.</p>
             <div className="mt-5 flex flex-wrap gap-2 text-sm">
-              {["NLH Freezeout","Best 5","Domingos y lunes · 21:00 Chile"].map(x=><span key={x} className="rounded-full border border-cyan-300/20 bg-black/30 px-3 py-1.5 text-slate-200">{x}</span>)}
+              {["NLH Freezeout","Best 5", "USD " + TOTAL_BUY_IN_USD + " por fecha","Domingos y lunes · 21:00 Chile"].map(x=><span key={x} className="rounded-full border border-cyan-300/20 bg-black/30 px-3 py-1.5 text-slate-200">{x}</span>)}
             </div>
-            <a href="#clasificacion" className="mt-6 inline-flex items-center gap-2 rounded-md bg-cyan-300 px-5 py-3 font-bold text-slate-950 hover:bg-cyan-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-100"><Trophy size={19}/> Ver clasificación</a>
+            <div className="mt-6 flex flex-wrap gap-3">
+              <a href="#como-participar" className="inline-flex items-center justify-center rounded-md bg-cyan-300 px-5 py-3 font-bold text-slate-950 hover:bg-cyan-200">Cómo participar</a>
+              <a href="#clasificacion" className="inline-flex items-center gap-2 rounded-md border border-cyan-300/30 px-5 py-3 font-bold text-cyan-300 hover:bg-cyan-950/50"><Trophy size={19}/> Ver clasificación</a>
+            </div>
           </div>
           <img className="order-1 mx-auto aspect-square w-40 object-contain sm:order-2 sm:w-full" src="/images/sharkania-league/escudo.webp" width={768} height={768} alt="Escudo oficial Sharkania League"/>
+        </div>
+      </section>
+
+      <section id="como-participar" className="mt-6 scroll-mt-28 rounded-xl border border-cyan-300/25 bg-slate-900/80 p-5 sm:p-6">
+        <h2 className="text-2xl font-extrabold">Cómo participar</h2>
+        <p className="mt-1 text-sm text-slate-300">Primera fecha: domingo 3 de enero · 21:00 Chile.</p>
+        <ol className="mt-5 grid gap-3 md:grid-cols-3">
+          <li className="rounded-lg border border-white/10 bg-slate-950/60 p-4">
+            <p className="text-base font-bold"><span className="mr-2 text-cyan-300">1.</span> Descarga ClubGG</p>
+            <p className="mt-2 text-sm text-slate-300">Si todavía no tienes la app, descárgala y crea tu cuenta.</p>
+            <a href="https://clubgg.app.link/p8xEUcC2U8b" target="_blank" rel="noopener noreferrer" className="mt-4 inline-block rounded-md bg-cyan-300 px-4 py-2.5 font-bold text-slate-950 hover:bg-cyan-200">Descargar ClubGG</a>
+          </li>
+          <li className="rounded-lg border border-white/10 bg-slate-950/60 p-4">
+            <p className="text-base font-bold"><span className="mr-2 text-cyan-300">2.</span> Únete al club</p>
+            <p className="mt-2 text-sm text-slate-300">Busca Sharkania League en ClubGG por ID y solicita ingreso.</p>
+            <p className="mt-3 text-2xl font-black tabular-nums tracking-wide text-cyan-300">802592</p>
+          </li>
+          <li className="rounded-lg border border-white/10 bg-slate-950/60 p-4">
+            <p className="text-base font-bold"><span className="mr-2 text-cyan-300">3.</span> Carga tus fichas</p>
+            <p className="mt-2 text-sm text-slate-300">Contacta a Clérigo para cargar fichas a tu cuenta y poder participar en la liga.</p>
+            <a href="https://wa.me/56977910256" target="_blank" rel="noopener noreferrer" className="mt-4 inline-block rounded-md bg-cyan-300 px-4 py-2.5 font-bold text-slate-950 hover:bg-cyan-200">WhatsApp · +56 9 7791 0256</a>
+          </li>
+        </ol>
+      </section>
+      <section id="reglamento" className="mt-6 scroll-mt-28 rounded-xl border border-white/10 bg-slate-900/70 p-5 sm:p-6">
+        <h2 className="flex items-center gap-2 text-xl font-extrabold"><ShieldCheck className="text-cyan-300"/> Información de la liga</h2>
+        <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {[[`USD ${TOTAL_BUY_IN_USD}`,"Inscripción por fecha"],["7.000","Fichas iniciales"],["9 min","Niveles"],["30 min","Registro tardío"]].map(([value,label])=><div key={label} className="rounded-lg border border-white/10 bg-slate-950/60 p-3"><strong className="block font-black text-lg text-cyan-300">{value}</strong><span className="text-xs text-slate-300">{label}</span></div>)}
+        </div>
+        <p className="mt-3 text-sm text-slate-300"><strong className="text-white">Desglose:</strong> USD {TOURNAMENT_BUY_IN_USD} al pozo del torneo · USD {MONTHLY_POOL_PER_ENTRY_USD} al pozo mensual · USD {ADMIN_FEE_USD} de comisión.</p>
+        <ul className="mt-4 grid gap-3 text-sm leading-relaxed text-slate-300 sm:grid-cols-2">
+          <li><strong className="text-white">Best 5.</strong> Solo cuentan tus cinco mejores resultados del mes. Si disputas menos fechas, se suman las disponibles.</li>
+          <li><strong className="text-white">Freezeout.</strong> Una entrada por fecha, sin reentradas. <a href="#estructura-ciegas" className="text-cyan-300 hover:underline">Ver ciegas.</a></li>
+          <li><strong className="text-white">Desempates.</strong> Se comparan las cinco mejores posiciones; el empate absoluto en puestos premiados se resuelve deportivamente.</li>
+          <li><strong className="text-white">Premios mensuales.</strong> El 20% de los participantes únicos obtiene premio, con reparto proporcional por posición.</li>
+          <li><strong className="text-white">Resultados.</strong> Publicación después de cada fecha. <a href="#tabla-puntos" className="text-cyan-300 hover:underline">Ver tabla de puntos.</a></li>
+        </ul>
+        <div className="mt-4 flex flex-wrap items-center gap-4 border-t border-white/10 pt-4">
+          <a href="/docs/sharkania-league/SHARKANIA_LEAGUE_2027_Bases.pdf" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 font-bold text-cyan-300 hover:underline"><FileText size={19} aria-hidden="true"/> Descargar bases (PDF)</a>
+          <a href="#calendario" className="font-semibold text-cyan-300 hover:underline">Ver calendario</a>
+          <a href="#simulacion-premios" className="font-semibold text-cyan-300 hover:underline">Ver simulación de premios</a>
         </div>
       </section>
 
@@ -149,36 +194,16 @@ export function SharkaniaLeaguePage(){
         <><p className="mb-3 text-sm text-slate-300">{month===1?"Calendario anunciado en ClubGG; pendiente de vincular en Sharkania.com.":"Calendario regular previsto, sujeto a confirmación de la organización."}</p><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{planned.map((date,i)=><div key={date} className="rounded-lg border border-white/10 bg-slate-900/70 p-4"><span className="text-xs font-semibold uppercase text-slate-400">Fecha {i+1}</span><p className="mt-1 capitalize font-bold">{regularLabel(date)}</p><p className="text-sm text-cyan-300">21:00 Chile</p></div>)}</div></>}
       </section>
 
-      <PrizeExamples/>
-
-      <section className="mt-9 grid gap-4 lg:grid-cols-[1fr_1.15fr]" id="reglamento">
-        <div className="rounded-xl border border-white/10 bg-slate-900/70 p-5 sm:p-6">
-          <h2 className="flex items-center gap-2 text-xl font-extrabold"><ShieldCheck className="text-cyan-300"/> Cómo funciona</h2>
-          <ul className="mt-4 space-y-3 text-sm leading-relaxed text-slate-300">
-            <li><strong className="text-white">Best 5.</strong> Solo cuentan tus cinco mejores resultados del mes. Si disputas menos fechas, se suman las disponibles.</li>
-            <li><strong className="text-white">Freezeout.</strong> Una entrada por fecha, sin reentradas. Stack de 7.000 fichas, niveles de 9 minutos, registro tardío de 30 minutos. <a href="#estructura-ciegas" className="text-cyan-300 underline-offset-4 hover:underline">Ver estructura de ciegas.</a></li>
-            <li><strong className="text-white">Desempates.</strong> Se comparan las cinco mejores posiciones, sin favorecer participaciones adicionales. Si el empate absoluto afecta posiciones premiadas, se resuelve mediante un desempate deportivo.</li>
-            <li><strong className="text-white">Resultados.</strong> Se publican tras cada torneo; puedes revisar las fechas que suman o se descartan en tu clasificación.</li>
-            <li><strong className="text-white">ClubGG:</strong> Sharkania League · ID 802592. Consulta los requisitos y condiciones aplicables antes de participar.</li>
-            <li><strong className="text-white">Carga de fichas virtuales.</strong> Para consultas sobre la asignación de fichas sin valor monetario del club, contacta a la administración al <a href="tel:+56977910256" className="font-semibold text-cyan-300 underline-offset-4 hover:underline">+56 9 7791 0256</a>.</li>
-          </ul>
-          <div className="mt-5 rounded-lg border border-cyan-300/20 bg-cyan-950/25 p-4">
-            <a href="/docs/sharkania-league/SHARKANIA_LEAGUE_2027_Bases.pdf" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 font-bold text-cyan-300 underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-cyan-300"><FileText size={19} aria-hidden="true"/> Consultar bases deportivas (PDF)</a>
-            <p className="mt-1 text-xs leading-relaxed text-slate-400">Versión para revisión · Reglamento, puntuación, ciegas y condiciones de participación.</p>
-          </div>
-          <p className="mt-4 text-xs font-semibold leading-relaxed text-slate-400">ClubGG es un cliente gratuito de póker con fichas de juego sin valor monetario. No patrocina, avala ni organiza esta actividad independiente.</p>
-        </div>
-        <div className="rounded-xl border border-white/10 bg-slate-900/70 p-5 sm:p-6">
+      <section id="tabla-puntos" className="mt-9 rounded-xl border border-white/10 bg-slate-900/70 p-5 sm:p-6">
           <h2 className="text-xl font-extrabold">Tabla de puntos por posición</h2>
           <div className="mt-4 grid grid-cols-2 gap-x-5">{POINT_ROWS.map(([position,points])=><div key={position} className="flex justify-between gap-2 border-b border-white/10 py-2 text-sm"><span className="text-slate-300">{position}</span><strong className="text-cyan-300 tabular-nums">{points}</strong></div>)}</div>
-        </div>
       </section>
 
       <section id="estructura-ciegas" className="mt-9 scroll-mt-28 rounded-xl border border-white/10 bg-slate-900/70 p-4 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="text-2xl font-extrabold">Estructura de ciegas</h2>
-            <p className="mt-1 text-sm text-slate-300">Hyper Turbo · Niveles 1–24 · Antes y duración según ClubGG.</p>
+            <p className="mt-1 text-sm text-slate-300">Niveles 1–24 · Antes y duración según ClubGG.</p>
           </div>
           <span className="rounded-md border border-cyan-300/20 bg-cyan-950/35 px-3 py-2 text-sm font-semibold text-cyan-300">{BLIND_LEVEL_MINUTES} min por nivel</span>
         </div>
@@ -207,6 +232,8 @@ export function SharkaniaLeaguePage(){
         </div>
         <p className="mt-3 text-xs leading-relaxed text-slate-400">La tabla muestra los primeros 24 niveles de la estructura configurada. El torneo puede finalizar antes o continuar en niveles posteriores.</p>
       </section>
+      <PrizeExamples/>
     </div>
   </PageShell>;
 }
+

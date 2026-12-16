@@ -108,7 +108,6 @@ export function InterestSection() {
         <h2 className="flex items-center gap-2 text-xl font-extrabold sm:text-2xl"><Bell className="text-cyan-300"/> ¿Te interesa participar en enero?</h2>
         <p className="mt-2 max-w-lg text-sm leading-relaxed text-slate-300">La primera fecha está anunciada para el 3 de enero a las 21:00 (Chile). Déjanos tu WhatsApp si deseas recibir un recordatorio el 2 de enero. No es una inscripción al torneo ni implica un compromiso de participar.</p>
         {enabled && !count.isError && count.data != null && <div aria-live="polite" className="mt-4 inline-flex items-center gap-3 rounded-lg border border-cyan-300/25 bg-cyan-950/40 px-4 py-3 text-cyan-300"><Users aria-hidden="true"/><span><strong className="text-2xl font-black tabular-nums">{count.data}</strong><span className="ml-2 text-sm font-semibold">interesados confirmados</span></span></div>}
-        <a href="#simulacion-premios" className="mt-4 inline-block text-sm font-semibold text-cyan-300 hover:underline">Ver simulación de premios finales</a>
         <p className="mt-3 text-xs leading-relaxed text-slate-400">Tu número será privado y se utilizará solo para gestionar este aviso de enero. Puedes solicitar la eliminación del registro a la administración al +56 9 7791 0256.</p>
       </div>
       {closed ? <p className="rounded-lg border border-white/10 p-4 text-sm text-slate-300">El registro de recordatorios de enero ha cerrado.</p> :
@@ -133,3 +132,4 @@ export function InterestSection() {
     </div>
   </section>;
 }
+

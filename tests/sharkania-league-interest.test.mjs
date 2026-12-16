@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { monthlyScenario } from "../src/lib/sharkania-league/prize-simulation.ts";
+import { monthlyScenario, distributeMonthlyPool, TOTAL_BUY_IN_USD, TOURNAMENT_BUY_IN_USD, MONTHLY_POOL_PER_ENTRY_USD, ADMIN_FEE_USD } from "../src/lib/sharkania-league/prize-simulation.ts";
 import { visibleInterest, normalizePhone, parseInterest, CONSENT_VERSION } from "../supabase/functions/_shared/sharkania-league-interest.ts";
 test("real confirmed counts remain hidden until 20",()=>{
   for (const n of [0,1,19,null,NaN,-1,19.99,"20"]) assert.equal(visibleInterest(n),null);
@@ -16,18 +16,28 @@ test("canonical international phone and explicit consent",()=>{
   assert.equal(parseInterest({...body,token:""}),null);
   assert.equal(parseInterest({...body,nickname:"x\ny"}),null);
 });
-test("three illustrative fields use nine dates, 4 units per entry and top 20%",()=>{
-  for(const [players,pool,paid] of [[30,108000,6],[50,180000,10],[100,360000,20]]) {
+test("confirmed buy-in is USD 25 with exact USD 20 / 4 / 1 split",()=>{
+  assert.equal(TOTAL_BUY_IN_USD,25);
+  assert.deepEqual([TOURNAMENT_BUY_IN_USD,MONTHLY_POOL_PER_ENTRY_USD,ADMIN_FEE_USD],[20,4,1]);
+});
+test("three illustrative fields use nine dates, USD 4 per entry and top 20%",()=>{
+  for(const [players,pool,paid,ratio] of [[30,108000,6,.75],[50,180000,10,.76],[100,360000,20,.77]]) {
     const s=monthlyScenario(players);
     assert.equal(s.poolCents,pool); assert.equal(s.paid,paid);
     assert.equal(s.entries,players*9); assert.equal(s.cents.reduce((a,b)=>a+b,0),pool);
     assert.equal(s.cents.length,paid);
     assert.ok(s.cents.every((value,i)=>!i||value<=s.cents[i-1]));
+    assert.ok(Math.abs(s.cents[1]/s.cents[0]-ratio)<.001);
   }
-  assert.deepEqual(monthlyScenario(30).cents,[32400,20160,17640,15120,12600,10080]);
 });
-test("one, two, three positions follow the approved percentages",()=>{
-  assert.deepEqual(monthlyScenario(1).cents,[3600]);
-  assert.deepEqual(monthlyScenario(6).cents,[12960,8640]);
-  assert.deepEqual(monthlyScenario(11).cents,[19800,11880,7920]);
+test("tournament-style weights cover 1–200 paid ranks exactly and monotonically",()=>{
+  for(let n=1;n<=1000;n++){
+    const result=monthlyScenario(n);
+    assert.equal(result.cents.reduce((a,b)=>a+b,0),result.poolCents);
+    assert.equal(result.cents.length,Math.ceil(n/5));
+    assert.ok(result.cents.every((v,i)=>v>=0&&(!i||v<=result.cents[i-1])));
+  }
+  assert.deepEqual(distributeMonthlyPool(10000,1),[10000]);
+  assert.deepEqual(distributeMonthlyPool(10000,2),[5714,4286]);
+  assert.deepEqual(distributeMonthlyPool(10000,3),[4324,3243,2433]);
 });
