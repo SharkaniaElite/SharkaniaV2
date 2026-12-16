@@ -45,7 +45,7 @@ export function SharkaniaLeagueInterestAdmin() {
   });
   async function change(row: Interest, remove = false) {
     if (busy || !enabled) return;
-    if (remove && !window.confirm("¿Eliminar definitivamente este registro de interés?")) return;
+    if (remove && !window.confirm("¿Eliminar definitivamente este contacto de recordatorios? Elimina también cualquier copia exportada.")) return;
     setBusy(row.id); setErrorMessage("");
     try {
       const query = remove ? supabase.from("sharkania_league_interest").delete() :
@@ -61,11 +61,11 @@ export function SharkaniaLeagueInterestAdmin() {
   const confirmed = rows.filter(row=>row.status==="confirmed").length;
   return <section className="ph-no-capture ph-mask rr-block rounded-lg border border-white/10 bg-slate-900/70 p-4 sm:p-6" data-ph-no-capture data-ph-mask>
     <h2 className="text-xl font-bold">Sharkania League · Interesados enero</h2>
-    <p className="mt-2 text-sm text-slate-400">Confirma solicitudes válidas; solo las confirmadas cuentan en el contador público a partir de {PUBLIC_THRESHOLD}. La solicitud no acredita titularidad del teléfono ni participación en el torneo. Usa el CSV exclusivamente para el aviso consentido del 2 de enero.</p>
+    <p className="mt-2 text-sm text-slate-400">Confirma solicitudes válidas; solo las confirmadas cuentan en el contador público a partir de {PUBLIC_THRESHOLD}. La solicitud no acredita titularidad del teléfono ni participación en el torneo. Usa el CSV exclusivamente para recordatorios consentidos de Sharkania League, incluidos los de futuras temporadas. Conserva los contactos mientras no soliciten la baja; elimina también sus copias exportadas y vuelve a exportar antes de cada envío.</p>
     {!enabled ? <p className="mt-4 text-amber-200">Captación aún no habilitada.</p> : isLoading ? <p role="status" className="mt-4">Cargando registros…</p> : isError ? <p role="alert" className="mt-4 text-amber-200">No se pudo consultar el registro privado.</p> : <>
       <div className="my-4 flex flex-wrap items-center gap-3 text-sm">
         <strong>{rows.length} solicitudes</strong><strong className="text-cyan-300">{confirmed} confirmadas</strong><span>{rows.length-confirmed} pendientes</span>
-        <button type="button" disabled={!confirmed} onClick={()=>exportConfirmed(rows)} className="rounded-md bg-cyan-300 p-2 font-bold text-slate-950 disabled:opacity-40">Exportar confirmadas (CSV)</button>
+        <button type="button" disabled={!confirmed} onClick={()=>exportConfirmed(rows)} className="rounded-md bg-cyan-300 p-2 font-bold text-slate-950 disabled:opacity-40">Exportar contactos confirmados (CSV)</button>
       </div>
       {errorMessage && <p role="alert" className="mb-3 text-amber-200">{errorMessage}</p>}
       <div className="overflow-x-auto">
