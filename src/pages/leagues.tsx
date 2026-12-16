@@ -71,6 +71,9 @@ export function LeaguesPage() {
             countLabel="Temporadas registradas"
           />
 
+          <Link to="/sharkania-league" className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-cyan-400/25 bg-gradient-to-r from-cyan-950/60 to-sk-bg-2 px-5 py-4 hover:border-cyan-300/60">
+            <span><strong className="block text-sk-lg font-extrabold text-sk-text-1">SHARKANIA LEAGUE 2027</strong><span className="text-sk-sm text-sk-text-2">Calendario y clasificación mensual Best 5</span></span><span className="font-bold text-cyan-300">Ver liga →</span>
+          </Link>
           <ArenaWalletStrip />
           {/* 🧠 CONTROLADOR DE SEGMENTOS (TABS TÁCTICOS) */}
           <div className="flex mb-6">
