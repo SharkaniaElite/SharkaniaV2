@@ -6,5 +6,5 @@ assert.match(src,/useAuthStore\.setState\(\{user:null/);
 assert.match(src,/READ_ONLY_ARENA_PATHS/);
 assert.match(src,/<PreviewReadOnlyGate>/);
 assert.match(src,/Las funciones de cuenta, registro, pagos/);
-assert.match(src,/!isArenaPreviewAuthBlocked\(\) && <FloatingCTA/);
+assert.match(src,/!isArenaPreviewAuthBlocked\(\) && <LegacySurfaceGate surface="floating_cta"><FloatingCTA \/><\/LegacySurfaceGate>/);
 });

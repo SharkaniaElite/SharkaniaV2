@@ -1,3 +1,4 @@
+import { LegacySurfaceGate } from "./marketing-v2-release-boundary";
 import { ArrowUpRight, ShieldCheck } from "lucide-react";
 import type { BlogPost } from "../../lib/api/blog";
 import { getPartnerBrand, getPromotionPartner, getPromotionTag } from "./promotion-artwork";
@@ -18,6 +19,9 @@ const ALLOWED_HOSTS = {
 
 /** Solo promociones verificadas de su misma sala; jamás anuncios generales dentro de artículos comerciales. */
 export function PartnerPromotionPanel({ post }: { post: BlogPost }) {
+ return <LegacySurfaceGate surface="promotion_panel"><LegacyPartnerPromotionPanel post={post} /></LegacySurfaceGate>;
+}
+function LegacyPartnerPromotionPanel({ post }: { post: BlogPost }) {
   const partner = getPromotionPartner(post.tags);
   if (post.category !== "Promociones" || !partner) return null;
   const checked = getPromotionTag(post.tags, "verified-on:");

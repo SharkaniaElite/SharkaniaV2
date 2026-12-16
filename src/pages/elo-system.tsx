@@ -1,3 +1,4 @@
+import { MarketingV2ReviewedSlot } from "../components/marketing/marketing-v2-reviewed-slot";
 // src/pages/elo-system.tsx
 import { Link } from "react-router-dom";
 import { PageShell } from "../components/layout/page-shell";
@@ -191,6 +192,7 @@ export function EloSystemPage() {
             </div>
           </div>
 
+          <MarketingV2ReviewedSlot placement="education_end" canonicalPath={"/sistema-elo"} ready={true} />
           </div>
         </div>
       </div>

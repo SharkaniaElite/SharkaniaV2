@@ -1,0 +1,149 @@
+{
+  "kind": "explicit-incremental-release-package",
+  "source_commit": "0b09169b698e5df7b331d0ea93f973409b288e4c",
+  "source_tree": "17c9c250228972d96fe77e918c6a8ff9bb97df0f",
+  "rehearsal_run": 47561530530,
+  "production_apply_authorized": false,
+  "remote_version_policy": "Server-assigned on authorized individual apply; record actual version and content; never repair historical ledger.",
+  "files": [
+    {
+      "order": 1,
+      "release_id": "marketing_v2_20261206_01_schema",
+      "source": "docs/marketing-v2-schema-candidate.sql",
+      "file": "01-schema.sql",
+      "git_blob_sha1": "fa733867519ad2ad5def07b10cf732bbfb7c03d8",
+      "bytes": 5803,
+      "sha256": "d8cbbd13d70bc35f818358e66281dc6ded3e364bb9b996972573b456d3454f4b",
+      "remote_version": null
+    },
+    {
+      "order": 2,
+      "release_id": "marketing_v2_20261206_02_draft_writer",
+      "source": "docs/marketing-v2-draft-writer-candidate.sql",
+      "file": "02-draft-writer.sql",
+      "git_blob_sha1": "d80b7908b377ecc1b5d6146124883bee99bbc17e",
+      "bytes": 8593,
+      "sha256": "e341d61307c7eca19494dd6e00ef52d2481d3d805980f4dba80932a50c3fce00",
+      "remote_version": null
+    },
+    {
+      "order": 3,
+      "release_id": "marketing_v2_20261206_03_storage",
+      "source": "docs/marketing-v2-storage-candidate.sql",
+      "file": "03-storage.sql",
+      "git_blob_sha1": "545c8755c2b2f9f21a2333283a1a36c204068fc4",
+      "bytes": 2849,
+      "sha256": "3bd90c76071d7945f32c2ebd51bc83c645644955f5873443c6ddfa6134c7675c",
+      "remote_version": null
+    },
+    {
+      "order": 4,
+      "release_id": "marketing_v2_20261206_04_creative_register",
+      "source": "docs/marketing-v2-creative-register-candidate.sql",
+      "file": "04-creative-register.sql",
+      "git_blob_sha1": "fad167d6ffe3da0c86578998f55a9750184a91b6",
+      "bytes": 6181,
+      "sha256": "2c5727e6174ebf8c4234ba728b16211967dc60107d8060a2d54adde54f3586ff",
+      "remote_version": null
+    },
+    {
+      "order": 5,
+      "release_id": "marketing_v2_20261206_05_advanced_editor",
+      "source": "docs/marketing-v2-advanced-editor-candidate.sql",
+      "file": "05-advanced-editor.sql",
+      "git_blob_sha1": "323b409252dc941cc5ca6f41719d4eed2d84012f",
+      "bytes": 9768,
+      "sha256": "abe6a41cf81fc5d3e456ca1f72481f8599324231376f746140df582fed6ced60",
+      "remote_version": null
+    },
+    {
+      "order": 6,
+      "release_id": "marketing_v2_20261206_06_page_projection",
+      "source": "docs/marketing-v2-page-projection-candidate.sql",
+      "file": "06-page-projection.sql",
+      "git_blob_sha1": "e6396ab60b86d264f92876b57c93505e4bdd8c52",
+      "bytes": 8303,
+      "sha256": "8a503632fe5edd996ef2350d7903a491dcbefe241a41ca90405fa019eb6bff7d",
+      "remote_version": null
+    },
+    {
+      "order": 7,
+      "release_id": "marketing_v2_20261206_07_asset_proof",
+      "source": "docs/marketing-v2-asset-proof-candidate.sql",
+      "file": "07-asset-proof.sql",
+      "git_blob_sha1": "2c69d84265ba5e5ad907ce7aecbf5526805ccd8d",
+      "bytes": 2213,
+      "sha256": "e5be352d54657ae5e56677fd901ee9b87fb56f39179e55a8dafdb5de2f24e818",
+      "remote_version": null
+    },
+    {
+      "order": 8,
+      "release_id": "marketing_v2_20261206_08_editor_control",
+      "source": "docs/marketing-v2-editor-control-candidate.sql",
+      "file": "08-editor-control.sql",
+      "git_blob_sha1": "29cd97591de43da906728bbeb71302e83a148d81",
+      "bytes": 15484,
+      "sha256": "0f19c6eab7536fedebe9b1568f39ad93ed58f34dff25b464fbf6eb3ddcb6dc19",
+      "remote_version": null
+    },
+    {
+      "order": 9,
+      "release_id": "marketing_v2_20261206_09_upload_control",
+      "source": "docs/marketing-v2-upload-control-candidate.sql",
+      "file": "09-upload-control.sql",
+      "git_blob_sha1": "4f31289f25e1955be7b4bcaba28b9107e26dbd53",
+      "bytes": 8413,
+      "sha256": "11c3f2083c7cff782f161eb16455c5f7c28899c1b1202c3b5175835e63f50fad",
+      "remote_version": null
+    },
+    {
+      "order": 10,
+      "release_id": "marketing_v2_20261206_10_consent",
+      "source": "docs/marketing-v2-consent-candidate.sql",
+      "file": "10-consent.sql",
+      "git_blob_sha1": "8512f01ff227b20c03630fee34b531bb5dd0ffcb",
+      "bytes": 12911,
+      "sha256": "84b64b33b5c0fb84dc14e090d834f69b4e591ad28e5f914939e84e81e51b300a",
+      "remote_version": null
+    },
+    {
+      "order": 11,
+      "release_id": "marketing_v2_20261206_11_partner_editor",
+      "source": "docs/marketing-v2-partner-editor-candidate.sql",
+      "file": "11-partner-editor.sql",
+      "git_blob_sha1": "012677c09b0c2265360aa6fedb0f52a1f254b9da",
+      "bytes": 3040,
+      "sha256": "f09bee9be2f17b70dec5be3a4f5b014b7018f6fa075978a73f10d50b624347ec",
+      "remote_version": null,
+      "source_commit": "42ae7d8e5fde60fa2a1c51ecaa1372a851e418bb",
+      "validation_run": 47663259879,
+      "validation_job": 146125661935
+    },
+    {
+      "order": 12,
+      "release_id": "marketing_v2_20261206_12_creative_admin",
+      "source": "docs/marketing-v2-creative-admin-candidate.sql",
+      "file": "12-creative-admin.sql",
+      "git_blob_sha1": "2c359cb249d3abae631d8db7ea96ea3b3326d43a",
+      "bytes": 1231,
+      "sha256": "75f85614ae0a3d5e67932e84f5a48ae4d7c9b7b4243a7172bc08636da444b91b",
+      "remote_version": null,
+      "source_commit": "9a7e2d0d59b40425b2472bdb6fbbdecc1d5245d2",
+      "validation_run": 47670450154,
+      "validation_job": 146148458678
+    },
+    {
+      "order": 13,
+      "release_id": "marketing_v2_20261206_13_device_selection",
+      "source": "docs/marketing-v2-device-selection-candidate.sql",
+      "file": "13-device-selection.sql",
+      "git_blob_sha1": "93858599a3fe8a91730dddf8fa0de22233e3c6bd",
+      "bytes": 11874,
+      "sha256": "8fad5102e003c8865810d91f81663ceb569cf3f04f92f74c9bd7da82da2fc4a6",
+      "remote_version": null,
+      "source_commit": "7a4e9401b1453294a12948ea64338a74e87a48d2",
+      "validation_run": 47702728309,
+      "validation_job": 146250590267
+    }
+  ]
+}

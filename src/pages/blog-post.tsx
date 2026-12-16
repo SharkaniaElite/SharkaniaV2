@@ -1,3 +1,6 @@
+import { MarketingV2ReviewedSlot } from "../components/marketing/marketing-v2-reviewed-slot";
+import { MarketingV2PreviewSlot } from "../components/marketing/marketing-v2-page-preview";
+import { LegacySurfaceGate } from "../components/marketing/marketing-v2-release-boundary";
 // src/pages/blog-post.tsx
 import { useArticleSchema, useBreadcrumbSchema } from "../components/seo/structured-data";
 import { Fragment, useEffect, useState, useRef } from "react";
@@ -20,6 +23,8 @@ import { useAuthStore } from "../stores/auth-store";
 import { claimBlogReward } from "../lib/api/players";
 import { supabase } from "../lib/supabase";
 import { getEditorialPath, getEditorialSection, getEditorialSectionLabel } from "../lib/editorial-routing";
+import { getRumbleEmbedUrl } from "../lib/rumble-embed";
+import { getYouTubeShortEmbedUrl } from "../lib/youtube-short-embed";
 
 // Importaciones para interceptar las landings dinámicas
 import { PromoFreerollPage } from "./promo-freeroll";
@@ -109,13 +114,15 @@ function BlockRenderer({ block, inlineImage, h2Index, postTitle, glossaryTerms, 
             />
           </div>
         )}
+        <LegacySurfaceGate surface="article_mid">
         {h2Index === 3 && (
-          isIgnitionBasesArticle(post) ? <IgnitionBasesBanner slot="mid" />
-          : isIgnitionLeagueArticle(post) ? <IgnitionArticleBanner slot="mid" />
-          : post.custom_banner_mid_src ? <ArticleImageBanner src={post.custom_banner_mid_src} href={post.custom_banner_mid_href} label="Publicidad editorial intermedia" />
+          isIgnitionBasesArticle(post) ? <LegacySurfaceGate surface="ignition_exclusive"><IgnitionBasesBanner slot="mid" /></LegacySurfaceGate>
+          : isIgnitionLeagueArticle(post) ? <LegacySurfaceGate surface="ignition_exclusive"><IgnitionArticleBanner slot="mid" /></LegacySurfaceGate>
+          : post.custom_banner_mid_src ? <LegacySurfaceGate surface="article_override"><ArticleImageBanner src={post.custom_banner_mid_src} href={post.custom_banner_mid_href} label="Publicidad editorial intermedia" /></LegacySurfaceGate>
           : post.category === "Promociones" ? <PartnerPromotionPanel post={post} />
           : <WptBanner slot="mid" />
         )}
+        </LegacySurfaceGate>
       </>
     );
   }
@@ -168,19 +175,53 @@ function BlockRenderer({ block, inlineImage, h2Index, postTitle, glossaryTerms, 
   }
 
   if (block.type === "video") {
+    const youtubeSrc = getYouTubeShortEmbedUrl(block.value);
+    if (youtubeSrc) {
+      return (
+        <figure className="my-10 mx-auto w-full max-w-[360px]">
+          <div className="overflow-hidden rounded-xl border border-sk-border-2 bg-[#0a0a0a] shadow-lg">
+            <iframe
+              src={youtubeSrc}
+              title="YouTube Short en Sharkania"
+              loading="lazy"
+              className="block w-full aspect-[9/16]"
+              allow="encrypted-media; fullscreen; picture-in-picture"
+              allowFullScreen
+              referrerPolicy="strict-origin-when-cross-origin"
+            />
+          </div>
+          <figcaption className="text-center text-sk-xs text-sk-text-4 mt-3">
+            <a href={block.value} target="_blank" rel="noopener noreferrer" className="underline">Ver en YouTube</a>
+          </figcaption>
+        </figure>
+      );
+    }
+    const rumbleSrc = getRumbleEmbedUrl(block.value);
     return (
       <figure className="my-10">
         <div className="overflow-hidden rounded-xl border border-sk-border-2 bg-[#0a0a0a] shadow-lg">
-          <video 
-            controls 
-            controlsList="nodownload"
-            preload="metadata"
-            poster={block.content || undefined}
-            className="w-full h-auto object-contain max-h-[600px]"
-          >
-            <source src={block.value} />
-            Tu navegador no soporta la reproducción de video.
-          </video>
+          {rumbleSrc ? (
+            <iframe
+              src={rumbleSrc}
+              title="Video de Rumble en Sharkania"
+              loading="lazy"
+              className="block w-full aspect-video"
+              allow="fullscreen; picture-in-picture"
+              allowFullScreen
+              referrerPolicy="strict-origin-when-cross-origin"
+            />
+          ) : (
+            <video
+              controls
+              controlsList="nodownload"
+              preload="metadata"
+              poster={block.content || undefined}
+              className="w-full h-auto object-contain max-h-[600px]"
+            >
+              <source src={block.value} />
+              Tu navegador no soporta la reproducción de video.
+            </video>
+          )}
         </div>
       </figure>
     );
@@ -213,6 +254,7 @@ export default function BlogPostPage() {
   const navigate    = useNavigate();
   const [post, setPost]       = useState<BlogPost | null>(null);
   const [loading, setLoading] = useState(true);
+  const [resolvedSlug,setResolvedSlug]=useState<string|null>(null);
   const [error, setError]     = useState(false);
   const h2Count               = useRef(0);
   const { data: glossaryTerms } = useGlossaryTerms();
@@ -248,13 +290,17 @@ export default function BlogPostPage() {
 
   // 2. Hook de carga de datos
   useEffect(() => {
+    setResolvedSlug(null);
     if (!slug) return;
+    let active=true;
     window.scrollTo(0, 0);
     getBlogPost(slug)
       .then((data) => {
+        if(!active)return;
         if (!data) { navigate("/blog", { replace: true }); }
         else { 
-          setPost(data); 
+          setPost(data);
+          setResolvedSlug(slug); 
           setOGMeta(data); 
           h2Count.current = 0;
           alreadyLinked.current = new Set(); 
@@ -264,9 +310,9 @@ export default function BlogPostPage() {
           setTimeLeft(timeInSeconds);
         }
       })
-      .catch(() => setError(true))
-      .finally(() => setLoading(false));
-    return () => resetOGMeta();
+      .catch(() => {if(active)setError(true);})
+      .finally(() => {if(active)setLoading(false);});
+    return () => {active=false;resetOGMeta();};
   }, [slug, navigate]);
 
   // 3. Hook de temporizador
@@ -444,7 +490,14 @@ export default function BlogPostPage() {
             </div>
           )}
 
-          <style>{`.blog-grid { max-width: 800px; margin: 0 auto; padding: 0 1.5rem; }`}</style>
+          <style>{`.blog-grid { max-width: 800px; margin: 0 auto; padding: 0 1.5rem; }
+          .shark-article-ad-sidebar { display: none; min-width: 0; }
+          @media (min-width: 768px) {
+            .blog-grid:has(> .shark-article-ad-sidebar [data-marketing-v2-slot="article_sidebar"]) {
+              max-width: 1120px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(200px, min(30vw, 300px)); gap: 24px; align-items: start;
+            }
+            .shark-article-ad-sidebar:has([data-marketing-v2-slot="article_sidebar"]) { display: block; padding-top: 3rem; }
+          }`}</style>
 
           <div className="blog-grid shark-article-page">
             <div style={{ minWidth: 0 }}>
@@ -525,16 +578,21 @@ export default function BlogPostPage() {
                       && !isIgnitionSponsoredArticle(post) && !!post.custom_banner_mid_src;
                     return <Fragment key={i}>
                       <BlockRenderer block={block} inlineImage={post.image_inline} h2Index={h2Index} postTitle={post.title} glossaryTerms={glossaryTerms ?? []} alreadyLinked={alreadyLinked.current} post={post} />
-                      {shortArticleMid && post.custom_banner_mid_src && <ArticleImageBanner src={post.custom_banner_mid_src} href={post.custom_banner_mid_href} label="Publicidad editorial intermedia" />}
+                      {((block.type === "h2" && h2Index === 3) || (post.body.filter(b => b.type === "h2").length < 3 && i === Math.floor((post.body.length - 1) / 2))) && <MarketingV2PreviewSlot placement="article_mid" />}
+                      <LegacySurfaceGate surface="article_mid">{shortArticleMid && post.custom_banner_mid_src && <LegacySurfaceGate surface="article_override"><ArticleImageBanner src={post.custom_banner_mid_src} href={post.custom_banner_mid_href} label="Publicidad editorial intermedia" /></LegacySurfaceGate>}</LegacySurfaceGate>
                     </Fragment>;
                   })}
                 </div>
 
-                {isIgnitionBasesArticle(post) ? <IgnitionBasesBanner slot="final" />
-                 : isIgnitionLeagueArticle(post) ? <IgnitionArticleBanner slot="final" />
-                 : post.custom_banner_final_src ? <ArticleImageBanner src={post.custom_banner_final_src} href={post.custom_banner_final_href} label="Publicidad editorial final" />
+                <MarketingV2PreviewSlot placement="article_end" />
+                 <MarketingV2ReviewedSlot placement="promotion_detail" canonicalPath={getEditorialPath(post.category,post.slug)} ready={resolvedSlug===slug&&post.slug===slug&&post.category==="Promociones"&&post.published===true&&typeof post.published_at==="string"&&Number.isFinite(Date.parse(post.published_at))&&Date.parse(post.published_at)<=Date.now()&&Array.isArray(post.body)} />
+                <LegacySurfaceGate surface="article_end">
+                {isIgnitionBasesArticle(post) ? <LegacySurfaceGate surface="ignition_exclusive"><IgnitionBasesBanner slot="final" /></LegacySurfaceGate>
+                 : isIgnitionLeagueArticle(post) ? <LegacySurfaceGate surface="ignition_exclusive"><IgnitionArticleBanner slot="final" /></LegacySurfaceGate>
+                 : post.custom_banner_final_src ? <LegacySurfaceGate surface="article_override"><ArticleImageBanner src={post.custom_banner_final_src} href={post.custom_banner_final_href} label="Publicidad editorial final" /></LegacySurfaceGate>
                  : post.category === "Promociones" ? null
                  : <WptBanner slot="final" className="mt-10" />}
+                </LegacySurfaceGate>
 
                 {/* 🎯 MÓDULO DE MINERÍA SHARK COINS */}
                 <div ref={rewardBoxRef} className="mt-12 p-8 bg-sk-bg-2 border border-sk-border-2 rounded-2xl flex flex-col items-center justify-center text-center shadow-sk-lg relative overflow-hidden">
@@ -619,6 +677,7 @@ export default function BlogPostPage() {
                 </div>
               </div>
             </div>
+            <aside className="shark-article-ad-sidebar" aria-label="Publicidad lateral del artículo"><MarketingV2PreviewSlot placement="article_sidebar" /></aside>
           </div>
         </>
       )}

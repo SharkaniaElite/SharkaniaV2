@@ -1,3 +1,4 @@
+import { useLegacySurface } from "./marketing-v2-release-boundary";
 // Sistema visual editorial de promociones. Las marcas se cargan desde los archivos originales,
 // nunca desde logos recreados con IA ni desde banners genéricos de otra sala.
 import type { BlogPost } from "../../lib/api/blog";
@@ -41,6 +42,7 @@ function tagline(post: PromoPost): { kicker: string; focus: string } {
 type Props = { post: PromoPost; variant?: "card" | "hero" | "compact"; className?: string; priority?: boolean };
 
 export function PromotionArtwork({ post, variant = "card", className = "", priority = false }: Props) {
+  if (!useLegacySurface("promotion_directory")) return <div aria-hidden="true" className={`bg-sk-bg-3 ${variant === "hero" ? "w-full aspect-[2/1]" : "w-full h-full"} ${className}`} />;
   const partnerId = getPromotionPartner(post.tags);
   const brand = partnerId ? PARTNERS[partnerId] : null;
   const source = variant === "hero" ? (post.image_hero || post.image_thumbnail) : (post.image_thumbnail || post.image_hero);

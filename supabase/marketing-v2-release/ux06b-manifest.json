@@ -1,0 +1,20 @@
+{
+  "kind": "explicit-incremental-release-delta",
+  "production_apply_authorized": false,
+  "previous_manifest_blob": "c019130df4d35b106c10b747a3266629cda67f6d",
+  "previous_release_files": 13,
+  "remote_version_policy": "Server-assigned on authorized individual apply; never replay or repair historical ledger.",
+  "file": {
+    "order": 14,
+    "release_id": "marketing_v2_20261207_14_editorial_private",
+    "source": "docs/marketing-v2-editorial-private-candidate.sql",
+    "file": "14-editorial-private.sql",
+    "git_blob_sha1": "4781fd489c9d0b32652c1761cbc5540017e11356",
+    "bytes": 27330,
+    "sha256": "cb9579a9176761161e78751c93c5ea2e22c35c2febdfd23f478437047c4aa578",
+    "source_commit": "e6cdca19cbea44ff07e0e35e9a04b9e39f42bb67",
+    "validation_run": 47887502387,
+    "validation_job": 146869307753,
+    "remote_version": null
+  }
+}

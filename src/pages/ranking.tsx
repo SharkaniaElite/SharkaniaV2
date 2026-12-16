@@ -1,5 +1,6 @@
 // src/pages/ranking.tsx
 import { useState, useMemo } from "react";
+import { MarketingV2PreviewSlot } from "../components/marketing/marketing-v2-page-preview";
 import { PageShell } from "../components/layout/page-shell";
 import { RankingTable } from "../components/ranking/ranking-table";
 import { ArenaPageHero } from "../components/arena/arena-page-hero";
@@ -156,6 +157,7 @@ export function RankingPage() {
             </Link>
           </div>
 
+          <MarketingV2PreviewSlot placement="ranking_info" />
           <section className="arena-ranking-filters" aria-label="Filtros del ranking">
             <div className="arena-ranking-filters-head">
               <div>

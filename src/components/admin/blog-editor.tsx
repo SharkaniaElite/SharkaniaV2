@@ -4,6 +4,7 @@ import { Input } from '../ui/input';
 import { Card } from '../ui/card';
 import { supabase } from '../../lib/supabase';
 import { renderWithLinks } from '../../lib/render-inline-links';
+import { getRumbleEmbedUrl } from '../../lib/rumble-embed';
 
 interface Block {
   type: 'p' | 'h2' | 'h3' | 'callout' | 'stat' | 'list' | 'image' | 'box' | 'button' | 'video';
@@ -518,7 +519,7 @@ export function BlogEditor({ postId, onSaved }: { postId?: string; onSaved?: () 
                         <div>
                           <label className="text-xs text-text-3 font-bold uppercase tracking-wider mb-1 block">1. Archivo de Video</label>
                           <div className="flex items-center gap-2">
-                            <Input placeholder="URL del video (.mp4, .webm) o sube uno..." value={block.value || ''} onChange={(e) => updateBlock(index, 'value', e.target.value)} className="bg-bg-2 border-border text-xs flex-1" />
+                            <Input placeholder="URL de video (.mp4/.webm) o inserción https://rumble.com/embed/v.../?pub=..." value={block.value || ''} onChange={(e) => updateBlock(index, 'value', e.target.value)} className="bg-bg-2 border-border text-xs flex-1" />
                             <div className="relative shrink-0">
                               <input type="file" accept="video/*" className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
                                 onChange={async (e) => {
@@ -559,11 +560,24 @@ export function BlogEditor({ postId, onSaved }: { postId?: string; onSaved?: () 
                           </div>
                         </div>
                         {block.value && (
-                          <div className="mt-2 rounded overflow-hidden border border-border bg-black max-h-40">
-                            <video controls preload="metadata" poster={block.content || undefined} className="w-full h-auto max-h-40 object-contain">
-                              <source src={block.value} />
-                            </video>
-                          </div>
+                          getRumbleEmbedUrl(block.value) ? (
+                            <div className="mt-2 aspect-video max-w-sm rounded overflow-hidden border border-border bg-black">
+                              <iframe
+                                src={getRumbleEmbedUrl(block.value)!}
+                                title="Vista previa de Rumble"
+                                loading="lazy"
+                                className="w-full h-full"
+                                allow="fullscreen; picture-in-picture"
+                                allowFullScreen
+                              />
+                            </div>
+                          ) : (
+                            <div className="mt-2 rounded overflow-hidden border border-border bg-black max-h-40">
+                              <video controls preload="metadata" poster={block.content || undefined} className="w-full h-auto max-h-40 object-contain">
+                                <source src={block.value} />
+                              </video>
+                            </div>
+                          )
                         )}
                       </div>
                     )}
@@ -711,13 +725,25 @@ export function BlogEditor({ postId, onSaved }: { postId?: string; onSaved?: () 
                 }
 
                 if (block.type === 'video') {
+                  const rumbleSrc = getRumbleEmbedUrl(block.value);
                   return (
                     <figure key={i} className="my-8">
                       <div className="overflow-hidden rounded-xl border border-border bg-black shadow-lg">
-                        <video controls preload="metadata" poster={block.content || undefined} className="w-full h-auto max-h-[500px] object-contain">
-                          <source src={block.value} />
-                          Tu navegador no soporta video.
-                        </video>
+                        {rumbleSrc ? (
+                          <iframe
+                            src={rumbleSrc}
+                            title="Vista previa de Rumble"
+                            loading="lazy"
+                            className="block w-full aspect-video"
+                            allow="fullscreen; picture-in-picture"
+                            allowFullScreen
+                          />
+                        ) : (
+                          <video controls preload="metadata" poster={block.content || undefined} className="w-full h-auto max-h-[500px] object-contain">
+                            <source src={block.value} />
+                            Tu navegador no soporta video.
+                          </video>
+                        )}
                       </div>
                     </figure>
                   );

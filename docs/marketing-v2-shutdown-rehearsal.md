@@ -1,0 +1,9 @@
+# Coordinated shutdown rehearsal — isolated candidate
+
+Date: 2026-12-05. NO GO production. Complements the already-approved individual gate tests; no schema or runtime changes. This is a prospective partial rollback rehearsal for the current nine SQL candidates, not a formal migration or a complete rollback certification.
+
+The CI test runs only after the existing disposable Auth/Storage/projection fixtures and nine candidates, under the existing loopback guard. It requires all three gates initially OFF, establishes a positive mobile projection and asset proof and upload admission baseline within one transaction, then disables publication, editor and upload. Fresh service-role projection/proof and upload/registration calls and direct authenticated superadmin draft/stop RPCs must deny. Exact JSON snapshots of all seven marketing tables, private bucket/object metadata and rate counters must remain equal across shutdown and denied attempts. All synthetic changes roll back; initial OFF must be restored. No actual private bytes are hashed by this SQL test; existing asset QA covers byte integrity.
+
+This single-session QA does not exercise shutdown under concurrent live transactions, cancellation of already-delivered bytes, external analytics, actual browser cutover, deployed edge runtime, migration compensation, or historic legacy authorization. It must not be used as a production operator script. Final rehearsal after 6E and final schema must cover those outstanding boundaries and unrelated data invariants. Production operations require distinct authorizations, including for emergency switches; do not restore expired or unapproved legacy automatically.
+
+6D closed at c2d0e75967dcd0b9546137853ca340f03f31ba68, run 47552563176, database 145775726615, 8/8 workflows. 6E exact offline ZIP is not available in the current sources; do not reconstruct or claim incorporation. Plan Workers and effective CPU remain unverified. No new resource requested.

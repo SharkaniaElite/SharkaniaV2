@@ -20,6 +20,7 @@ export function AgeVerificationModal() {
 
   const handleVerify = () => {
     localStorage.setItem("sharkania_age_verified", "true");
+    window.dispatchEvent(new Event("sharkania-age-declared"));
     setIsOpen(false);
   };
 

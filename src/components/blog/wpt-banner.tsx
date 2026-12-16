@@ -1,3 +1,4 @@
+import { LegacySurfaceGate } from "../marketing/marketing-v2-release-boundary";
 // src/components/blog/wpt-banner.tsx
 import { useBanners } from "../../hooks/use-banners";
 import { useUserCountry } from "../../hooks/use-geo"; 
@@ -12,7 +13,10 @@ interface WptBannerProps {
   className?: string;
 }
 
-export function WptBanner({ slot, className = "" }: WptBannerProps) {
+export function WptBanner(props: WptBannerProps) {
+  return <LegacySurfaceGate surface={props.slot === "mid" ? "article_mid" : props.slot === "final" ? "article_end" : "article_sidebar"}><LegacyWptBanner {...props} /></LegacySurfaceGate>;
+}
+function LegacyWptBanner({ slot, className = "" }: WptBannerProps) {
   const banners  = useBanners();
   const countryCode = useUserCountry();
   const isUS = countryCode === "US"; // 🇺🇸 Condición mágica

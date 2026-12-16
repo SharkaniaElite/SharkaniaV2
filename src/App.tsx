@@ -1,3 +1,5 @@
+import { MarketingV2PublicMount } from "./components/marketing/marketing-v2-public-mount";
+import { LegacySurfaceGate, MarketingV2ReleaseBoundary } from "./components/marketing/marketing-v2-release-boundary";
 // src/App.tsx
 import { GoogleAnalytics } from "./components/seo/google-analytics";
 import { StructuredData } from "./components/seo/structured-data";
@@ -107,7 +109,7 @@ const READ_ONLY_ARENA_PATHS = [
  /^\/glosario(?:\/[^/]+)?$/, /^\/sistema-elo$/,
  /^\/academia$/, /^\/terms$/, /^\/privacy$/,
  /^\/promociones$/, /^\/shop$/, /^\/tools$/,
- /^\/tools\/arbol-de-decisiones$/,
+ /^\/tools\/arbol-de-decisiones$/, /^\/tv(?:\/[A-Za-z0-9_-]+)?\/?$/, /^\/live\/?$/,
  /^\/promociones\/(coinpoker-bono-bienvenida-150-2026|wpt-global-paquete-bienvenida-2026|coinpoker-pgt-kickoff-noviembre-2026)$/
 ];
 function PreviewReadOnlyGate({children}: {children:React.ReactNode}) {
@@ -128,9 +130,15 @@ function PreviewReadOnlyGate({children}: {children:React.ReactNode}) {
   );
 }
 
+// Build-time gate: a default build must not retain the protected preview implementation.
+const PublicBannerMount = import.meta.env.VITE_MARKETING_V2_PUBLIC_TRANSPORT === "true"
+  ? MarketingV2PublicMount
+  : ({children}: React.ComponentProps<typeof MarketingV2PublicMount>) => <>{children}</>;
+
 export function App() {
   return (
     <QueryClientProvider client={queryClient}>
+      <MarketingV2ReleaseBoundary configuredMode={import.meta.env.VITE_MARKETING_V2_SURFACE_MODE}>
       <BrowserRouter>
         <ScrollToTop />
         {!isArenaPreviewAuthBlocked() && <GoogleAnalytics />}
@@ -140,6 +148,7 @@ export function App() {
           {/* 🔥 Modal de Verificación de Edad Global */}
           <AgeVerificationModal />
 
+          <PublicBannerMount mode={import.meta.env.VITE_MARKETING_V2_SURFACE_MODE} transportEnabled={import.meta.env.VITE_MARKETING_V2_PUBLIC_TRANSPORT}>
           {/* 🔥 Suspense global */}
           <Suspense
             fallback={
@@ -301,10 +310,12 @@ export function App() {
 </Routes>
             </PreviewReadOnlyGate>
           </Suspense>
+          </PublicBannerMount>
 
-          {!isArenaPreviewAuthBlocked() && <FloatingCTA />}
+          {!isArenaPreviewAuthBlocked() && <LegacySurfaceGate surface="floating_cta"><FloatingCTA /></LegacySurfaceGate>}
         </AuthInitializer>
       </BrowserRouter>
+      </MarketingV2ReleaseBoundary>
     </QueryClientProvider>
   );
 }

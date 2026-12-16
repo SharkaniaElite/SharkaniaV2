@@ -1,5 +1,10 @@
+import { MarketingV2AdvancedEditor } from "../components/admin/marketing-v2-advanced-editor";
+import { CAN_USE_RELEASE_METADATA } from "../lib/marketing-v2/advanced-editor";
+import { MarketingV2ReleaseStatus } from "../components/admin/marketing-v2-release-status";
+import { MarketingV2AdminPreview } from "../components/admin/marketing-v2-admin-preview";
 // src/pages/super-admin.tsx
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
+import type { BannerExitGuard } from "../lib/marketing-v2/banner-exit-guard";
 import { Link } from "react-router-dom";
 import { PageShell } from "../components/layout/page-shell";
 import { StatCard } from "../components/ui/stat-card";
@@ -32,6 +37,7 @@ import { IgnitionClaimsTab } from "../components/admin/ignition-claims-tab"; // 
 import { syncAllUnifiedElos } from "../lib/api/elo-engine";
 import { GUARDED_INDEPENDENT_RESULTS_RPC_ENABLED } from "../lib/api/guarded-independent-results";
 import { adminLinkPlayerGuarded } from "../lib/api/guarded-admin-player-link";
+import { SharkTvAdmin } from "../components/admin/shark-tv-admin";
 import { AnalyticsTab } from "../components/admin/analytics-tab";
 import { BlogEditor } from "../components/admin/blog-editor"; // 🔥 Agregamos el CMS
 import { syncBlogViewsFromPostHog } from "../lib/api/blog"; // 🔥 Sincronización PostHog
@@ -42,6 +48,10 @@ import { IGNITION_FECHA1 } from "../lib/ignition-liga-fecha1";
 // ── Tipos ─────────────────────────────────────────────────
 
 type AdminTab = "overview" | "users" | "requests" | "missions" | "rooms" | "scoring" | "banners" | "glossary" | "analytics" | "shark_tv" | "blog" | "teleprompter";
+
+// UX07: source-only rollback switch. Never derive from runtime state or V2 availability.
+// The legacy writer and slot editor are retained solely for a separately authorized revert.
+const LEGACY_BANNER_ADMIN_ENABLED = false;
 
 // ── Descripción de cada slot de banner ───────────────────
 
@@ -89,7 +99,7 @@ const SLOT_INFO = {
     mobile:  { size: "350×200 px", label: "Mobile Promocional", hint: "Formato para grilla 2x2 en celular." },
   },
   mid: {
-    title: "Banner editorial intermedio · Liga SHARKANIA / Ignition",
+    title: "Banner editorial intermedio",
     description: "Se inserta después del tercer subtítulo H2. Predeterminado: Liga SHARKANIA en Ignition Poker. Puedes ocultarlo sin borrar las imágenes.",
     desktop: { size: "970×250 px", label: "Billboard editorial PC", hint: "Exporta exactamente 970×250 px; no reutilices imágenes 16:9." },
     mobile:  { size: "640×200 px", label: "Billboard editorial móvil", hint: "Exporta exactamente 640×200 px, distinto al diseño PC." },
@@ -146,6 +156,7 @@ function BannerSlotEditor({
 
   // 🔥 NUEVO: Función para subir la imagen a Supabase Storage
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>, side: "desktop" | "mobile", field: "src" | "us_src") => {
+    if (!LEGACY_BANNER_ADMIN_ENABLED) return;
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -199,7 +210,7 @@ function BannerSlotEditor({
   // Al pegar una URL (en vez de subir un archivo) comprobar las dimensiones
   // reales antes de marcar la creatividad como nativa.
   const validateRemoteBanner = (side: "desktop" | "mobile", src: string) => {
-    if (!isArticleSlot || !src || value[side]?.src !== src) return;
+    if (!LEGACY_BANNER_ADMIN_ENABLED || !isArticleSlot || !src || value[side]?.src !== src) return;
     const expectedWidth = side === "desktop" ? 970 : 640;
     const expectedHeight = side === "desktop" ? 250 : 200;
     const image = new window.Image();
@@ -524,6 +535,7 @@ function BannerSlotEditor({
 
 export function SuperAdminPage() {
   const [tab, setTab] = useState<AdminTab>("overview");
+  const bannerExitGuard: BannerExitGuard = useRef(null);
   const [reqCategory, setReqCategory] = useState<"clubs" | "claims" | "wpt" | "latin" | "ignition">("clubs");
   const [reqView, setReqView] = useState<"pending" | "history">("pending");
   const [entityForm, setEntityForm] = useState<{
@@ -669,25 +681,6 @@ export function SuperAdminPage() {
     } catch (e: any) { alert("❌ Error: " + e.message); } finally { setLoadingStream(false); }
   };
 
-  // Estados para Shark TV
-  const [sharkTvJson, setSharkTvJson] = useState("");
-  const [savingSharkTv, setSavingSharkTv] = useState(false);
-
-  // Estado para Formulario Manual
-  const [manualSharkTv, setManualSharkTv] = useState({
-    title: "",
-    video_url: "",
-    thumbnail_url: "",
-    duration: "",
-    level: "Avanzado",
-    instructor_name: "Nicolás Fuentes",
-    tags: "",
-    hero_position: "BB",
-    hero_cards: "",
-    board: "",
-    analysis_verdict: ""
-  });
-
   // Estados para Encuestas en Vivo (Live Stream)
   const [pollQuestion, setPollQuestion] = useState("");
   const [pollOptionsCSV, setPollOptionsCSV] = useState("");
@@ -712,52 +705,6 @@ export function SuperAdminPage() {
   const handleClosePoll = async () => {
     await supabase.from("live_polls").update({ is_active: false }).eq("is_active", true);
     alert("🛑 Encuesta cerrada y retirada del stream.");
-  };
-
-  const handleSaveSharkTv = async () => {
-    try {
-      if (!sharkTvJson.trim()) return alert("El JSON está vacío");
-      setSavingSharkTv(true);
-      const payload = JSON.parse(sharkTvJson);
-      const { error } = await supabase.from("shark_tv_videos").insert([payload]);
-      if (error) throw error;
-      alert("✅ Video de SharkTV publicado exitosamente!");
-      setSharkTvJson("");
-    } catch (e: any) {
-      alert("❌ Error: Verifica que el formato JSON sea válido. Detalles: " + e.message);
-    } finally {
-      setSavingSharkTv(false);
-    }
-  };
-
-  const handleSaveManualSharkTv = async () => {
-    try {
-      setSavingSharkTv(true);
-      const payload = {
-        title: manualSharkTv.title,
-        video_url: manualSharkTv.video_url,
-        thumbnail_url: manualSharkTv.thumbnail_url,
-        duration: manualSharkTv.duration,
-        level: manualSharkTv.level,
-        instructor_name: manualSharkTv.instructor_name,
-        tags: manualSharkTv.tags.split(",").map(t => t.trim()).filter(t => t),
-        table_context: {
-          hero_position: manualSharkTv.hero_position,
-          hero_cards: manualSharkTv.hero_cards.split(",").map(c => c.trim()).filter(c => c),
-          board: manualSharkTv.board.split(",").map(c => c.trim()).filter(c => c),
-          analysis_verdict: manualSharkTv.analysis_verdict,
-          action_history: []
-        }
-      };
-      const { error } = await supabase.from("shark_tv_videos").insert([payload]);
-      if (error) throw error;
-      alert("✅ Video publicado exitosamente (Modo Manual)");
-      setManualSharkTv({...manualSharkTv, title: "", video_url: "", thumbnail_url: "", tags: "", hero_cards: "", board: "", analysis_verdict: ""});
-    } catch (e: any) {
-      alert("❌ Error: " + e.message);
-    } finally {
-      setSavingSharkTv(false);
-    }
   };
 
   const handleSyncElo = async () => {
@@ -1052,6 +999,7 @@ export function SuperAdminPage() {
   const [isSyncingViews, setIsSyncingViews] = useState(false); // 🔥 Estado para PostHog
 
   const handleLoadBanners = async () => {
+    if (!LEGACY_BANNER_ADMIN_ENABLED && !import.meta.env.DEV) return;
     if (bannersConfig) return; 
     setBannersLoading(true);
     try {
@@ -1063,7 +1011,7 @@ export function SuperAdminPage() {
   };
 
   const handleSaveBanners = async () => {
-    if (!bannersConfig) return;
+    if (!LEGACY_BANNER_ADMIN_ENABLED || !bannersConfig) return;
     setBannersSaving(true);
     try {
       await saveBannersConfig(bannersConfig);
@@ -1078,6 +1026,7 @@ export function SuperAdminPage() {
   };
 
   const handleReloadBanners = async () => {
+    if (!LEGACY_BANNER_ADMIN_ENABLED) return;
     setBannersLoading(true);
     try {
       const cfg = await getBannersConfig();
@@ -1274,8 +1223,9 @@ export function SuperAdminPage() {
               <button
                 key={t.key}
                 onClick={() => {
+                  if (tab === "banners" && t.key !== tab && CAN_USE_RELEASE_METADATA && !bannerExitGuard.current?.()) return;
                   setTab(t.key);
-                  if (t.key === "banners") handleLoadBanners();
+                  if (t.key === "banners" && (LEGACY_BANNER_ADMIN_ENABLED || import.meta.env.DEV)) handleLoadBanners();
                 }}
                 className={cn(
                   "text-sk-sm font-medium px-4 py-2 rounded-sm whitespace-nowrap transition-all duration-100 relative",
@@ -1967,73 +1917,7 @@ export function SuperAdminPage() {
                 </div>
               </div>
 
-              <div className="flex justify-between items-center mb-4">
-                <div>
-                  <h2 className="text-sk-md font-bold text-sk-text-1">Gestión de SharkTV</h2>
-                  <p className="text-sk-xs text-sk-text-3">Elige entre ingreso manual detallado o carga rápida por IA.</p>
-                </div>
-              </div>
-              
-              <div className="grid lg:grid-cols-2 gap-8">
-                {/* COLUMNA 1: FORMULARIO MANUAL */}
-                <div className="bg-sk-bg-2 border border-sk-border-2 rounded-xl p-6 space-y-4">
-                  <h3 className="text-sk-sm font-bold text-sk-accent flex items-center gap-2 mb-4">
-                    <Pencil size={16} /> Ingreso Manual
-                  </h3>
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="col-span-2">
-                      <label className="text-[10px] uppercase text-sk-text-3 font-mono mb-1 block">Título del Video</label>
-                      <input type="text" className="w-full bg-sk-bg-0 border border-sk-border-2 rounded p-2 text-sk-sm text-sk-text-1" value={manualSharkTv.title} onChange={e => setManualSharkTv({...manualSharkTv, title: e.target.value})} />
-                    </div>
-                    <div>
-                      <label className="text-[10px] uppercase text-sk-text-3 font-mono mb-1 block">Video URL (Rumble)</label>
-                      <input type="text" className="w-full bg-sk-bg-0 border border-sk-border-2 rounded p-2 text-sk-sm text-sk-text-1" value={manualSharkTv.video_url} onChange={e => setManualSharkTv({...manualSharkTv, video_url: e.target.value})} />
-                    </div>
-                    <div>
-                      <label className="text-[10px] uppercase text-sk-text-3 font-mono mb-1 block">Thumbnail URL</label>
-                      <input type="text" className="w-full bg-sk-bg-0 border border-sk-border-2 rounded p-2 text-sk-sm text-sk-text-1" value={manualSharkTv.thumbnail_url} onChange={e => setManualSharkTv({...manualSharkTv, thumbnail_url: e.target.value})} />
-                    </div>
-                    <div>
-                      <label className="text-[10px] uppercase text-sk-text-3 font-mono mb-1 block">Tags (separados por coma)</label>
-                      <input type="text" placeholder="PLO6, Deepstack" className="w-full bg-sk-bg-0 border border-sk-border-2 rounded p-2 text-sk-sm text-sk-text-1" value={manualSharkTv.tags} onChange={e => setManualSharkTv({...manualSharkTv, tags: e.target.value})} />
-                    </div>
-                    <div>
-                      <label className="text-[10px] uppercase text-sk-text-3 font-mono mb-1 block">Hero Position</label>
-                      <select className="w-full bg-sk-bg-0 border border-sk-border-2 rounded p-2 text-sk-sm text-sk-text-1" value={manualSharkTv.hero_position} onChange={e => setManualSharkTv({...manualSharkTv, hero_position: e.target.value})}>
-                        <option value="SB">SB</option><option value="BB">BB</option><option value="BTN">BTN</option><option value="CO">CO</option>
-                      </select>
-                    </div>
-                    <div className="col-span-2">
-                      <label className="text-[10px] uppercase text-sk-text-3 font-mono mb-1 block">Cartas Hero (Ej: As,Ac,6d,6h,3s,3c)</label>
-                      <input type="text" className="w-full bg-sk-bg-0 border border-sk-border-2 rounded p-2 text-sk-sm text-sk-accent font-mono" value={manualSharkTv.hero_cards} onChange={e => setManualSharkTv({...manualSharkTv, hero_cards: e.target.value})} />
-                    </div>
-                    <div className="col-span-2">
-                      <label className="text-[10px] uppercase text-sk-text-3 font-mono mb-1 block">Board (Ej: 9d,Kh,2d,8c,Qc)</label>
-                      <input type="text" className="w-full bg-sk-bg-0 border border-sk-border-2 rounded p-2 text-sk-sm text-sk-text-1 font-mono" value={manualSharkTv.board} onChange={e => setManualSharkTv({...manualSharkTv, board: e.target.value})} />
-                    </div>
-                    <div className="col-span-2">
-                      <label className="text-[10px] uppercase text-sk-text-3 font-mono mb-1 block">Veredicto del Analista</label>
-                      <textarea className="w-full h-24 bg-sk-bg-0 border border-sk-border-2 rounded p-2 text-sk-sm text-sk-text-1 resize-none" value={manualSharkTv.analysis_verdict} onChange={e => setManualSharkTv({...manualSharkTv, analysis_verdict: e.target.value})} />
-                    </div>
-                  </div>
-                  <Button variant="accent" size="md" className="w-full" onClick={handleSaveManualSharkTv} isLoading={savingSharkTv}><Save size={14} className="mr-2" /> Publicar (Manual)</Button>
-                </div>
-
-                {/* COLUMNA 2: CARGA RÁPIDA IA */}
-                <div className="bg-sk-bg-2 border border-sk-border-2 rounded-xl p-6 flex flex-col">
-                  <h3 className="text-sk-sm font-bold text-sk-text-1 flex items-center gap-2 mb-4">
-                    <Zap size={16} className="text-sk-gold" /> Carga Rápida (IA)
-                  </h3>
-                  <textarea
-                    value={sharkTvJson}
-                    onChange={(e) => setSharkTvJson(e.target.value)}
-                    placeholder='Pega aquí el JSON de Gemini...'
-                    className="flex-1 w-full min-h-[300px] bg-sk-bg-0 border border-sk-border-2 rounded-md py-3 px-4 text-sk-xs text-sk-accent font-mono focus:outline-none focus:border-sk-accent resize-none shadow-inner"
-                    spellCheck={false}
-                  />
-                  <Button variant="secondary" size="md" className="mt-4 border-sk-border-3" onClick={handleSaveSharkTv} isLoading={savingSharkTv}><Save size={14} className="mr-2" /> Publicar JSON</Button>
-                </div>
-              </div>
+              <SharkTvAdmin />
 
               {/* PANEL: CONTROL DE ENCUESTAS EN VIVO */}
               <div className="bg-sk-bg-2 border border-sk-border-2 rounded-xl p-6 mt-4">
@@ -2083,6 +1967,17 @@ export function SuperAdminPage() {
           {/* ══ BANNERS ══ */}
           {tab === "banners" && (
             <div className="space-y-6">
+              {/* V2 metadata does not depend on a successful legacy banner settings fetch. */}
+              {CAN_USE_RELEASE_METADATA && <MarketingV2AdvancedEditor metadataOnly exitGuard={bannerExitGuard} />}
+              {!CAN_USE_RELEASE_METADATA && !import.meta.env.DEV && !LEGACY_BANNER_ADMIN_ENABLED && (
+                <p role="status" className="rounded-xl border border-sk-border-2 p-4 text-sm text-sk-text-2">
+                  El administrador de promociones no está disponible en este entorno. La configuración histórica se conserva; no se habilita el editor antiguo como alternativa.
+                </p>
+              )}
+              {import.meta.env.DEV && !bannersLoading && bannersConfig && <MarketingV2AdminPreview legacy={bannersConfig} />}
+              {import.meta.env.VITE_MARKETING_V2_ADMIN_READ === "true" && <MarketingV2ReleaseStatus />}
+              {LEGACY_BANNER_ADMIN_ENABLED && (<details open={!CAN_USE_RELEASE_METADATA} className="rounded-xl border border-sk-border-2 p-4 space-y-4">
+                <summary className="cursor-pointer font-bold text-sk-text-1">Administrador antiguo · configuración existente</summary>
               <div className="flex items-start justify-between gap-4 flex-wrap">
                 <div>
                   <h2 className="text-sk-md font-bold text-sk-text-1 mb-1">Gestión de Banners</h2>
@@ -2105,6 +2000,7 @@ export function SuperAdminPage() {
                   </Button>
                 </div>
               </div>
+
 
               {bannersLoading && (
                 <div className="flex items-center justify-center py-20 gap-3">
@@ -2280,6 +2176,7 @@ export function SuperAdminPage() {
                   </div>
                 </>
               )}
+              </details>)}
             </div>
           )}
 

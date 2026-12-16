@@ -1,3 +1,4 @@
+import { LegacySurfaceGate } from "../marketing/marketing-v2-release-boundary";
 import { type ReactNode, useState } from "react";
 import "../../styles/arena-interior.css";
 import "../../styles/arena-public-bridge.css";
@@ -50,6 +51,7 @@ export function PageShell({ children, showMarketing = true, variant = "standard"
 
       <div className="relative left-0 right-0 w-full z-[80] flex flex-col bg-sk-bg-0">
         {/* 🔥 TOP GLOBAL BANNER */}
+        <LegacySurfaceGate surface="top_global">
         {showMarketing && hasTopBanner && (
           <div className="w-full bg-sk-bg-0 border-b border-sk-border-2 shadow-md flex justify-center py-3 relative z-[45]">
             <div className="w-full max-w-[1520px] px-2 flex justify-center items-center">
@@ -67,7 +69,8 @@ export function PageShell({ children, showMarketing = true, variant = "standard"
           </div>
         )}
 
-        {showMarketing && <VerifiedBannerStrip banners={banners} loading={bannersLoading} />}
+        </LegacySurfaceGate>
+        <LegacySurfaceGate surface="verified_strip">{showMarketing && <VerifiedBannerStrip banners={banners} loading={bannersLoading} />}</LegacySurfaceGate>
 
       </div>
 

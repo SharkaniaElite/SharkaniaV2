@@ -1,0 +1,59 @@
+# Scoped integration of the already approved ELO candidate with current main.
+# No production credentials, database connections, deploy or historical QA reruns.
+name: QA ELO v2 main delta (NO DEPLOY)
+on:
+  push:
+    branches: [codex/elo-v2-main-delta-qa]
+    paths:
+      - '.github/workflows/qa-elo-v2-main-delta-no-deploy.yml'
+      - 'src/**'
+      - 'functions/**'
+      - 'tests/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'supabase/migrations/20261113182000_release_a_elo_v2_usd_official_fx.sql'
+permissions:
+  contents: read
+concurrency:
+  group: elo-v2-main-delta-no-deploy
+  cancel-in-progress: false
+jobs:
+  delta-contract-build:
+    if: github.repository == 'SharkaniaElite/SharkaniaV2' && github.ref == 'refs/heads/codex/elo-v2-main-delta-qa'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      VITE_LEAGUE_GUARDED_RPC: 'false'
+      VITE_INDEPENDENT_RESULTS_GUARDED_RPC: 'false'
+      VITE_ELO_USD_V2_RPC: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Verify exact approved SQL and preserve reconciled ledger
+        run: |
+          test "$(find supabase/migrations -maxdepth 1 -name '*.sql' -type f | wc -l | tr -d ' ')" = "55"
+          test "$(git hash-object supabase/migrations/20261113182000_release_a_elo_v2_usd_official_fx.sql)" = "45241f142dba4894fa349215fa938ea220d4c1ba"
+          ! find supabase/migrations -maxdepth 1 -name '20261031_secure_batch_blog_views.sql' | grep -q .
+          test "$VITE_LEAGUE_GUARDED_RPC" = false
+          test "$VITE_INDEPENDENT_RESULTS_GUARDED_RPC" = false
+          test "$VITE_ELO_USD_V2_RPC" = false
+      - name: Install pinned dependencies
+        run: npm ci
+      - name: Verify combined guarded admin, league, Marketing V2 and editorial contracts
+        run: >
+          node --test
+          tests/independent-results-frontend-contract.test.mjs
+          tests/league-release-a-client-slice.test.mjs
+          tests/ignition-admin-secure-email.test.mjs
+          tests/marketing-v2-b06-app-mount.test.mjs
+          tests/marketing-v2-page-projection.test.mjs
+          tests/youtube-short-embed.test.mjs
+      - name: Compile TypeScript and build without publishing
+        run: npm run build
+      - name: Compile Pages Functions without publishing
+        run: npx --yes wrangler@4 pages functions build --outdir=.tmp-cloudflare-functions

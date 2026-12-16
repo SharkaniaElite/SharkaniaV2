@@ -1,0 +1,6 @@
+# Marketing V2 — Phase 3A (admin and schema candidate)
+Based on validated PR #117 head 1bec4a79087ae76a7bea809220c287bc0f723ec8.
+- Seven-table SQL candidate under docs, not a migration. No production DDL/DML. Existing profiles RLS uses public.is_super_admin(); verified existing guarded privileged mutation trigger and no marketing_* tables. RLS tests in isolated database and migration generation still required.
+- Development-only admin panel in existing protected Banners tab, local in-memory drafts, local image validation/preview, placement proposal, legacy diagnostic for 12 slots and both devices. No live links in preview; no publishing, uploads, storage or database writes. Do not use this as persistent administration yet.
+- Legacy diagnosis uses loaded configuration only; all populated variants remain drafts, no legal status inferred. Floating CTA, hard-coded highlights and article-level overrides require a separate inventory adapter; no data consolidation or backfill has been executed.
+- Next: test schema in a separately authorized isolated Supabase environment; transactional writer with revision checks and audit, authenticated persistent CRUD, safe storage, and role tests. Then admin preview QA and dry-run import with preserved raw source values. Only after that consider migration authorization. Keep V2 public resolver disconnected and flag OFF.
