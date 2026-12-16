@@ -13,6 +13,8 @@ test("canonical international phone and explicit consent",()=>{
   const body={phone:"+56 9 1234-5678",nickname:" demo ",token:"synthetic",consent:true,consentVersion:CONSENT_VERSION};
   assert.equal(parseInterest(body).nickname,"demo");
   assert.equal(parseInterest({...body,consent:false}),null);
+  assert.equal(parseInterest({...body,consentVersion:"jan-2027-reminder-v1"}),null);
+  assert.equal(CONSENT_VERSION,"league-reminders-v1");
   assert.equal(parseInterest({...body,token:""}),null);
   assert.equal(parseInterest({...body,nickname:"x\ny"}),null);
 });
