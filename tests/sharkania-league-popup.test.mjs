@@ -36,9 +36,9 @@ test("all public App routes include other campaigns and content; only league and
  for(const path of ["/sharkania-league/","/SHARKANIA-LEAGUE","/sharkania-league/other","/admin/unknown","/Admin/club/","/%61dmin/club","/login/next","/tools/REPLAYER/h/sample","/tools/%72eplayer","/api/test","/auth/callback","/checkout/session","/ranking/a/b","/ranking/%2f","/ranking/a?x=1","/ranking//a","/ranking/%","//","/unknown-root"]) assert.equal(isLeaguePopupRoute(path),false,path);
  assert.equal(LEAGUE_POPUP_DESTINATION,"/sharkania-league");
 });
-test("12 seconds and no more than once per 24 hours, fail closed if corrupted timestamp",()=>{
+test("3 seconds and no more than once per 24 hours, fail closed if corrupted timestamp",()=>{
  const now=date("2026-12-16T18:00:00Z");
- assert.equal(LEAGUE_POPUP_DELAY_MS,12_000);
+ assert.equal(LEAGUE_POPUP_DELAY_MS,3_000);
  assert.equal(LEAGUE_POPUP_COOLDOWN_MS,24*60*60_000);
  assert.equal(cooldownAllows(null,now),true);
  assert.equal(cooldownAllows(String(now),now),false);
