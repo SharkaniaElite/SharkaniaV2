@@ -161,6 +161,8 @@ function TournamentRow({ tournament }: {tournament: TournamentWithDetails}) {
   </Link>;
 }
 
+const HOME_EDITORIAL_LIMIT = 6;
+
 function promotionIsReviewed(post: BlogPost, today: string) {
   const tag = (prefix: string) => post.tags?.find((value) => value.startsWith(prefix))?.slice(prefix.length);
   const verified = tag("verified-on:");
@@ -213,7 +215,7 @@ export function ArenaHomePage() {
       // La portada incluye noticias y promociones revisadas; las ofertas
       // historicas o pendientes de revision permanecen en /noticias.
       const [news, promotions] = await Promise.all([
-        getBlogPosts({ category: "Noticias", limit: 3 }),
+        getBlogPosts({ category: "Noticias", limit: HOME_EDITORIAL_LIMIT }),
         getBlogPosts({ category: "Promociones", limit: 20 }),
       ]);
       const parts = new Intl.DateTimeFormat("en-GB", {
@@ -223,7 +225,7 @@ export function ArenaHomePage() {
       const today = `${part("year")}-${part("month")}-${part("day")}`;
       return [...news, ...promotions.filter((post) => promotionIsReviewed(post, today))]
         .sort((a, b) => new Date(b.published_at || 0).getTime() - new Date(a.published_at || 0).getTime())
-        .slice(0, 3);
+        .slice(0, HOME_EDITORIAL_LIMIT);
     },
     enabled:editorialVisible,
     staleTime:1000*60*5,
@@ -343,7 +345,7 @@ export function ArenaHomePage() {
           <div className="arena-story-grid" aria-live="polite">
             {stories.isPending ? <>
               <span className="sr-only">Cargando noticias.</span>
-              {[1, 2, 3].map(n => <div className="arena-story-skeleton" key={n} aria-hidden="true" />)}
+              {Array.from({ length: HOME_EDITORIAL_LIMIT }, (_, n) => <div className="arena-story-skeleton" key={n} aria-hidden="true" />)}
             </> :
               stories.isError ? <div className="arena-empty">No fue posible cargar las publicaciones. <Link to="/noticias">Ir a Noticias</Link></div> :
               stories.data?.length ? stories.data.map(post=><EditorialCard post={post} key={post.id}/>) :
