@@ -100,7 +100,7 @@ test("home defers queries and requests recent news plus promotions separately", 
     assert.ok(query.staleTime >= 180_000);
   }
   await queries.get("news").queryFn();
-  assert.deepEqual(newsOptions(), [{ category: "Noticias", limit: 3 }, { category: "Promociones", limit: 20 }]);
+  assert.deepEqual(newsOptions(), [{ category: "Noticias", limit: 6 }, { category: "Promociones", limit: 20 }]);
 });
 
 test("home includes verified WPT promo first but excludes unverified and expired promos", async () => {
@@ -123,6 +123,26 @@ test("home includes verified WPT promo first but excludes unverified and expired
   const afterReview = renderHome({}, "2026-11-30T12:00:00Z", posts);
   const expired = await afterReview.queries.get("news").queryFn();
   assert.deepEqual(JSON.parse(JSON.stringify(expired.map((p) => p.slug))), ["recent-news", "older-news"]);
+});
+
+test("home selects six newest eligible posts and renders six cards and loading placeholders", async () => {
+  const news = Array.from({ length: 7 }, (_, i) => ({
+    id: "fixture-" + (i + 1), slug: "fixture-news-" + (i + 1), category: "Noticias",
+    title: "Noticia QA " + (i + 1), published_at: new Date(Date.UTC(2026, 10, 22 - i, 12)).toISOString(),
+  }));
+  const promo = {
+    id: "fixture-promo", slug: "fixture-promo", category: "Promociones", title: "Promoción QA",
+    published_at: "2026-11-23T12:00:00Z",
+    tags: ["verified-on:2026-11-23", "review-by:2026-11-30", "official-end:2026-12-01"],
+  };
+  const unreviewed = { ...promo, id: "fixture-unreviewed", slug: "fixture-unreviewed", tags: [] };
+  const fixture = renderHome({}, "2026-11-23T13:00:00Z", { Noticias: news, Promociones: [unreviewed, promo] });
+  const posts = await fixture.queries.get("news").queryFn();
+  assert.deepEqual(JSON.parse(JSON.stringify(posts.map(p => p.slug))), ["fixture-promo", ...news.slice(0, 5).map(p => p.slug)]);
+  assert.equal((fixture.html.match(/class="arena-story-skeleton"/g) || []).length, 6);
+  const html = renderHome({ news: { data: posts } }, "2026-11-23T13:00:00Z").html;
+  assert.equal((html.match(/class="arena-story"/g) || []).length, 6);
+  assert.doesNotMatch(html, /fixture-unreviewed|fixture-news-6|fixture-news-7/);
 });
 
 test("home preserves DEMO and detail links with data and useful fallback links on error", () => {
