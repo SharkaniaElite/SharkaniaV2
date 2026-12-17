@@ -15,10 +15,35 @@ const DATES = [
   {number:2, start:Date.parse("2027-01-05T00:00:00Z"), day:"lunes 4 de enero"},
   {number:3, start:Date.parse("2027-01-11T00:00:00Z"), day:"domingo 10 de enero"},
 ] as const;
-const LIST_ROUTES = new Set(["/", "/ranking", "/calendar", "/clubs", "/leagues", "/noticias", "/blog"]);
-/** No private pages, promotion directories, sponsored articles/club details, or the league itself. */
+const PUBLIC_ROOTS = new Set([
+  "ranking", "calendar", "clubs", "leagues", "compare", "shop", "sistema-elo",
+  "tutorial-csv", "tools", "academia", "como-jugar-en-clubgg", "promociones",
+  "ignition", "tutorial-ignition", "tutorial-ignition-deposit", "tutorial-coinpoker",
+  "noticias", "blog", "mindev", "fullnuts", "tv", "live", "liga-austral-bases",
+  "terms", "privacy", "glosario",
+]);
+const NON_PUBLIC_ROOTS = new Set([
+  "sharkania-league", "admin", "dashboard", "login", "register", "welcome",
+  "forgot-password", "update-password", "api", "auth", "account", "checkout",
+]);
+const PRIVATE_TOOLS = new Set(["quiz", "calculadora-icm", "simulador-elo", "calculadora-banca", "replayer"]);
+/** Own popup on every public App route, including the editorial catch-all
+ * and partner campaign pages. Keep the destination and private flows excluded.
+ * Normalize the same path variations React Router can match. */
 export function isLeaguePopupRoute(path: string): boolean {
-  return LIST_ROUTES.has(path) || /^\/ranking\/[a-z0-9]+(?:-[a-z0-9]+)*$/.test(path);
+  if (typeof path !== "string" || !path.startsWith("/") || /[?#\\]/.test(path)) return false;
+  const normalized = path.replace(/\/+$/, "");
+  if (normalized === "") return path === "/";
+  let parts: string[];
+  try {
+    parts = normalized.slice(1).split("/").map(segment => decodeURIComponent(segment).toLowerCase());
+  } catch { return false; }
+  if (parts.some(segment => !segment || segment === "." || segment === ".." || /[\/\\?#\u0000-\u001f]/.test(segment))) return false;
+  const root = parts[0];
+  if (NON_PUBLIC_ROOTS.has(root) || (root === "tools" && PRIVATE_TOOLS.has(parts[1]))) return false;
+  if (parts.length === 1) return PUBLIC_ROOTS.has(root);
+  if (parts.length === 2) return true; // App's public /:category/:slug route.
+  return parts.length === 3 && root === "academia"; // Public lesson route.
 }
 export function isLeaguePopupWindow(now: number): boolean {
   return LEAGUE_POPUP_ENABLED && Number.isFinite(now) && now >= LEAGUE_POPUP_START && now < LEAGUE_POPUP_END;
