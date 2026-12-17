@@ -4,7 +4,7 @@
 export const LEAGUE_POPUP_ENABLED = true;
 export const LEAGUE_POPUP_DESTINATION = "/sharkania-league";
 export const LEAGUE_POPUP_ENDPOINT = "/api/sharkania-league-popup";
-export const LEAGUE_POPUP_DELAY_MS = 12_000;
+export const LEAGUE_POPUP_DELAY_MS = 3_000;
 export const LEAGUE_POPUP_COOLDOWN_MS = 86_400_000;
 export const LEAGUE_POPUP_STORAGE_KEY = "sharkania_league_jan2027_popup_last_shown";
 export const LEAGUE_POPUP_START = Date.parse("2026-12-16T00:00:00Z");
