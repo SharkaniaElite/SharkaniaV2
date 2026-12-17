@@ -39,8 +39,8 @@ export function isLeaguePopupRoute(path: string): boolean {
     parts = normalized.slice(1).split("/").map(segment => decodeURIComponent(segment).toLowerCase());
   } catch { return false; }
   if (parts.some(segment => !segment || segment === "." || segment === ".." || /[\/\\?#\u0000-\u001f]/.test(segment))) return false;
-  const root = parts[0];
-  if (NON_PUBLIC_ROOTS.has(root) || (root === "tools" && PRIVATE_TOOLS.has(parts[1]))) return false;
+  const [root, second] = parts;
+  if (!root || NON_PUBLIC_ROOTS.has(root) || (root === "tools" && second !== undefined && PRIVATE_TOOLS.has(second))) return false;
   if (parts.length === 1) return PUBLIC_ROOTS.has(root);
   if (parts.length === 2) return true; // App's public /:category/:slug route.
   return parts.length === 3 && root === "academia"; // Public lesson route.
