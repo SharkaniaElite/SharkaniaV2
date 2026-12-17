@@ -26,9 +26,14 @@ test("date copy never continues saying the season is starting after date 1",()=>
  assert.match(leaguePopupDate(date("2027-01-05T00:30:00Z")).text,/domingo 10 de enero/);
  assert.match(leaguePopupDate(date("2027-01-11T00:00:00Z")).text,/Fecha 3 en curso/);
 });
-test("allowlisted public navigation only, not partner details, form, registration, private or legal pages",()=>{
- for(const path of ["/","/ranking","/ranking/synthetic-player","/calendar","/clubs","/leagues","/noticias","/blog"]) assert.equal(isLeaguePopupRoute(path),true,path);
- for(const path of ["/admin","/admin/club","/dashboard","/sharkania-league","/sharkania-league/","/login","/register","/terms","/privacy","/tools","/promociones","/clubs/sample","/leagues/sample","/noticias/sample","/ranking/a/b","/ranking/%2f","/ranking/a?x=1"]) assert.equal(isLeaguePopupRoute(path),false,path);
+test("all public App routes include other campaigns and content; only league and private flows are excluded",()=>{
+ const app=readFileSync(new URL("../src/App.tsx",import.meta.url),"utf8");
+ const routes=[...app.matchAll(/\bpath="([^"]+)"/g)].map(match=>match[1].replace(/:[a-zA-Z]+/g,"sample"));
+ const excluded=new Set(["/sharkania-league","/login","/register","/welcome","/forgot-password","/update-password","/dashboard","/admin","/admin/club","/admin/broadcast","/tools/quiz","/tools/calculadora-icm","/tools/simulador-elo","/tools/calculadora-banca","/tools/replayer/h/sample","/tools/replayer"]);
+ assert.ok(routes.length>=40);
+ for(const path of routes) assert.equal(isLeaguePopupRoute(path),!excluded.has(path),path);
+ for(const path of ["/clubs/sample","/leagues/sample","/noticias/liga-sharkania-noviembre-2026-fechas-puntos-premios-ignition","/promociones/ignition-bonus","/promociones/otra-promo","/estrategia/c-bet","/tournament/a2b3-1234","/ranking/Jugador/","/academia/fundamentos/lesson","/noticias/noticia-%C3%B1","/Ignition/"])assert.equal(isLeaguePopupRoute(path),true,path);
+ for(const path of ["/sharkania-league/","/SHARKANIA-LEAGUE","/sharkania-league/other","/admin/unknown","/Admin/club/","/%61dmin/club","/login/next","/tools/REPLAYER/h/sample","/tools/%72eplayer","/api/test","/auth/callback","/checkout/session","/ranking/a/b","/ranking/%2f","/ranking/a?x=1","/ranking//a","/ranking/%","//","/unknown-root"]) assert.equal(isLeaguePopupRoute(path),false,path);
  assert.equal(LEAGUE_POPUP_DESTINATION,"/sharkania-league");
 });
 test("12 seconds and no more than once per 24 hours, fail closed if corrupted timestamp",()=>{
