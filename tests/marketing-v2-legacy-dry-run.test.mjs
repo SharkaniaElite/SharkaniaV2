@@ -38,7 +38,9 @@ const VERIFIED_CUTOVER_SOURCE_BLOBS={
   ],
   "src/pages/arena-home.tsx": [
     "7c74c6113daabe40a453f299c9a0d4613fbc042a",
-    "ed9c8a5645a4c1a46a790113e06af120472ca04d"
+    "ed9c8a5645a4c1a46a790113e06af120472ca04d",
+    // PR #154: exact editorial capacity and skeleton delta; reverse delta restores prior blob byte-for-byte.
+    "13b6c371b2147422f450619b18d7455206c619e2"
   ],
   "src/pages/blog-post.tsx": [
     "83c0c82986b5b0b0076dbaa3da36304c354645cd",
