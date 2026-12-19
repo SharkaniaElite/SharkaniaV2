@@ -43,14 +43,15 @@ export function formatBlogDate(iso: string | null): string {
   });
 }
 
-export async function getBlogPosts({ category, limit }: { category?: string; limit?: number } = {}): Promise<BlogPost[]> {
+export async function getBlogPosts({ category, excludeCategory, limit }: { category?: string; excludeCategory?: string; limit?: number } = {}): Promise<BlogPost[]> {
   let query = supabase
     .from("blog_posts")
     .select("id, slug, title, excerpt, category, read_time, image_thumbnail, image_hero, image_og, tags, published_at, created_at")
     .eq("published", true);
   if (category) query = query.eq("category", category);
+  if (excludeCategory) query = query.neq("category", excludeCategory);
   if (limit !== undefined) query = query.limit(limit);
-  const { data, error } = await query.order("published_at", { ascending: false, nullsFirst: category ? false : undefined });
+  const { data, error } = await query.order("published_at", { ascending: false, nullsFirst: category || excludeCategory ? false : undefined });
 
   if (error) throw error;
   return (data ?? []) as BlogPost[];
