@@ -40,7 +40,9 @@ const VERIFIED_CUTOVER_SOURCE_BLOBS={
     "7c74c6113daabe40a453f299c9a0d4613fbc042a",
     "ed9c8a5645a4c1a46a790113e06af120472ca04d",
     // PR #154: exact editorial capacity and skeleton delta; reverse delta restores prior blob byte-for-byte.
-    "13b6c371b2147422f450619b18d7455206c619e2"
+    "13b6c371b2147422f450619b18d7455206c619e2",
+    // Exact editorial-only category expansion on 19/12/2026; no promotion validity or marketing mount changes.
+    "de36b78b973e197ab15d401ce51bd3c51ab3c0e6"
   ],
   "src/pages/blog-post.tsx": [
     "83c0c82986b5b0b0076dbaa3da36304c354645cd",
