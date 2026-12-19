@@ -57,7 +57,13 @@ function renderHome(responses = {}, now = "2026-11-22T12:00:00Z", postsByCategor
       case "../lib/api/tournaments":
         return { getUpcomingTournaments: async () => [] };
       case "../lib/api/blog":
-        return { getBlogPosts: async (options) => { newsOptions.push(options); return postsByCategory[options.category] ?? []; } };
+        return { getBlogPosts: async (options) => {
+          newsOptions.push(options);
+          const candidates = options.category ? (postsByCategory[options.category] ?? []) : Object.values(postsByCategory).flat();
+          return candidates.filter(post => post.category !== options.excludeCategory && post.published !== false)
+            .sort((a,b) => Date.parse(b.published_at) - Date.parse(a.published_at))
+            .slice(0, options.limit);
+        } };
       case "../lib/home-content": return homeContent;
       case "../lib/editorial-routing": return editorial;
       case "../lib/arena-preview": return { isArenaPreviewHost: () => false };
@@ -92,7 +98,7 @@ test("home renders the approved order, destinations and editorial status", () =>
   assert.ok(html.includes(homeContent.HOME_DESCRIPTION));
 });
 
-test("home defers queries and requests recent news plus promotions separately", async () => {
+test("home defers queries and requests all non-promotional categories plus promotions separately", async () => {
   const { queries, newsOptions } = renderHome();
   assert.equal(queries.size, 3);
   for (const query of queries.values()) {
@@ -100,7 +106,7 @@ test("home defers queries and requests recent news plus promotions separately", 
     assert.ok(query.staleTime >= 180_000);
   }
   await queries.get("news").queryFn();
-  assert.deepEqual(newsOptions(), [{ category: "Noticias", limit: 6 }, { category: "Promociones", limit: 20 }]);
+  assert.deepEqual(newsOptions(), [{ excludeCategory: "Promociones", limit: 6 }, { category: "Promociones", limit: 20 }]);
 });
 
 test("home includes verified WPT promo first but excludes unverified and expired promos", async () => {
@@ -193,4 +199,29 @@ test("home OFF and unsupported V2 suppress the actual secondary ad mount while r
     assert.doesNotMatch(html, /aria-label="Publicidad secundaria"/);
     for (const id of ["arena-hero-title", "home-pillars-title", "home-news-title", "home-close-title"]) assert.ok(html.includes('id="' + id + '"'));
   }
+});
+
+
+test("home includes strategy, mental game, ICM, new categories and news by actual recency, with canonical links and no drafts", async () => {
+  const make = (category, slug, published_at, published = true) => ({ id: slug, slug, category, published_at, published, title: slug });
+  const data = {
+    "ICM & Torneos": [make("ICM & Torneos", "freezeout-vs-reentry", "2026-12-19T12:25:01Z")],
+    "GTO & Teoría": [make("GTO & Teoría", "gto", "2026-12-18T12:00:00Z")],
+    "Mental Game": [make("Mental Game", "mental", "2026-12-17T12:00:00Z")],
+    Estrategia: [make("Estrategia", "strategy", "2026-12-16T12:00:00Z"), make("Estrategia", "draft", "2026-12-19T13:00:00Z", false)],
+    "Nueva categoría": [make("Nueva categoría", "new-category", "2026-12-15T12:00:00Z")],
+    Noticias: [make("Noticias", "recent-news", "2026-12-14T12:00:00Z"), make("Noticias", "older-news", "2026-12-13T12:00:00Z")],
+    Promociones: [make("Promociones", "unreviewed", "2026-12-19T13:00:00Z")],
+  };
+  const fixture = renderHome({}, "2026-12-19T14:00:00Z", data);
+  const posts = await fixture.queries.get("news").queryFn();
+  assert.deepEqual(JSON.parse(JSON.stringify(posts.map(p => p.slug))), ["freezeout-vs-reentry", "gto", "mental", "strategy", "new-category", "recent-news"]);
+  const html = renderHome({ news: { data: posts } }).html;
+  assert.match(html, /href="\/blog\/freezeout-vs-reentry"/);
+  assert.match(html, /href="\/blog\/new-category"/);
+  assert.match(html, /href="\/noticias\/recent-news"/);
+  assert.match(html, /Leer artículo/);
+  assert.match(html, /Leer noticia/);
+  assert.doesNotMatch(html, /href="\/(?:blog|noticias|promociones)\/(?:draft|unreviewed|older-news)"/);
+  assert.equal((html.match(/class="arena-story"/g) || []).length, 6);
 });

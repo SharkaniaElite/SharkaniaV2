@@ -182,7 +182,7 @@ function EditorialCard({ post }: {post:BlogPost}) {
     <div className="arena-story-body">
       <small>{post.published_at ? new Date(post.published_at).toLocaleDateString("es-CL",{day:"numeric",month:"long",year:"numeric"}) : "Actualidad"}</small>
       <h3>{post.title}</h3>
-      <span>{post.category === "Promociones" ? "Ver promoción" : "Leer noticia"} <ArrowUpRight size={15}/></span>
+      <span>{post.category === "Promociones" ? "Ver promoción" : post.category === "Noticias" ? "Leer noticia" : "Leer artículo"} <ArrowUpRight size={15}/></span>
     </div>
   </Link>;
 }
@@ -212,10 +212,10 @@ export function ArenaHomePage() {
   const stories = useQuery({
     queryKey:["arena-home","news"],
     queryFn:async()=> {
-      // La portada incluye noticias y promociones revisadas; las ofertas
-      // historicas o pendientes de revision permanecen en /noticias.
-      const [news, promotions] = await Promise.all([
-        getBlogPosts({ category: "Noticias", limit: HOME_EDITORIAL_LIMIT }),
+      // Todas las categorías editoriales no promocionales son elegibles.
+      // Las promociones conservan su revisión y vigencia por separado.
+      const [editorial, promotions] = await Promise.all([
+        getBlogPosts({ excludeCategory: "Promociones", limit: HOME_EDITORIAL_LIMIT }),
         getBlogPosts({ category: "Promociones", limit: 20 }),
       ]);
       const parts = new Intl.DateTimeFormat("en-GB", {
@@ -223,7 +223,7 @@ export function ArenaHomePage() {
       }).formatToParts(new Date(Date.now()));
       const part = (type: string) => parts.find((value) => value.type === type)?.value || "";
       const today = `${part("year")}-${part("month")}-${part("day")}`;
-      return [...news, ...promotions.filter((post) => promotionIsReviewed(post, today))]
+      return [...editorial, ...promotions.filter((post) => promotionIsReviewed(post, today))]
         .sort((a, b) => new Date(b.published_at || 0).getTime() - new Date(a.published_at || 0).getTime())
         .slice(0, HOME_EDITORIAL_LIMIT);
     },
@@ -341,10 +341,10 @@ export function ArenaHomePage() {
         <img className="arena-scene-photo" src="/images/arena/home-editorial.webp" alt="" aria-hidden="true" width={720} height={240} loading="lazy" decoding="async" />
         <span className="arena-scene-shade" aria-hidden="true" />
         <div className="arena-section-wrap">
-          <SectionHeading id="home-news-title" title="Noticias y promociones de póker" href="/noticias" linkText="Explorar noticias" />
+          <SectionHeading id="home-news-title" title="Noticias, estrategia y promociones de póker" href="/noticias" linkText="Explorar noticias" />
           <div className="arena-story-grid" aria-live="polite">
             {stories.isPending ? <>
-              <span className="sr-only">Cargando noticias.</span>
+              <span className="sr-only">Cargando publicaciones.</span>
               {Array.from({ length: HOME_EDITORIAL_LIMIT }, (_, n) => <div className="arena-story-skeleton" key={n} aria-hidden="true" />)}
             </> :
               stories.isError ? <div className="arena-empty">No fue posible cargar las publicaciones. <Link to="/noticias">Ir a Noticias</Link></div> :
