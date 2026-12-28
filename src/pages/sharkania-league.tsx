@@ -138,7 +138,7 @@ export function SharkaniaLeaguePage(){
             <p className="flex items-center gap-2 text-sm font-bold text-amber-300"><Trophy size={20} aria-hidden="true"/> Premio adicional · Enero 2027</p>
             <h2 className="mt-2 text-2xl font-black tracking-tight sm:text-3xl">1 año de <span className="text-cyan-300">PRIME</span></h2>
             <p className="mt-3 text-sm leading-relaxed text-slate-200">Además de su parte del pozo mensual acumulado en efectivo, el campeón de Sharkania League de enero de 2027 recibirá, gracias a OptimusPoker, una suscripción PRIME de un año, su plan de mayor acceso al ecosistema de solver GTO.</p>
-            <p className="mt-2 text-sm leading-relaxed text-slate-300">Una herramienta de estudio con entrenamiento frente a rivales de IA, análisis de decisiones y soluciones GTO para cash game 6-max.</p>
+            <p className="mt-2 text-sm leading-relaxed text-slate-300">Una herramienta de estudio con entrenamiento frente a rivales de IA, análisis de decisiones y solver GTO para cash game 6-max y torneos multimesa (MTT).</p>
             <a href={"https://optimuspoker.com/es/pricing?utm_source=sharkania&utm_medium=sponsor&utm_campaign=collab&utm_content=boton_prime_enero2027"} target="_blank" rel="sponsored noopener noreferrer" className="mt-4 inline-flex items-center gap-2 rounded-md border border-cyan-300/35 px-4 py-2.5 text-sm font-bold text-cyan-300 hover:bg-cyan-950/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300">Conocer el plan PRIME <span aria-hidden="true">↗</span></a>
           </div>
         </div>
