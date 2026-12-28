@@ -135,9 +135,9 @@ export function SharkaniaLeaguePage(){
             <p className="mt-3 text-sm leading-relaxed text-slate-300">Plataforma educativa de póker con inteligencia artificial, análisis de manos y estudio estratégico GTO.</p>
           </div>
           <div className="min-w-0 rounded-xl border border-amber-300/20 bg-slate-950/70 p-4 sm:p-5">
-            <p className="flex items-center gap-2 text-sm font-bold text-amber-300"><Trophy size={20} aria-hidden="true"/> Premio adicional al campeón</p>
-            <h2 className="mt-2 text-2xl font-black tracking-tight sm:text-3xl">Suscripción <span className="text-cyan-300">PRIME</span></h2>
-            <p className="mt-3 text-sm leading-relaxed text-slate-200">Gracias al apoyo de OptimusPoker, el campeón de Sharkania League recibirá una suscripción PRIME, su plan de mayor acceso al ecosistema de solver GTO.</p>
+            <p className="flex items-center gap-2 text-sm font-bold text-amber-300"><Trophy size={20} aria-hidden="true"/> Premio adicional · Enero 2027</p>
+            <h2 className="mt-2 text-2xl font-black tracking-tight sm:text-3xl">1 mes de <span className="text-cyan-300">PRIME</span></h2>
+            <p className="mt-3 text-sm leading-relaxed text-slate-200">Gracias al apoyo de OptimusPoker, el campeón de la temporada de enero de 2027 de Sharkania League recibirá una suscripción PRIME de un mes, su plan de mayor acceso al ecosistema de solver GTO.</p>
             <p className="mt-2 text-sm leading-relaxed text-slate-300">Una herramienta de estudio con entrenamiento frente a rivales de IA, análisis de decisiones y soluciones GTO para cash game 6-max.</p>
             <a href="https://optimuspoker.com/es/pricing" target="_blank" rel="sponsored noopener noreferrer" className="mt-4 inline-flex items-center gap-2 rounded-md border border-cyan-300/35 px-4 py-2.5 text-sm font-bold text-cyan-300 hover:bg-cyan-950/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300">Conocer el plan PRIME <span aria-hidden="true">↗</span></a>
           </div>
