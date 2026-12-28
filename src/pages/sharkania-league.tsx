@@ -129,8 +129,8 @@ export function SharkaniaLeaguePage(){
         <div className="grid gap-5 p-5 sm:p-6 md:grid-cols-[minmax(0,1fr)_minmax(0,1.45fr)] md:items-center md:gap-8">
           <div className="min-w-0">
             <p id="league-sponsor-title" className="mb-3 text-xs font-bold uppercase tracking-[.14em] text-cyan-300">Sponsor oficial de Sharkania League</p>
-            <a href={"https://optimuspoker.com/es/pricing?utm_source=sharkania&utm_medium=sponsor&utm_campaign=collab&utm_content=boton_prime_enero2027"} target="_blank" rel="sponsored noopener noreferrer" className="block rounded-xl border border-white/10 bg-white p-4 transition hover:border-cyan-400 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-cyan-300 sm:p-5">
-              <img src="https://nhpjzywfzljtlqaigzed.supabase.co/storage/v1/object/public/blog_images/banners/OptimusPoker_logo.png" alt="OptimusPoker" width={1000} height={322} decoding="async" className="mx-auto h-auto w-full max-w-[19rem] object-contain"/>
+            <a href={"https://optimuspoker.com/es/pricing?utm_source=sharkania&utm_medium=sponsor&utm_campaign=collab&utm_content=boton_prime_enero2027"} target="_blank" rel="sponsored noopener noreferrer" className="block rounded-xl border border-white/10 bg-slate-950/70 p-4 transition hover:border-cyan-400 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-cyan-300 sm:p-5">
+              <img src="https://nhpjzywfzljtlqaigzed.supabase.co/storage/v1/object/public/blog_images/banners/OptimusPoker_logo_fondo_oscuro.png" alt="OptimusPoker" width={2400} height={774} decoding="async" className="mx-auto h-auto w-full max-w-[19rem] object-contain"/>
             </a>
             <p className="mt-3 text-sm leading-relaxed text-slate-300">Plataforma educativa de póker con inteligencia artificial, análisis de manos y estudio estratégico GTO.</p>
           </div>
