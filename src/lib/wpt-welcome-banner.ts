@@ -23,7 +23,7 @@ export function wptWelcomeMarket(country: unknown): boolean {
 export function wptWelcomeRoute(path: string): "general" | "article" | null {
   if (PUBLIC_DIRECTORIES.has(path)) return "general";
   const match = /^\/(?:noticias|blog)\/([a-z0-9]+(?:-[a-z0-9]+)*)$/.exec(path);
-  return match && !EXCLUSIVE_SLUGS.has(match[1]) ? "article" : null;
+  return match?.[1] && !EXCLUSIVE_SLUGS.has(match[1]) ? "article" : null;
 }
 export function wptWelcomeArticleEligible(path: string, row: unknown, now: number): boolean {
   if (wptWelcomeRoute(path) !== "article" || !row || typeof row !== "object") return false;
