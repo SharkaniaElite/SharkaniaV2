@@ -1,6 +1,7 @@
 import { LegacySurfaceGate } from "../marketing/marketing-v2-release-boundary";
 import { type ReactNode, useState } from "react";
 import { useLocation } from "react-router-dom";
+import { WptWelcomeProvider, WptWelcomeBanner } from "../marketing/wpt-welcome-banner";
 import { SponsorHeader } from "../marketing/sponsor-header";
 import { isOptimusGeneralPage } from "../../lib/optimus-sponsor";
 import "../../styles/arena-interior.css";
@@ -47,8 +48,9 @@ export function PageShell({ children, showMarketing = true, variant = "standard"
   };
 
   return (
+    <WptWelcomeProvider enabled={headerSponsor}>
     <div className={cn("min-h-screen bg-sk-bg-1 flex flex-col relative overflow-x-clip", isArena && "arena-page-shell")}>
-      {headerSponsor && <SponsorHeader />}
+      {headerSponsor && <SponsorHeader approvedLeft={<WptWelcomeBanner />} />}
       <Navbar variant={isArena ? "arena" : "standard"} flow={headerSponsor} />
       {!headerSponsor && <div style={{ height: "56px", flexShrink: 0 }} />}
 
@@ -96,5 +98,6 @@ export function PageShell({ children, showMarketing = true, variant = "standard"
         </div>
       )}
     </div>
+    </WptWelcomeProvider>
   );
 }
