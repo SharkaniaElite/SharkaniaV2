@@ -68,6 +68,11 @@ const welcomeAssets = new Map([
  ["optimus_poker_banner_vertical.webp",png(600,1200)],
 ]);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function browserIdle(){
+ const end=Date.now()+10000;
+ while(Date.now()<end){if(!pendingRequests.size&&Date.now()-lastRequestChange>=200)return;await sleep(50);}
+ throw Error("Synthetic browser requests did not settle at "+stage);
+}
 async function eventually(fn,label,ms=45000){
  const end=Date.now()+ms;
  while(Date.now()<end){try{if(await fn())return;}catch{}await sleep(100);}
@@ -106,11 +111,13 @@ let chrome,socket,vite,serial=0,stage="startup";
 const calls=new Map();
 const intercepted=[];
 const errors=[];
+const pendingRequests=new Set();
+let lastRequestChange=Date.now();
 const jsonHeaders=[{name:"Content-Type",value:"application/json"},{name:"Access-Control-Allow-Origin",value:"*"},{name:"Cache-Control",value:"no-store"},{name:"Content-Range",value:"0-0/0"}];
 const svg='<svg xmlns="http://www.w3.org/2000/svg" width="970" height="250"><rect width="970" height="250" fill="#222"/><text x="30" y="60" fill="white">Synthetic QA</text></svg>';
 const cdp=(method,params={})=>new Promise((resolve,reject)=>{
  const id=++serial,timer=setTimeout(()=>{calls.delete(id);reject(Error("CDP timeout "+method+" at "+stage));},method==="Page.navigate"?60000:20000);
- calls.set(id,{resolve,reject,timer});socket.send(JSON.stringify({id,method,params}));
+ calls.set(id,{resolve,reject,timer,method});socket.send(JSON.stringify({id,method,params}));
 });
 async function fulfill(id,data,headers=jsonHeaders,code=200){
  await cdp("Fetch.fulfillRequest",{requestId:id,responseCode:code,responseHeaders:headers,body:Buffer.from(data).toString("base64")});
@@ -198,7 +205,9 @@ const present=selector=>evaluate("!!document.querySelector("+JSON.stringify(sele
 const count=selector=>evaluate("document.querySelectorAll("+JSON.stringify(selector)+").length");
 const hasText=s=>evaluate("document.body.innerText.includes("+JSON.stringify(s)+")");
 async function route(path,marker){
+ // Wait for synthetic request completion before unmounting the previous route.
  // Trigger actual BrowserRouter navigation without clicking any commercial link.
+ await browserIdle();
  await evaluate("history.pushState({},'',"+JSON.stringify(path)+"); dispatchEvent(new PopStateEvent('popstate')); true");
  if(path.startsWith("/noticias/")||path.startsWith("/promociones/")){
   await eventually(()=>evaluate("document.querySelector(\"h1.shark-article-title\")?.textContent?.trim()==="+JSON.stringify(marker)),"article heading "+path);
@@ -226,8 +235,13 @@ try{
  await new Promise((resolve,reject)=>{socket.addEventListener("open",resolve,{once:true});socket.addEventListener("error",reject,{once:true});});
  socket.addEventListener("message",e=>{
   const m=JSON.parse(e.data),cb=calls.get(m.id);
-  if(cb){calls.delete(m.id);clearTimeout(cb.timer);m.error?cb.reject(Error("CDP failed")):cb.resolve(m.result);}
-  if(m.method==="Fetch.requestPaused")void intercept(m.params).catch(e=>errors.push(String(e)));
+  if(cb){calls.delete(m.id);clearTimeout(cb.timer);m.error?cb.reject(Error("CDP "+cb.method+" failed: "+m.error.message)):cb.resolve(m.result);}
+  if(m.method==="Fetch.requestPaused"){
+   lastRequestChange=Date.now();
+   const id=m.params.requestId,url=new URL(m.params.request.url);
+   pendingRequests.add(id);
+   void intercept(m.params).catch(e=>errors.push(String(e)+" at "+stage+" ("+url.hostname+url.pathname+")")).finally(()=>{pendingRequests.delete(id);lastRequestChange=Date.now();});
+  }
  });
  await cdp("Page.enable");await cdp("Runtime.enable");await cdp("Network.enable");
  await cdp("Network.setCacheDisabled",{cacheDisabled:true});
@@ -285,7 +299,7 @@ try{
   assert.equal(await present("#arena-hero-title"),true);
   if(!legacy)assert.equal(await count(anyAd),0,"return navigation must not resurrect legacy");
   stage="unload "+mode;console.log("QA App: "+stage);
-  await cdp("Page.navigate",{url:"about:blank"});
+  await browserIdle();await cdp("Page.navigate",{url:"about:blank"});await browserIdle();
   await vite.close();vite=null;
  }
  assert.equal(intercepted.filter(x=>x==="V2").length,0,"V2 request must not run before transport");
@@ -319,7 +333,7 @@ try{
   assert.equal(await evaluate("document.querySelector('[data-wpt-welcome-banner=horizontal] a')?.href"),"https://tracking.wptpartners.com/visit/?bta=35660&nci=13413");
   await shot("app-publisher-ranking-"+device);
   for(const path of ["/calendar","/noticias"]){
-   await evaluate("history.pushState({},'',"+JSON.stringify(path)+"); dispatchEvent(new PopStateEvent('popstate')); true");
+   await browserIdle();await evaluate("history.pushState({},'',"+JSON.stringify(path)+"); dispatchEvent(new PopStateEvent('popstate')); true");
    await loaded(path,device);await shot("app-publisher-"+publisherSlots[path]+"-"+device);
   }
   await route("/noticias/qa-ordinary","QA ARTICULO ORDINARIO");
@@ -352,7 +366,7 @@ try{
  assert.ok(publisherRequests.every(r=>r.method==="GET"),"no event writes in actual App fixture");
  assert.ok(welcomeRequests.length>0&&welcomeRequests.every(r=>r.method==="GET"),"welcome availability GET only");
  assert.ok(!publisherRequests.some(r=>r.scope==="/noticias/qa-ordinary"&&r.device==="mobile"&&r.route.startsWith("/api/marketing-v2/asset/")),"no mobile sidebar asset");
- await cdp("Page.navigate",{url:"about:blank"});await vite.close();vite=null;
+ await browserIdle();await cdp("Page.navigate",{url:"about:blank"});await browserIdle();await vite.close();vite=null;
  console.log("PASS: actual App transport-active publisher guest, real origin guard, three lists PC/mobile, article sidebar layout PC-only, no legacy/fallback or event writes (synthetic HTTP)");
  assert.deepEqual(errors,[]);
  console.log("PASS: all actual App navigation assertions before teardown");
