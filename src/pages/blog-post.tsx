@@ -1,3 +1,5 @@
+import { OptimusSponsorBanner, useOptimusArticleDesktop } from "../components/marketing/optimus-sponsor-banner";
+import { isOptimusArticleEligible } from "../lib/optimus-sponsor";
 import { MarketingV2ReviewedSlot } from "../components/marketing/marketing-v2-reviewed-slot";
 import { MarketingV2PreviewSlot } from "../components/marketing/marketing-v2-page-preview";
 import { LegacySurfaceGate } from "../components/marketing/marketing-v2-release-boundary";
@@ -256,6 +258,12 @@ export default function BlogPostPage() {
   const [loading, setLoading] = useState(true);
   const [resolvedSlug,setResolvedSlug]=useState<string|null>(null);
   const [error, setError]     = useState(false);
+  const optimusDesktop = useOptimusArticleDesktop();
+  const showOptimus = !!post && isOptimusArticleEligible({
+    ready: !loading && !error && resolvedSlug === slug && post.slug === slug && post.published === true
+      && typeof post.published_at === "string" && Number.isFinite(Date.parse(post.published_at)) && Date.parse(post.published_at) <= Date.now(),
+    category: post.category, exclusive: isIgnitionSponsoredArticle(post), tags: post.tags,
+  });
   const h2Count               = useRef(0);
   const { data: glossaryTerms } = useGlossaryTerms();
   const alreadyLinked = useRef(new Set<string>());
@@ -497,6 +505,12 @@ export default function BlogPostPage() {
               max-width: 1120px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(200px, min(30vw, 300px)); gap: 24px; align-items: start;
             }
             .shark-article-ad-sidebar:has([data-marketing-v2-slot="article_sidebar"]) { display: block; padding-top: 3rem; }
+          }
+          @media (min-width: 1024px) {
+            .blog-grid:has(> .shark-article-ad-sidebar [data-optimus-sponsor-banner="vertical"]) {
+              max-width: 1120px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(200px, 260px); gap: 24px; align-items: start;
+            }
+            .shark-article-ad-sidebar:has([data-optimus-sponsor-banner="vertical"]) { display: block; padding-top: 3rem; }
           }`}</style>
 
           <div className="blog-grid shark-article-page">
@@ -568,6 +582,7 @@ export default function BlogPostPage() {
                 <p className="shark-article-lede text-sk-lg text-sk-text-2 leading-relaxed border-l-2 border-sk-accent pl-5 mb-10">{post.excerpt}</p>
                 <div className="h-px bg-sk-border-2 mb-10" />
 
+                {showOptimus && !optimusDesktop && <OptimusSponsorBanner className="my-6" />}
                 <TableOfContents blocks={post.body} />
 
                 <div>
@@ -677,7 +692,10 @@ export default function BlogPostPage() {
                 </div>
               </div>
             </div>
-            <aside className="shark-article-ad-sidebar" aria-label="Publicidad lateral del artículo"><MarketingV2PreviewSlot placement="article_sidebar" /></aside>
+            <aside className="shark-article-ad-sidebar" aria-label="Patrocinio y publicidad lateral del artículo">
+              {showOptimus && optimusDesktop && <OptimusSponsorBanner format="vertical" className="mb-6" />}
+              <MarketingV2PreviewSlot placement="article_sidebar" />
+            </aside>
           </div>
         </>
       )}
