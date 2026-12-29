@@ -161,7 +161,7 @@ function NavigationSections({ pathname, mobile = false, arena, onSelect }: Navig
   );
 }
 
-export function Navbar({ variant = "standard" }: { variant?: "standard" | "arena" }) {
+export function Navbar({ variant = "standard", flow = false }: { variant?: "standard" | "arena"; flow?: boolean }) {
   const location = useLocation();
   const navigate = useNavigate();
   const [scrolled, setScrolled] = useState(false);
@@ -225,6 +225,11 @@ export function Navbar({ variant = "standard" }: { variant?: "standard" | "arena
   }, [panel]);
 
   function togglePanel(selected: NavbarPanel, trigger: HTMLButtonElement) {
+    // With the sponsor row above the sticky navigation, bring an opening
+    // mobile panel to the viewport top before its body scroll lock takes effect.
+    if (flow && panel !== selected && selected === "mobile" && (navRef.current?.getBoundingClientRect().top ?? 0) > 0) {
+      navRef.current?.scrollIntoView({ block: "start" });
+    }
     trigger.focus();
     setPanel(panel === selected ? null : selected);
   }
@@ -262,7 +267,8 @@ export function Navbar({ variant = "standard" }: { variant?: "standard" | "arena
       }}
       style={{ background: scrolled ? "rgba(12,13,16,0.97)" : "rgba(12,13,16,0.85)" }}
       className={cn(
-        "sharkania-navbar fixed inset-x-0 top-0 flex h-14 items-center justify-between gap-2 border-b border-sk-border-2 px-3 backdrop-blur-[16px] sm:px-6",
+        "sharkania-navbar inset-x-0 top-0 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-sk-border-2 px-3 backdrop-blur-[16px] sm:px-6",
+        flow ? "sticky" : "fixed",
         panel === "mobile" || panel === "search" ? "z-[120]" : "z-[100]",
       )}
     >
