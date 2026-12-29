@@ -17,11 +17,15 @@ export function WptWelcomeProvider({ enabled, children }: { enabled: boolean; ch
       || window.location.origin !== "https://sharkania.com") return;
     let active = true, busy = false, timer: ReturnType<typeof setTimeout> | undefined, expiry: ReturnType<typeof setTimeout> | undefined;
     let generation = 0;
-    const controller = new AbortController();
     const refresh = async () => {
       if (!active || busy || document.visibilityState !== "visible") return;
       busy = true;
       const current = generation;
+      // Bound each transport independently. A route change invalidates the lease immediately;
+      // let an already sent read finish (no measurement or mutation), avoiding aborted
+      // duplicate requests during React StrictMode effect replay.
+      const controller = new AbortController();
+      const requestTimeout = setTimeout(() => controller.abort(), 5000);
       try {
         const res = await fetch(WPT_WELCOME_ENDPOINT + "?" + new URLSearchParams({ path: pathname }), {
           credentials: "omit", cache: "no-store", redirect: "error", signal: controller.signal,
@@ -38,7 +42,7 @@ export function WptWelcomeProvider({ enabled, children }: { enabled: boolean; ch
           if (ttl > 5000) timer = setTimeout(() => { void refresh(); }, ttl - 5000);
         } else setLease(null);
       } catch { if (active) setLease(null); }
-      finally { busy = false; if (active && generation !== current && document.visibilityState === "visible") void refresh(); }
+      finally { clearTimeout(requestTimeout); busy = false; if (active && generation !== current && document.visibilityState === "visible") void refresh(); }
     };
     const visibility = () => {
       if (document.visibilityState !== "visible") { generation++; setLease(null); if (timer !== undefined) clearTimeout(timer); if (expiry !== undefined) clearTimeout(expiry); }
@@ -46,7 +50,7 @@ export function WptWelcomeProvider({ enabled, children }: { enabled: boolean; ch
     };
     document.addEventListener("visibilitychange", visibility);
     void refresh();
-    return () => { active = false; controller.abort(); if (timer !== undefined) clearTimeout(timer); if (expiry !== undefined) clearTimeout(expiry); document.removeEventListener("visibilitychange", visibility); };
+    return () => { active = false; if (timer !== undefined) clearTimeout(timer); if (expiry !== undefined) clearTimeout(expiry); document.removeEventListener("visibilitychange", visibility); };
   }, [enabled, ageDeclared, pathname, scope]);
   return <Eligible.Provider value={enabled && ageDeclared && lease?.scope === scope && Date.now() < lease.until}>{children}</Eligible.Provider>;
 }
