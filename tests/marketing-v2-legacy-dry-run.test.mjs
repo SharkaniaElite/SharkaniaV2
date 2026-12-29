@@ -28,7 +28,9 @@ const VERIFIED_CUTOVER_SOURCE_BLOBS={
     "41a6e5f5d151a058748a200476d458492473e6c5"
   ],
   "src/components/layout/page-shell.tsx": [
-    "cd849075721b20fa20d4dcca331fc81a35d79d08"
+    "cd849075721b20fa20d4dcca331fc81a35d79d08",
+    // PR #163: add isolated educational sponsor only; reverse exact delta restores original blob.
+    "acd336555b4393fb075253adac7557a349457fd2"
   ],
   "src/components/marketing/partner-promotion-panel.tsx": [
     "c297f365885a69e2107dfd93ad3c4ecdb5a2c599"
@@ -53,7 +55,9 @@ const VERIFIED_CUTOVER_SOURCE_BLOBS={
     // Exact reviewed promotion mount and route-loading guard; reverse delta checked.
     "885fb7e9c48097bcce6d07f6a7e6f186d62206c1",
     // PR #142: exact editorial-only Shorts import and renderer branch; reverse delta restores preceding blob byte-for-byte.
-    "cdb6e4440c5ad0e537c72ba017c6043921d09a37"
+    "cdb6e4440c5ad0e537c72ba017c6043921d09a37",
+    // PR #163: responsive educational sponsor only; all previous marketing mounts/excerpts preserved.
+    "8e4993ec5a00c68de0f71e83e9558c90e84fb123"
   ],
   "src/pages/promotions.tsx": [
     "40fa13c58ff7cc0214a5b80989ecbe306b25d3ea",

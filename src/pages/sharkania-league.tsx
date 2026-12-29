@@ -7,6 +7,7 @@ import { isLeagueInterestDeepLink, LEAGUE_INTEREST_HASH, LEAGUE_INTEREST_ID, sch
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, FileText, ShieldCheck, Trophy } from "lucide-react";
 import { PageShell } from "../components/layout/page-shell";
+import { OptimusSponsorBanner } from "../components/marketing/optimus-sponsor-banner";
 import { SEOHead } from "../components/seo/seo-head";
 import { useLeagues, useLeagueStandings } from "../hooks/use-leagues";
 import { useTournamentsByLeague } from "../hooks/use-tournaments";
@@ -143,6 +144,8 @@ export function SharkaniaLeaguePage(){
           </div>
         </div>
       </section>
+
+      <OptimusSponsorBanner className="mt-6" />
 
       <section id="como-participar" className="mt-6 scroll-mt-28 rounded-xl border border-cyan-300/25 bg-slate-900/80 p-5 sm:p-6">
         <h2 className="text-2xl font-extrabold">Cómo participar</h2>
