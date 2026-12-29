@@ -508,7 +508,7 @@ export default function BlogPostPage() {
           }
           @media (min-width: 1024px) {
             .blog-grid:has(> .shark-article-ad-sidebar [data-optimus-sponsor-banner="vertical"]) {
-              max-width: 1120px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(200px, 260px); gap: 24px; align-items: start;
+              max-width: 1120px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(200px, min(30vw, 300px)); gap: 24px; align-items: start;
             }
             .shark-article-ad-sidebar:has([data-optimus-sponsor-banner="vertical"]) { display: block; padding-top: 3rem; }
           }`}</style>
