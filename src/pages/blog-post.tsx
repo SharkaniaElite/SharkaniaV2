@@ -429,7 +429,7 @@ export default function BlogPostPage() {
 
   // Si no es ninguna de las promos especiales, renderizamos el blog normal
   return (
-    <PageShell showMarketing={!isIgnitionSponsoredArticle({ slug: slug ?? "" })}>
+    <PageShell showMarketing={!isIgnitionSponsoredArticle({ slug: slug ?? "" })} showArticleSponsorHeader={showOptimus}>
       {/* Breadcrumb */}
       <div className="border-b border-sk-border-1 bg-sk-bg-1/80 backdrop-blur-sm sticky top-14 z-40">
         <div className="max-w-3xl mx-auto px-6 py-2.5 flex items-center justify-between">
@@ -582,7 +582,6 @@ export default function BlogPostPage() {
                 <p className="shark-article-lede text-sk-lg text-sk-text-2 leading-relaxed border-l-2 border-sk-accent pl-5 mb-10">{post.excerpt}</p>
                 <div className="h-px bg-sk-border-2 mb-10" />
 
-                {showOptimus && !optimusDesktop && <OptimusSponsorBanner className="my-6" />}
                 <TableOfContents blocks={post.body} />
 
                 <div>
@@ -693,8 +692,8 @@ export default function BlogPostPage() {
               </div>
             </div>
             <aside className="shark-article-ad-sidebar" aria-label="Patrocinio y publicidad lateral del artículo">
-              {showOptimus && optimusDesktop && <OptimusSponsorBanner format="vertical" className="mb-6" />}
               <MarketingV2PreviewSlot placement="article_sidebar" />
+              {showOptimus && optimusDesktop && <OptimusSponsorBanner format="vertical" className="mb-6" />}
             </aside>
           </div>
         </>
