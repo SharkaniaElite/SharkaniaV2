@@ -1,3 +1,4 @@
+import { WptWelcomeBanner } from "../components/marketing/wpt-welcome-banner";
 import { OptimusSponsorBanner, useOptimusArticleDesktop } from "../components/marketing/optimus-sponsor-banner";
 import { isOptimusArticleEligible } from "../lib/optimus-sponsor";
 import { MarketingV2ReviewedSlot } from "../components/marketing/marketing-v2-reviewed-slot";
@@ -693,6 +694,7 @@ export default function BlogPostPage() {
             </div>
             <aside className="shark-article-ad-sidebar" aria-label="Patrocinio y publicidad lateral del artículo">
               <MarketingV2PreviewSlot placement="article_sidebar" />
+              {showOptimus && optimusDesktop && <WptWelcomeBanner format="vertical" className="mb-4" />}
               {showOptimus && optimusDesktop && <OptimusSponsorBanner format="vertical" className="mb-6" />}
             </aside>
           </div>
