@@ -9,10 +9,9 @@ export function SponsorHeader({ approvedLeft }: { approvedLeft?: ReactNode }) {
   return (
     <div aria-label="Patrocinadores" className="w-full shrink-0 bg-sk-bg-0 border-b border-sk-border-2">
       <style>{`
-        .sharkania-sponsor-header > [data-wpt-header-slot]:not(:has([data-marketing-v2-banner-link])) { display: none; }
-        .sharkania-sponsor-header > [data-wpt-header-slot] [data-marketing-v2-slot] { margin: 0; max-width: 100% !important; }
+        .sharkania-sponsor-header > [data-wpt-header-slot]:not(:has([data-wpt-welcome-banner="horizontal"])) { display: none; }
         @media (min-width: 768px) {
-          .sharkania-sponsor-header:has(> [data-wpt-header-slot] [data-marketing-v2-banner-link]) {
+          .sharkania-sponsor-header:has(> [data-wpt-header-slot] [data-wpt-welcome-banner="horizontal"]) {
             grid-template-columns: repeat(2, minmax(0, 1fr));
           }
         }
