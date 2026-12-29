@@ -17,6 +17,7 @@ const origin="http://127.0.0.1:5174";
 const virtualOrigin="https://sharkania.com";
 let publisher=false;
 const publisherRequests=[];
+const welcomeRequests=[];
 const cache="private, no-store, max-age=0";
 const publisherHeaders=[{name:"Cache-Control",value:cache},{name:"Cross-Origin-Resource-Policy",value:"same-origin"}];
 const uuid=n=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
@@ -60,6 +61,12 @@ function png(width,height){
  const row=Buffer.alloc(1+width*3,110);row[0]=0;
  return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk("IHDR",header),chunk("IDAT",deflateSync(Buffer.concat(Array.from({length:height},()=>row)))),chunk("IEND",Buffer.alloc(0))]);
 }
+const welcomeAssets = new Map([
+ ["WPT_Global_banner_horizontal_1568x404.webp",png(1568,404)],
+ ["wpt_global_banner_welcome_vertical_1080x1920.webp",png(1080,1920)],
+ ["optimus_poker_banner_horizontal.webp",png(1568,404)],
+ ["optimus_poker_banner_vertical.webp",png(600,1200)],
+]);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function eventually(fn,label,ms=45000){
  const end=Date.now()+ms;
@@ -111,6 +118,19 @@ async function fulfill(id,data,headers=jsonHeaders,code=200){
 async function intercept(event){
  const id=event.requestId,url=new URL(event.request.url);
  const path=url.pathname;
+ // Exact welcome assets and availability are fulfilled in-process, never from a real sponsor.
+ if(url.origin==="https://nhpjzywfzljtlqaigzed.supabase.co"&&path.startsWith("/storage/v1/object/public/blog_images/banners/")){
+  const data=welcomeAssets.get(path.split("/").at(-1));
+  if(data)return fulfill(id,data,[{name:"Content-Type",value:"image/png"},{name:"Cache-Control",value:"no-store"}]);
+ }
+ if(publisher&&url.origin===virtualOrigin&&path==="/api/wpt-welcome-banner"){
+  const scope=url.searchParams.get("path");
+  const hdr=Object.fromEntries(Object.entries(event.request.headers).map(([k,v])=>[k.toLowerCase(),v]));
+  welcomeRequests.push({scope,method:event.request.method});
+  const eligible=["/ranking","/calendar","/noticias","/noticias/qa-ordinary","/glosario","/academia","/sistema-elo"].includes(scope)&&event.request.method==="GET"&&hdr["x-sharkania-age-declaration"]==="18"&&!hdr.authorization;
+  const now=Date.now();
+  return fulfill(id,JSON.stringify(eligible?{eligible:true,serverNow:now,expiresAt:now+120000}:{eligible:false}),jsonHeaders,eligible?200:404);
+ }
  if(publisher&&url.origin===virtualOrigin&&path.startsWith("/api/marketing-v2/")){
   const headers=Object.fromEntries(Object.entries(event.request.headers).map(([k,v])=>[k.toLowerCase(),v]));
   const scope=url.searchParams.get("path"),device=url.searchParams.get("device");
@@ -294,7 +314,10 @@ try{
   await cdp("Emulation.setDeviceMetricsOverride",{width:device==="desktop"?1440:390,height:device==="desktop"?1000:844,deviceScaleFactor:1,mobile:device==="mobile"});
   await cdp("Page.navigate",{url:virtualOrigin+"/ranking"});
   await eventually(()=>evaluate("location.origin==="+JSON.stringify(virtualOrigin)),"virtual origin");
-  await loaded("/ranking",device);await shot("app-publisher-ranking-"+device);
+  await loaded("/ranking",device);
+  await eventually(()=>evaluate("(()=>{const w=document.querySelector('[data-wpt-welcome-banner=horizontal] img'),o=document.querySelector('[data-optimus-sponsor-banner=horizontal] img');if(!w||!o||!w.complete||!o.complete||!w.naturalWidth||!o.naturalWidth)return false;const a=w.getBoundingClientRect(),b=o.getBoundingClientRect(),n=document.querySelector('.sharkania-navbar').getBoundingClientRect();return Math.abs(a.width-b.width)<1&&Math.abs(a.height-b.height)<1&&" +(device==="desktop"?"a.left<b.left&&Math.abs(a.top-b.top)<1":"a.bottom<=b.top")+"&&b.bottom<=n.top;})()"),"uniform welcome header "+device);
+  assert.equal(await evaluate("document.querySelector('[data-wpt-welcome-banner=horizontal] a')?.href"),"https://tracking.wptpartners.com/visit/?bta=35660&nci=13413");
+  await shot("app-publisher-ranking-"+device);
   for(const path of ["/calendar","/noticias"]){
    await evaluate("history.pushState({},'',"+JSON.stringify(path)+"); dispatchEvent(new PopStateEvent('popstate')); true");
    await loaded(path,device);await shot("app-publisher-"+publisherSlots[path]+"-"+device);
@@ -302,14 +325,15 @@ try{
   await route("/noticias/qa-ordinary","QA ARTICULO ORDINARIO");
   if(device==="desktop"){
    await loaded("/noticias/qa-ordinary",device);
+   await eventually(()=>evaluate("(()=>{const w=document.querySelector('[data-wpt-welcome-banner=vertical]'),o=document.querySelector('[data-optimus-sponsor-banner=vertical]');return !!w&&!!o&&w.getBoundingClientRect().bottom<=o.getBoundingClientRect().top;})()"),"welcome above Optimus in desktop sidebar");
    assert.ok(await evaluate("(()=>{const grid=document.querySelector('.blog-grid'),side=document.querySelector('.shark-article-ad-sidebar'),main=grid?.firstElementChild;return !!main&&!!side&&getComputedStyle(grid).display==='grid'&&getComputedStyle(side).display!=='none'&&side.getBoundingClientRect().left>=main.getBoundingClientRect().right&&side.getBoundingClientRect().width>=300;})()"));
   }else{
    await eventually(()=>publisherRequests.some(r=>r.scope==="/noticias/qa-ordinary"&&r.device==="mobile"&&r.route==="/api/marketing-v2/page"),"mobile article requested");
-   assert.equal(await count(ad),0);assert.ok(await evaluate("getComputedStyle(document.querySelector('.shark-article-ad-sidebar')).display==='none'&&getComputedStyle(document.querySelector('.blog-grid')).display!=='grid'"));
+   assert.equal(await count(ad),0);assert.equal(await count("[data-wpt-welcome-banner=vertical]"),0);assert.ok(await evaluate("getComputedStyle(document.querySelector('.shark-article-ad-sidebar')).display==='none'&&getComputedStyle(document.querySelector('.blog-grid')).display!=='grid'"));
   }
   await shot("app-publisher-sidebar-"+device);
   await route("/noticias/"+exclusive.slug,"QA ARTICULO EXCLUSIVO");
-  assert.equal(await count(ad),0);
+  assert.equal(await count(ad),0);assert.equal(await count("[data-wpt-welcome-banner]"),0);
   assert.ok(await evaluate("getComputedStyle(document.querySelector('.shark-article-ad-sidebar')).display==='none'&&getComputedStyle(document.querySelector('.blog-grid')).display!=='grid'"));
   for(const [path,marker,slot] of reviewedPages){
    stage="reviewed App "+path+" "+device;
@@ -326,6 +350,7 @@ try{
  }
  console.log("PASS: actual App reviewed ten routes PC/mobile, canonical loaded readiness, paid/wrong module, unapproved/missing club and UUID alias deny, synthetic HTTP only");
  assert.ok(publisherRequests.every(r=>r.method==="GET"),"no event writes in actual App fixture");
+ assert.ok(welcomeRequests.length>0&&welcomeRequests.every(r=>r.method==="GET"),"welcome availability GET only");
  assert.ok(!publisherRequests.some(r=>r.scope==="/noticias/qa-ordinary"&&r.device==="mobile"&&r.route.startsWith("/api/marketing-v2/asset/")),"no mobile sidebar asset");
  await cdp("Page.navigate",{url:"about:blank"});await vite.close();vite=null;
  console.log("PASS: actual App transport-active publisher guest, real origin guard, three lists PC/mobile, article sidebar layout PC-only, no legacy/fallback or event writes (synthetic HTTP)");
