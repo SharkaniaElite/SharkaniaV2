@@ -1,7 +1,7 @@
 import { LegacySurfaceGate } from "../marketing/marketing-v2-release-boundary";
 import { type ReactNode, useState } from "react";
 import { useLocation } from "react-router-dom";
-import { OptimusSponsorBanner } from "../marketing/optimus-sponsor-banner";
+import { SponsorHeader } from "../marketing/sponsor-header";
 import { isOptimusGeneralPage } from "../../lib/optimus-sponsor";
 import "../../styles/arena-interior.css";
 import "../../styles/arena-public-bridge.css";
@@ -20,11 +20,14 @@ interface PageShellProps {
   /** Desactiva publicidad global en contenidos con patrocinador editorial exclusivo. */
   showMarketing?: boolean;
   variant?: "standard" | "arena";
+  /** Only true for resolved, eligible editorial articles. */
+  showArticleSponsorHeader?: boolean;
 }
 
-export function PageShell({ children, showMarketing = true, variant = "standard" }: PageShellProps) {
+export function PageShell({ children, showMarketing = true, variant = "standard", showArticleSponsorHeader = false }: PageShellProps) {
   const isArena = variant === "arena";
   const { pathname } = useLocation();
+  const headerSponsor = showMarketing && (isOptimusGeneralPage(pathname) || showArticleSponsorHeader);
   const { banners, loading: bannersLoading } = useBannersWithStatus();
   
   // 1. TOP GLOBAL (Destacado Principal)
@@ -45,8 +48,9 @@ export function PageShell({ children, showMarketing = true, variant = "standard"
 
   return (
     <div className={cn("min-h-screen bg-sk-bg-1 flex flex-col relative overflow-x-clip", isArena && "arena-page-shell")}>
-      <Navbar variant={isArena ? "arena" : "standard"} />
-      <div style={{ height: "56px", flexShrink: 0 }} />
+      {headerSponsor && <SponsorHeader />}
+      <Navbar variant={isArena ? "arena" : "standard"} flow={headerSponsor} />
+      {!headerSponsor && <div style={{ height: "56px", flexShrink: 0 }} />}
 
       {/* 🌟 TICKER STICKY: Se queda pegado a 56px del tope (justo debajo del Navbar) */}
       <div className="sticky top-[56px] left-0 right-0 w-full h-10 shrink-0 z-[90] shadow-md border-b border-sk-border-2 bg-sk-bg-2">
@@ -78,7 +82,6 @@ export function PageShell({ children, showMarketing = true, variant = "standard"
 
       </div>
 
-      {showMarketing && isOptimusGeneralPage(pathname) && <OptimusSponsorBanner className="my-3 px-3 sm:my-4 sm:px-4" />}
       <main className="flex-1">{children}</main>
       <Footer />
       <AdminAccessBanner />
