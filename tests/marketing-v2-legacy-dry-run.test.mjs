@@ -57,7 +57,7 @@ const VERIFIED_CUTOVER_SOURCE_BLOBS={
     // PR #142: exact editorial-only Shorts import and renderer branch; reverse delta restores preceding blob byte-for-byte.
     "cdb6e4440c5ad0e537c72ba017c6043921d09a37",
     // PR #163: responsive educational sponsor only; all previous marketing mounts/excerpts preserved.
-    "cdaffa353e5f632db86fcaf6c43be3a9e6577858"
+    "8e4993ec5a00c68de0f71e83e9558c90e84fb123"
   ],
   "src/pages/promotions.tsx": [
     "40fa13c58ff7cc0214a5b80989ecbe306b25d3ea",
