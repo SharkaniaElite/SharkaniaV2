@@ -1,5 +1,8 @@
 import { LegacySurfaceGate } from "../marketing/marketing-v2-release-boundary";
 import { type ReactNode, useState } from "react";
+import { useLocation } from "react-router-dom";
+import { OptimusSponsorBanner } from "../marketing/optimus-sponsor-banner";
+import { isOptimusGeneralPage } from "../../lib/optimus-sponsor";
 import "../../styles/arena-interior.css";
 import "../../styles/arena-public-bridge.css";
 import { Navbar } from "./navbar";
@@ -21,6 +24,7 @@ interface PageShellProps {
 
 export function PageShell({ children, showMarketing = true, variant = "standard" }: PageShellProps) {
   const isArena = variant === "arena";
+  const { pathname } = useLocation();
   const { banners, loading: bannersLoading } = useBannersWithStatus();
   
   // 1. TOP GLOBAL (Destacado Principal)
@@ -74,6 +78,7 @@ export function PageShell({ children, showMarketing = true, variant = "standard"
 
       </div>
 
+      {showMarketing && isOptimusGeneralPage(pathname) && <OptimusSponsorBanner className="my-3 px-3 sm:my-4 sm:px-4" />}
       <main className="flex-1">{children}</main>
       <Footer />
       <AdminAccessBanner />
