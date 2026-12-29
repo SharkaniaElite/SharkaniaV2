@@ -25,13 +25,18 @@ const getAgeDeclared = () => {
   catch { return false; }
 };
 
+export function useOptimusSponsorVisible() {
+  const ageDeclared = useSyncExternalStore(subscribeAge, getAgeDeclared, serverFalse);
+  return import.meta.env.VITE_MARKETING_V2_SURFACE_MODE === "v2" && ageDeclared;
+}
+
 /** Official educational league sponsorship, independent of Marketing V2 operator
  * campaign selection. Keep the global OFF behavior and age declaration intact. */
 export function OptimusSponsorBanner({ format = "horizontal", className = "" }: {
   format?: OptimusBannerFormat; className?: string;
 }) {
-  const ageDeclared = useSyncExternalStore(subscribeAge, getAgeDeclared, serverFalse);
-  if (import.meta.env.VITE_MARKETING_V2_SURFACE_MODE !== "v2" || !ageDeclared) return null;
+  const visible = useOptimusSponsorVisible();
+  if (!visible) return null;
   const asset = OPTIMUS_BANNERS[format];
   return (
     <aside data-optimus-sponsor-banner={format} aria-label="Sponsor oficial de Sharkania League"
