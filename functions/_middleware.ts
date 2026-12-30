@@ -65,6 +65,12 @@ async function fetchJson(path: string, key: string) {
 }
 
 
+function temporarySeoUnavailable(request: Request): Response {
+  return new Response(request.method === 'HEAD' ? null : 'Datos temporalmente no disponibles', {
+    status: 503, headers: { 'Retry-After': '300', 'Cache-Control': 'no-store', 'content-type': 'text/plain; charset=utf-8' },
+  });
+}
+
 /**
  * Visible, server-fetched HTML for public content. React's createRoot() replaces this
  * initial markup when JS starts; search engines can read it without JS.
@@ -333,6 +339,10 @@ export const onRequest: PagesFunction<{ SUPABASE_ANON_KEY: string }> = async (co
       ? `<main><h1>SharkTV</h1><p>${escapeSeoText(SHARK_TV_DESCRIPTION)}</p><a href="${episodePath(CLERIGO_EPISODE.id)}">${escapeSeoText(CLERIGO_EPISODE.title)}</a></main>`
       : !isPrivate ? await buildVisibleSeoHtml(canonicalPath, key) : "";
 
+  if (publicTournamentRecord && !visibleSeoHtml) {
+    return temporarySeoUnavailable(request);
+  }
+
   // Valores por defecto
   let title = PAGE_META['/'].title;
   let description = PAGE_META['/'].desc;
@@ -373,10 +383,8 @@ export const onRequest: PagesFunction<{ SUPABASE_ANON_KEY: string }> = async (co
       if (Array.isArray(data) && data.length === 0) {
         return new Response('Artículo no encontrado', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8', 'x-robots-tag': 'noindex' } });
       }
-      if (!Array.isArray(data)) {
-        return new Response('Datos temporalmente no disponibles', {
-          status: 503, headers: { 'Retry-After': '300', 'Cache-Control': 'no-store' },
-        });
+      if (!Array.isArray(data) || !data[0] || (canonicalPath.split('/').length === 3 && !visibleSeoHtml)) {
+        return temporarySeoUnavailable(request);
       }
       if (data && data[0]) {
         const postCategory = String(data[0].category || '').toLowerCase();
@@ -402,6 +410,9 @@ export const onRequest: PagesFunction<{ SUPABASE_ANON_KEY: string }> = async (co
           headers: { 'content-type': 'text/plain; charset=utf-8', 'x-robots-tag': 'noindex' },
         });
       }
+      if (!Array.isArray(data) || !data[0] || (canonicalPath.split('/').length === 3 && !visibleSeoHtml)) {
+        return temporarySeoUnavailable(request);
+      }
       if (Array.isArray(data) && data[0]) {
         title = `${data[0].term} — Glosario de Poker | Sharkania`;
         description = data[0].short_definition || `Definición de ${data[0].term} en el glosario de póker de Sharkania.`;
@@ -419,6 +430,9 @@ export const onRequest: PagesFunction<{ SUPABASE_ANON_KEY: string }> = async (co
           status: 404,
           headers: { 'content-type': 'text/plain; charset=utf-8', 'x-robots-tag': 'noindex' },
         });
+      }
+      if (!Array.isArray(data) || !data[0] || (canonicalPath.split('/').length === 3 && !visibleSeoHtml)) {
+        return temporarySeoUnavailable(request);
       }
       if (Array.isArray(data) && data[0]) {
         title = `${data[0].name} — Liga de Poker | Sharkania`;
@@ -452,10 +466,13 @@ export const onRequest: PagesFunction<{ SUPABASE_ANON_KEY: string }> = async (co
     // Perfiles de Jugadores
     else if (path.startsWith('/ranking/') && path !== '/ranking/') {
       const playerSlug = path.replace('/ranking/', '').replace(/\/$/, '').split('/')[0];
-      const data: any = await fetchJson(`players?slug=eq.${encodeURIComponent(playerSlug)}&select=nickname,elo_rating,total_tournaments&limit=1`, key);
+      const data: any = await fetchJson(`players?slug=eq.${encodeURIComponent(playerSlug)}&select=nickname,elo_rating,total_tournaments&is_demo=eq.false&limit=1`, key);
       
       if (Array.isArray(data) && data.length === 0) {
         return new Response('Jugador no encontrado', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8', 'x-robots-tag': 'noindex' } });
+      }
+      if (!Array.isArray(data) || !data[0] || (canonicalPath.split('/').length === 3 && !visibleSeoHtml)) {
+        return temporarySeoUnavailable(request);
       }
       if (data && data[0]) {
         const elo = Math.round(Number(data[0].elo_rating));
@@ -472,6 +489,9 @@ export const onRequest: PagesFunction<{ SUPABASE_ANON_KEY: string }> = async (co
       
       if (Array.isArray(data) && data.length === 0) {
         return new Response('Club no encontrado', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8', 'x-robots-tag': 'noindex' } });
+      }
+      if (!Array.isArray(data) || !data[0] || (canonicalPath.split('/').length === 3 && !visibleSeoHtml)) {
+        return temporarySeoUnavailable(request);
       }
       if (data && data[0]) {
         title = `${data[0].name} — Club de Poker | Sharkania`;
