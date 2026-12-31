@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { WPT_WELCOME_ENDPOINT, WPT_WELCOME_ASSETS, WPT_WELCOME_HREF, WPT_WELCOME_REVIEW_UNTIL, wptWelcomeMarket, wptWelcomeRoute, wptWelcomeArticleEligible } from "../src/lib/wpt-welcome-banner.ts";
+import { WPT_WELCOME_ENDPOINT, WPT_WELCOME_ASSETS, WPT_WELCOME_HREF, WPT_WELCOME_REVIEW_UNTIL, LEAGUE_HEADER_ASSET, LEAGUE_HEADER_HREF, wptWelcomeMarket, wptWelcomeRoute, wptWelcomeArticleEligible } from "../src/lib/wpt-welcome-banner.ts";
 import { wptWelcomeAvailability } from "../functions/api/wpt-welcome-banner.ts";
 const NOW = Date.parse("2026-12-29T14:00:00Z");
 const ENV = { MARKETING_V2_PUBLIC_ENABLED: "true", MARKETING_V2_CONTEXTUAL_ENABLED: "true", SUPABASE_URL: "https://nhpjzywfzljtlqaigzed.supabase.co", SUPABASE_ANON_KEY: "fixture-only" };
@@ -42,4 +42,10 @@ test("article metadata read never forwards visitor information; fail closed on n
   assert.equal(called,1);
   for (const row of [[],[published,published],[{...published,tags:["partner:other"]}],[{...published,published:false}]]) assert.equal((await wptWelcomeAvailability(request,ENV,NOW,async()=>Response.json(row))).status,404);
   assert.equal((await wptWelcomeAvailability(request,ENV,NOW,async()=>{throw Error("backend unavailable")})).status,404);
+});
+
+test("owner-supplied league header asset and internal destination, without affiliate URL",()=>{
+  assert.equal(LEAGUE_HEADER_ASSET.src, "https://nhpjzywfzljtlqaigzed.supabase.co/storage/v1/object/public/blog_images/banners/sharkania_league_banner.webp");
+  assert.deepEqual([LEAGUE_HEADER_ASSET.width, LEAGUE_HEADER_ASSET.height],[1568,404]);
+  assert.equal(LEAGUE_HEADER_HREF,"/sharkania-league");
 });

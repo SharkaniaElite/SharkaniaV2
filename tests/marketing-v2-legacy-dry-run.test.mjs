@@ -32,7 +32,9 @@ const VERIFIED_CUTOVER_SOURCE_BLOBS={
     // PR #163: add isolated educational sponsor only; reverse exact delta restores original blob.
     "acd336555b4393fb075253adac7557a349457fd2",
     // Exact reviewed responsive header and independent availability provider; legacy mounts preserved.
-    "4875a196bcd8516df8c359eecf4648b760246d51"
+    "4875a196bcd8516df8c359eecf4648b760246d51",
+    // Exact first-party league horizontal replacement; legacy gates and WPT provider preserved.
+    "a61ef0b1f9437030d9d24553311d08e339328879"
   ],
   "src/components/marketing/partner-promotion-panel.tsx": [
     "c297f365885a69e2107dfd93ad3c4ecdb5a2c599"

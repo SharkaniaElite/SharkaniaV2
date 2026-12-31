@@ -9,15 +9,15 @@ export function SponsorHeader({ approvedLeft }: { approvedLeft?: ReactNode }) {
   return (
     <div aria-label="Patrocinadores" className="w-full shrink-0 bg-sk-bg-0 border-b border-sk-border-2">
       <style>{`
-        .sharkania-sponsor-header > [data-wpt-header-slot]:not(:has([data-wpt-welcome-banner="horizontal"])) { display: none; }
+        .sharkania-sponsor-header > [data-league-header-slot]:not(:has([data-league-header-banner="horizontal"])) { display: none; }
         @media (min-width: 768px) {
-          .sharkania-sponsor-header:has(> [data-wpt-header-slot] [data-wpt-welcome-banner="horizontal"]) {
+          .sharkania-sponsor-header:has(> [data-league-header-slot] [data-league-header-banner="horizontal"]) {
             grid-template-columns: repeat(2, minmax(0, 1fr));
           }
         }
       `}</style>
       <div className="sharkania-sponsor-header mx-auto grid max-w-[1440px] grid-cols-1 items-start gap-3 px-3 py-3 sm:px-5 md:gap-4">
-        <div data-wpt-header-slot className="min-w-0 w-full">{approvedLeft}</div>
+        <div data-league-header-slot className="min-w-0 w-full">{approvedLeft}</div>
         <OptimusSponsorBanner />
       </div>
     </div>

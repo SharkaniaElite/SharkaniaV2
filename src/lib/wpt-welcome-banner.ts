@@ -36,3 +36,9 @@ export function wptWelcomeArticleEligible(path: string, row: unknown, now: numbe
   const section = p.category === "Noticias" ? "noticias" : "blog";
   return path === "/" + section + "/" + p.slug;
 }
+
+/** First-party January 2027 creative, supplied by the owner on 31 Dec 2026.
+ * Replaces the horizontal slot only; the existing reviewed availability is a
+ * conservative boundary, not authorization for the league in new markets. */
+export const LEAGUE_HEADER_ASSET = { src: base + "sharkania_league_banner.webp", width: 1568, height: 404 } as const;
+export const LEAGUE_HEADER_HREF = "/sharkania-league";

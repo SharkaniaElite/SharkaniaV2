@@ -62,7 +62,7 @@ function png(width,height){
  return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk("IHDR",header),chunk("IDAT",deflateSync(Buffer.concat(Array.from({length:height},()=>row)))),chunk("IEND",Buffer.alloc(0))]);
 }
 const welcomeAssets = new Map([
- ["WPT_Global_banner_horizontal_1568x404.webp",png(1568,404)],
+ ["sharkania_league_banner.webp",png(1568,404)],
  ["wpt_global_banner_welcome_vertical_1080x1920.webp",png(1080,1920)],
  ["optimus_poker_banner_horizontal.webp",png(1568,404)],
  ["optimus_poker_banner_vertical.webp",png(600,1200)],
@@ -329,8 +329,10 @@ try{
   await cdp("Page.navigate",{url:virtualOrigin+"/ranking"});
   await eventually(()=>evaluate("location.origin==="+JSON.stringify(virtualOrigin)),"virtual origin");
   await loaded("/ranking",device);
-  await eventually(()=>evaluate("(()=>{const w=document.querySelector('[data-wpt-welcome-banner=horizontal] img'),o=document.querySelector('[data-optimus-sponsor-banner=horizontal] img');if(!w||!o||!w.complete||!o.complete||!w.naturalWidth||!o.naturalWidth)return false;const a=w.getBoundingClientRect(),b=o.getBoundingClientRect(),n=document.querySelector('.sharkania-navbar').getBoundingClientRect();return Math.abs(a.width-b.width)<1&&Math.abs(a.height-b.height)<1&&" +(device==="desktop"?"a.left<b.left&&Math.abs(a.top-b.top)<1":"a.bottom<=b.top")+"&&b.bottom<=n.top;})()"),"uniform welcome header "+device);
-  assert.equal(await evaluate("document.querySelector('[data-wpt-welcome-banner=horizontal] a')?.href"),"https://tracking.wptpartners.com/visit/?bta=35660&nci=13413");
+  await eventually(()=>evaluate("(()=>{const w=document.querySelector('[data-league-header-banner=horizontal] img'),o=document.querySelector('[data-optimus-sponsor-banner=horizontal] img');if(!w||!o||!w.complete||!o.complete||!w.naturalWidth||!o.naturalWidth)return false;const a=w.getBoundingClientRect(),b=o.getBoundingClientRect(),n=document.querySelector('.sharkania-navbar').getBoundingClientRect();return Math.abs(a.width-b.width)<1&&Math.abs(a.height-b.height)<1&&" +(device==="desktop"?"a.left<b.left&&Math.abs(a.top-b.top)<1":"a.bottom<=b.top")+"&&b.bottom<=n.top;})()"),"uniform league header "+device);
+  assert.equal(await evaluate("document.querySelector('[data-league-header-banner=horizontal] a')?.href"),virtualOrigin+"/sharkania-league");
+   assert.equal(await count("[data-wpt-welcome-banner=horizontal]"),0);
+   assert.ok(await evaluate("document.querySelector('[data-league-header-banner=horizontal] img')?.src.endsWith('/sharkania_league_banner.webp')"));
   await shot("app-publisher-ranking-"+device);
   for(const path of ["/calendar","/noticias"]){
    await browserIdle();await evaluate("history.pushState({},'',"+JSON.stringify(path)+"); dispatchEvent(new PopStateEvent('popstate')); true");
@@ -347,7 +349,7 @@ try{
   }
   await shot("app-publisher-sidebar-"+device);
   await route("/noticias/"+exclusive.slug,"QA ARTICULO EXCLUSIVO");
-  assert.equal(await count(ad),0);assert.equal(await count("[data-wpt-welcome-banner]"),0);
+  assert.equal(await count(ad),0);assert.equal(await count("[data-wpt-welcome-banner]"),0);assert.equal(await count("[data-league-header-banner]"),0);
   assert.ok(await evaluate("getComputedStyle(document.querySelector('.shark-article-ad-sidebar')).display==='none'&&getComputedStyle(document.querySelector('.blog-grid')).display!=='grid'"));
   for(const [path,marker,slot] of reviewedPages){
    stage="reviewed App "+path+" "+device;
