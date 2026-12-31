@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { useLocation } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { useOptimusSponsorVisible } from "./optimus-sponsor-banner";
-import { WPT_WELCOME_ENDPOINT, WPT_WELCOME_HREF, WPT_WELCOME_ASSETS, wptWelcomeRoute, type WptWelcomeFormat } from "../../lib/wpt-welcome-banner";
+import { WPT_WELCOME_ENDPOINT, WPT_WELCOME_HREF, WPT_WELCOME_ASSETS, LEAGUE_HEADER_ASSET, LEAGUE_HEADER_HREF, wptWelcomeRoute, type WptWelcomeFormat } from "../../lib/wpt-welcome-banner";
 
 const Eligible = createContext(false);
 /** Shared route-bound, short-lived availability. No user data or measurement. */
@@ -69,6 +69,25 @@ export function WptWelcomeBanner({ format = "horizontal", className = "" }: { fo
           alt="WPT Global: oferta de bienvenida. Consulta sus términos y condiciones."
           loading="lazy" decoding="async" fetchPriority="low" className="block w-full h-auto"/>
       </a>
+    </aside>
+  );
+}
+
+/** Own league information, replacing ONLY the reviewed horizontal header slot.
+ * Reuse its fail-closed age, route, market and seasonal lease without changing
+ * WPT eligibility, affiliate destination, or the vertical article placement. */
+export function SharkaniaLeagueHeaderBanner() {
+  const eligible = useContext(Eligible);
+  if (!eligible) return null;
+  return (
+    <aside data-league-header-banner="horizontal" aria-label="Sharkania League" className="w-full min-w-0 mx-auto max-w-[800px]">
+      <p className="mb-1.5 text-center text-[10px] font-semibold uppercase tracking-[.12em] text-sk-text-3">Sharkania League · +18</p>
+      <Link to={LEAGUE_HEADER_HREF} aria-label="Consultar calendario y bases de Sharkania League"
+        className="block rounded-xl overflow-hidden transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-cyan-300">
+        <img src={LEAGUE_HEADER_ASSET.src} width={LEAGUE_HEADER_ASSET.width} height={LEAGUE_HEADER_ASSET.height}
+          referrerPolicy="no-referrer" alt="Sharkania League, enero 2027: 9 fechas, Freezeout, Best 5. +18. Juega responsablemente."
+          loading="lazy" decoding="async" fetchPriority="low" className="block w-full h-auto"/>
+      </Link>
     </aside>
   );
 }
