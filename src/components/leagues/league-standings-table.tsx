@@ -1,5 +1,6 @@
 // src/components/leagues/league-standings-table.tsx
-import { useState } from "react";
+import { attendanceBonus, LUXOWIN_DECEMBER } from "../../lib/luxowin-december-2026";
+import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { FlagIcon } from "../ui/flag-icon";
 import { formatElo, formatNumber } from "../../lib/format";
@@ -36,17 +37,29 @@ export function LeagueStandingsTable({ standings, isLoading, leagueId }: LeagueS
   const [breakdownData, setBreakdownData] = useState<PlayerPointsBreakdown[] | null>(null);
   const [isLoadingBreakdown, setIsLoadingBreakdown] = useState(false);
 
+  const request = useRef(0);
+  const isLuxowin = leagueId === LUXOWIN_DECEMBER;
+  const selected = isLuxowin && breakdownModal
+    ? standings.find(s => s.player_id === breakdownModal.playerId)
+    : undefined;
+  const bonus = selected ? attendanceBonus(selected.tournaments_played) : 0;
+  const discarded = selected && breakdownData?.length === 9
+    ? breakdownData.reduce((low, row) => row.points < low.points ? row : low)
+    : undefined;
+
   const handleOpenBreakdown = async (playerId: string, playerName: string) => {
     if (!leagueId) return;
+    const current = ++request.current;
+    setBreakdownData(null);
     setBreakdownModal({ playerId, playerName });
     setIsLoadingBreakdown(true);
     try {
       const data = await getPlayerLeaguePointsBreakdown(leagueId, playerId);
-      setBreakdownData(data);
+      if (current === request.current) setBreakdownData(data);
     } catch (error) {
       console.error("Error cargando desglose:", error);
     } finally {
-      setIsLoadingBreakdown(false);
+      if (current === request.current) setIsLoadingBreakdown(false);
     }
   };
   if (isLoading) {
@@ -65,6 +78,12 @@ export function LeagueStandingsTable({ standings, isLoading, leagueId }: LeagueS
 
   return (
     <div className="border border-sk-border-2 rounded-lg bg-sk-bg-2 overflow-x-auto">
+      {isLuxowin && (
+        <p className="px-4 py-3 text-sm text-sk-text-2">
+          Cuentan las 8 mejores fechas. El total incluye el bono de asistencia
+          de +200 puntos por jugar 9 fechas o +100 por jugar 8. Pulsa los puntos para ver el desglose.
+        </p>
+      )}
       <table className="w-full border-collapse text-sk-sm">
         <thead>
           <tr>
@@ -113,11 +132,11 @@ export function LeagueStandingsTable({ standings, isLoading, leagueId }: LeagueS
               <td className="py-3 px-4 border-b border-sk-border-2 text-right font-mono font-bold text-sk-gold">
                 {leagueId ? (
                   <button
-                    onClick={() => handleOpenBreakdown(s.players!.id, s.players!.nickname)}
+                    onClick={() => handleOpenBreakdown(s.player_id, s.players?.nickname ?? "—")}
                     className="hover:text-sk-accent hover:underline decoration-dotted transition-colors"
                     title="Ver desglose de puntos"
                   >
-                    {formatNumber(Math.round(s.total_points))}
+                    {formatNumber(isLuxowin ? s.total_points : Math.round(s.total_points))}
                   </button>
                 ) : (
                   formatNumber(Math.round(s.total_points))
@@ -179,11 +198,32 @@ export function LeagueStandingsTable({ standings, isLoading, leagueId }: LeagueS
                           <span className="bg-sk-bg-3 px-2 py-0.5 rounded">{row.position}°</span>
                         </td>
                         <td className="py-3 text-sk-gold font-bold font-mono text-right px-2">
-                          +{formatNumber(row.points)}
+                          {discarded === row ? (
+                            <span className="text-sk-text-3">
+                              <s>{formatNumber(row.points)}</s>
+                              <small className="block">Descartada</small>
+                            </span>
+                          ) : <>+{formatNumber(row.points)}</>}
                         </td>
                       </tr>
                     ))}
                   </tbody>
+                  {selected && (
+                    <tfoot className="border-t border-sk-border-2">
+                      <tr>
+                        <td colSpan={3} className="pt-3 px-2">Subtotal · Mejores 8 fechas</td>
+                        <td className="pt-3 px-2 text-right font-mono">{formatNumber(selected.total_points - bonus)}</td>
+                      </tr>
+                      <tr className="text-sk-accent">
+                        <td colSpan={3} className="py-2 px-2">Bono de asistencia · {selected.tournaments_played} de 9 fechas</td>
+                        <td className="px-2 text-right font-mono">{bonus ? `+${bonus}` : "0"}</td>
+                      </tr>
+                      <tr className="font-bold text-sk-gold">
+                        <td colSpan={3} className="px-2">Total de la liga</td>
+                        <td className="px-2 text-right font-mono">{formatNumber(selected.total_points)}</td>
+                      </tr>
+                    </tfoot>
+                  )}
                 </table>
               ) : (
                 <div className="text-center text-sk-text-3 py-10">
