@@ -1,6 +1,7 @@
 import { MarketingV2ReviewedSlot } from "../components/marketing/marketing-v2-reviewed-slot";
 // src/pages/league-detail.tsx
-import { useState, useEffect } from "react";
+import { attendanceBonus, LUXOWIN_DECEMBER, withLuxowinBonus } from "../lib/luxowin-december-2026";
+import { useState, useEffect, useMemo } from "react";
 import { useParams, Link } from "react-router-dom";
 import { PageShell } from "../components/layout/page-shell";
 import { LeagueStandingsTable } from "../components/leagues/league-standings-table";
@@ -34,7 +35,12 @@ const statusBadge = {
 export function LeagueDetailPage() {
   const { leagueSlug } = useParams<{ leagueSlug: string }>();
   const { data: league, isLoading } = useLeagueBySlug(leagueSlug);
-  const { data: standings, isLoading: standingsLoading } = useLeagueStandings(league?.id);
+  const { data: baseStandings, isLoading: standingsLoading } = useLeagueStandings(league?.id);
+  const isLuxowin = league?.id === LUXOWIN_DECEMBER;
+  const standings = useMemo(
+    () => baseStandings && withLuxowinBonus(league?.id, baseStandings),
+    [league?.id, baseStandings]
+  );
   const { data: tournaments, isLoading: tournamentsLoading } = useTournamentsByLeague(league?.id ?? '', true);
   const [tab, setTab] = useState<Tab>("standings");
   const [selectedTournament, setSelectedTournament] = useState<TournamentWithDetails | null>(null);
@@ -127,7 +133,8 @@ export function LeagueDetailPage() {
       Posición: index + 1,
       Jugador: s.players?.nickname || "—",
       "Club CCP": s.ccp_club || "Sin Club",
-      Puntos: Math.round(s.total_points),
+      ...(isLuxowin ? { "Bono de asistencia": attendanceBonus(s.tournaments_played) } : {}),
+      Puntos: isLuxowin ? s.total_points : Math.round(s.total_points),
       "Torneos Jugados": s.tournaments_played,
       "Mejor Posición": s.best_position ? `${s.best_position}°` : "—",
     }));
@@ -290,6 +297,7 @@ export function LeagueDetailPage() {
           {/* Tab content */}
           {tab === "standings" && (
             <LeagueStandingsTable
+              key={league?.id}
               standings={standings ?? []}
               isLoading={standingsLoading}
               leagueId={league?.id}
