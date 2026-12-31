@@ -1,3 +1,4 @@
+import { LUXOWIN_DECEMBER } from "../luxowin-december-2026";
 // src/lib/api/leagues.ts
 import { supabase } from "../supabase";
 import { GUARDED_LEAGUE_RPC_ENABLED, GuardedLeagueSlugConflictError, duplicateLeagueGuarded } from "./guarded-leagues";
@@ -409,7 +410,7 @@ export interface PlayerPointsBreakdown {
 }
 
 export async function getPlayerLeaguePointsBreakdown(leagueId: string, playerId: string): Promise<PlayerPointsBreakdown[]> {
-  const { data, error } = await supabase
+  const query = supabase
     .from("tournament_results")
     .select(`
       id,
@@ -422,8 +423,10 @@ export async function getPlayerLeaguePointsBreakdown(leagueId: string, playerId:
       )
     `)
     .eq("player_id", playerId)
-    .eq("tournaments.league_id", leagueId)
-    .gt("league_points_earned", 0);
+    .eq("tournaments.league_id", leagueId);
+
+  // Zero-point finishes still count for attendance in this edition.
+  const { data, error } = await (leagueId === LUXOWIN_DECEMBER ? query : query.gt("league_points_earned", 0));
 
   if (error) throw error;
 
@@ -433,7 +436,7 @@ export async function getPlayerLeaguePointsBreakdown(leagueId: string, playerId:
     tournament_name: row.tournaments.name,
     date: row.tournaments.start_datetime,
     position: row.position,
-    points: Number(row.league_points_earned)
+    points: Number(row.league_points_earned ?? 0)
   }));
 
   return breakdown.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
